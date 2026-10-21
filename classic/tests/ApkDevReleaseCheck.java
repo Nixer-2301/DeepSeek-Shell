@@ -37,7 +37,7 @@ class ApkDevReleaseCheck {
                     require(u32(dex,32)==dex.length,"DEX file size mismatch: "+name);
                     if(name.equals("classes2.dex")) {
                         String strings=new String(dex,StandardCharsets.ISO_8859_1);
-                        for(String klass:new String[]{"MarketRefreshGate","MarketVerification","PersonaMarketActivity$VerificationForm","MarketUi$Icon","ApkUpdateManager","LegacyBackupArchive","LegacyBackupMigration","PromptTurnState","PromptSelectionBinding","BuiltinPromptResources","AgentApiRequest","MemoryRetrievalProvider","BeautyAssets","ToolRunService","LocalToolImages","InformationStore","InformationSettingsActivity$AvatarPreview","SettingsRetention","ToolSessionAuthorization"})
+                        for(String klass:new String[]{"MarketRefreshGate","MarketVerification","PersonaMarketActivity$VerificationForm","MarketUi$Icon","ApkUpdateManager","LegacyBackupArchive","LegacyBackupMigration","PromptTurnState","PromptSelectionBinding","BuiltinPromptResources","AgentApiRequest","MemoryRetrievalProvider","BeautyAssets","ToolRunService","LocalToolImages","InformationStore","InformationSettingsActivity$AvatarPreview","AvatarCropActivity$CropView","SettingsRetention","ToolSessionAuthorization"})
                             require(strings.contains(klass),"New runtime class missing: "+klass);
                         require(!strings.contains("shell-market-align-auth-b2356b") && !strings.contains("shell-prompts-transient-stream-567612") && !strings.contains("shell-market-icons-list-141-aed001") && !strings.contains("localhost:8787"),"JVM instrumentation shipped");
                         require(!strings.contains("setWebContentsDebuggingEnabled"),"Temporary WebView debugger shipped");

@@ -1,8 +1,9 @@
-# Dev 4 / 145 source snapshot
+# Dev 4 / 145 source
 
-This is the unmodified source baseline before the avatar crop, message styling,
-composer compatibility, duplicate message, and launcher icon fixes requested on
-2026-10-21. Application: DeepSeek Shell Free Dev, package
+The unmodified source baseline was preserved before the avatar crop, message
+styling, composer compatibility, duplicate message and launcher icon repairs in
+commit `94062aba9074708a4e9b1178a12b9dd44a531d59`. Subsequent commits contain
+the repairs requested on 2026-10-21. Application: DeepSeek Shell Free Dev, package
 `com.nixer.deepseekshell.dev`, version `1.2.0-dev-4`, versionCode `145`.
 
 The APK is rebuilt from `classic/stable-src-1.1.9` (apktool resources/smali and
@@ -21,6 +22,8 @@ Tests also need Node.js; native UI tests use Gradle and Android/Robolectric.
 Excluded: APKs, caches, generated build directories, private signing material,
 credentials and on-device account/chat data. The repository's original README
 and LICENSE are preserved.
+
+See `classic/DEV4-145-UI-FIX.md` for current repair details and verification.
 
 Reference pre-change APK SHA-256:
 `B56B7A27590C6B0F30B0837349FB9D6881AD09F9E294D438F79ACBAF535407E0`.

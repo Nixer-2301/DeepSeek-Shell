@@ -13,15 +13,7 @@
     readAloudExperimental:false
   });
   if(!api)return;
-  const openBeauty=()=>{
-    api.openSettings();
-    const enter=()=>{
-      const button=document.querySelector('[data-dsc-settings-entry="beauty"]');
-      if(button){button.click();return true;}
-      return false;
-    };
-    if(!enter())requestAnimationFrame(()=>{if(!enter())setTimeout(enter,80);});
-  };
+  const openBeauty=()=>api.openSettings();
   window.__shellOpenBeauty=openBeauty;
   window.__shellBeauty={api,open:openBeauty,close:()=>api.closeSettings(),state:()=>api.getState()};
 })();

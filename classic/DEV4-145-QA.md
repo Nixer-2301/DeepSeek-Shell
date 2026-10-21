@@ -1,5 +1,8 @@
 # Dev 4 / 145 local delivery
 
+Latest avatar/message/icon repair: see [DEV4-145-UI-FIX.md](DEV4-145-UI-FIX.md).
+That report supersedes the artifact identities and relevant UI evidence below.
+
 ## Current final delivery — information/settings revision
 
 Completed on 2026-10-21 (Asia/Hong_Kong). This section supersedes the earlier artifact and test evidence below. Local Dev delivery only; no deployment, website handoff or Stable changes. The adjacent Qing-offline project was not modified.

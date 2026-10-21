@@ -25,7 +25,7 @@ public class Dev4IntegrationTest {
    new String(java.nio.file.Files.readAllBytes(new java.io.File(assets,"beauty-shell.js").toPath()),java.nio.charset.StandardCharsets.UTF_8));
   assertTrue(script.contains("__dscCompanionInstall"));assertTrue(script.contains("Dev 4: supplied message references"));
   assertFalse(script.contains("/*SHELL_BEAUTY_CSS*/null"));assertFalse(script.contains("Qing "));
-  assertTrue(script.contains("DeepSeek Shell Free"));assertTrue(script.length()<1048576);
+  assertTrue(script.contains("shell-messages-2"));assertFalse(script.contains("linkedLocalMessages"));assertFalse(script.contains("keyboardAppliedShift"));assertTrue(script.length()<1048576);
   assertEquals("",BeautyAssets.script(new android.content.ContextWrapper(null)));
  }
  @Test public void screenshotIsOpaqueUntilTransportAndUsesEachProviderImageType() throws Exception {
