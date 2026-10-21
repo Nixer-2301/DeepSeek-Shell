@@ -1,7 +1,7 @@
 // Run through the persistent Playwright REPL against the real pinned API renderer.
 const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=require('node:path');
 const assets=path.resolve(__dirname,'../stable-src-1.1.9/assets');
-const inventory=['six reference message styles + default','same original textarea and send controls','second turn and intentional identical user messages','reload and renderer remount','narrow viewport, long code and enlarged font','settings open/close, colour reset','thinking/tool controls preserved'];
+const inventory=['five light message styles + default','same original textarea and send controls','second turn and intentional identical user messages','reload and renderer remount','narrow viewport, long code and enlarged font','settings open/close, colour reset','thinking/tool controls preserved'];
 async function install(page){
  const css=await fs.readFile(path.join(assets,'beauty.css'),'utf8');
  await page.addScriptTag({content:await fs.readFile(path.join(assets,'beauty-bootstrap.js'),'utf8')});
@@ -13,12 +13,19 @@ module.exports={install,inventory,run:async(page,out,sessionId)=>{
  await fs.mkdir(out,{recursive:true});await install(page);
  await page.evaluate(()=>{window.fixtureOriginalEditor=document.querySelector('textarea');window.fixtureOriginalEditorStyle=window.fixtureOriginalEditor.getAttribute('style');});
  const report=[];
- for(const [name,id] of [['微信','wechat'],['抖音','douyin'],['QQ','qq'],['帖子','post'],['深色短信','dark_sms'],['浅色短信','ios_sms'],['默认','']]){
+ for(const [name,id] of [['微信','wechat'],['抖音','douyin'],['QQ','qq'],['帖子','post'],['浅色短信','ios_sms'],['默认','']]){
   await choose(page,name);assert.equal(await page.locator('textarea').count(),1);
   assert(await page.evaluate(()=>window.fixtureOriginalEditor===document.querySelector('textarea')));
   assert(await page.evaluate(()=>window.fixtureOriginalEditorStyle===document.querySelector('textarea').getAttribute('style')));
   assert.equal(await page.locator('.dsc-linked-chat,.dsc-ios-chat').count(),0);
   assert.equal(await page.locator('html').getAttribute('data-shell-beauty'),id||null);
+  if(id){
+   const presentation=await page.evaluate(()=>{
+    const list=getComputedStyle(document.querySelector('.ds-virtual-list-visible-items'));
+    return {background:list.backgroundColor,radius:list.borderRadius,frames:document.querySelectorAll('[data-shell-beauty-list]').length,rows:[...document.querySelectorAll('[data-shell-beauty-row]')].every(el=>getComputedStyle(el).backgroundColor==='rgba(0, 0, 0, 0)')};
+   });
+   assert.equal(presentation.background,'rgba(0, 0, 0, 0)');assert.equal(presentation.radius,'0px');assert.equal(presentation.frames,0);assert(presentation.rows,'message rows must not paint a surrounding panel');
+  }
   await page.screenshot({path:path.join(out,`message-${id||'default'}-390.png`),scale:'css'});
   report.push({mode:id||'default',oneEditor:true,originalEditor:true});
  }
@@ -28,7 +35,7 @@ module.exports={install,inventory,run:async(page,out,sessionId)=>{
  await page.reload({waitUntil:'networkidle'});await page.waitForSelector('textarea');await install(page);await page.waitForTimeout(150);assert.equal(await userCount(page),before+2);assert.equal(await page.locator('html').getAttribute('data-shell-beauty'),'wechat');
  await page.setViewportSize({width:320,height:720});await page.evaluate(()=>{document.querySelector('.ds-assistant-message-main-content').innerHTML='<p>长消息测试</p><pre>'+('long_code_'.repeat(50))+'</pre>';document.querySelector('.ds-assistant-message-main-content').style.fontSize='22px';});await page.waitForTimeout(150);
  assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));await page.screenshot({path:path.join(out,'message-narrow-320.png'),scale:'css'});
- await page.evaluate(()=>window.beauty.openSettings());await page.waitForTimeout(250);assert(await page.getByRole('dialog',{name:'聊天样式'}).isVisible());await page.screenshot({path:path.join(out,'message-style-settings-320.png'),scale:'css'});await page.getByRole('button',{name:'恢复样式默认颜色'}).click();await page.getByRole('button',{name:'返回聊天'}).click();assert.equal(await page.locator('[data-shell-beauty-panel]').count(),0);
+ await page.evaluate(()=>window.beauty.openSettings());await page.waitForTimeout(250);assert(await page.getByRole('dialog',{name:'聊天样式'}).isVisible());assert.equal(await page.getByRole('button',{name:'深色短信',exact:true}).count(),0);await page.screenshot({path:path.join(out,'message-style-settings-320.png'),scale:'css'});await page.getByRole('button',{name:'恢复样式默认颜色'}).click();await page.getByRole('button',{name:'返回聊天'}).click();assert.equal(await page.locator('[data-shell-beauty-panel]').count(),0);
  if(sessionId)await fetch('http://localhost:8787/log',{method:'POST',body:JSON.stringify({sessionId,hypothesisId:'H1,H2',msg:'post-fix-real-renderer',data:{runId:'post-fix',report,intentionalIdenticalMessages:2,secondTurnDuplicate:false,oneEditor:true,reloadCountStable:true,narrowFits:true}})});
  await fs.writeFile(path.join(out,'browser-report.json'),JSON.stringify({inventory,report,secondTurnDuplicate:false},null,2));return report;
 }};

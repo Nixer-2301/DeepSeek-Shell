@@ -1,5 +1,7 @@
 # Dev 4 / 145 — avatar crop and message UI repair
 
+Latest visual adjustment and artifact: see DEV4-145-LIGHT-UI.md.
+
 This revision supersedes the artifact identity in DEV4-145-QA.md. It keeps
 DeepSeek Shell Free Dev / com.nixer.deepseekshell.dev / 1.2.0-dev-4 / 145.
 Only the Shell checkout was changed. No deployment or Stable release changes.

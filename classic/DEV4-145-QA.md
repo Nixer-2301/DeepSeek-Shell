@@ -1,6 +1,7 @@
 # Dev 4 / 145 local delivery
 
-Latest avatar/message/icon repair: see [DEV4-145-UI-FIX.md](DEV4-145-UI-FIX.md).
+Latest visual adjustment: see [DEV4-145-LIGHT-UI.md](DEV4-145-LIGHT-UI.md).
+Earlier avatar/message/icon repair: see [DEV4-145-UI-FIX.md](DEV4-145-UI-FIX.md).
 That report supersedes the artifact identities and relevant UI evidence below.
 
 ## Current final delivery — information/settings revision

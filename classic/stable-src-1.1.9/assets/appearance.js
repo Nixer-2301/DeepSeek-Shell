@@ -116,6 +116,11 @@
   const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(()=>schedule()):null;
   const css=`
   [data-shell-reasoning-state]{--shell-reasoning-neutral:#62666e;min-width:0;max-width:100%;box-sizing:border-box}
+  html [data-shell-reasoning-state],html [data-shell-reasoning-state] > ._245c867,html [data-shell-reasoning-state] > ._245c867 .c99b79f8,html [data-shell-reasoning-state] .ds-think-content{background:transparent!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
+  html [data-shell-reasoning-state] > ._245c867{font-size:12px!important;padding:0!important}
+  html [data-shell-reasoning-state] .ds-think-content{font-size:13px!important;padding:4px 0 8px!important}
+  html [data-shell-reasoning-state] .ds-think-content .ds-markdown{font-size:13px!important;line-height:1.65}
+  html [data-shell-reasoning-state] .ds-think-content::before,html [data-shell-reasoning-state] .ds-think-content::after{border:0!important;background:none!important;box-shadow:none!important}
   html[data-shell-dark] [data-shell-reasoning-state],html[data-ds-dark-theme] [data-shell-reasoning-state],html:has(body[data-ds-dark-theme]) [data-shell-reasoning-state]{--shell-reasoning-neutral:#b0b3ba}
   [data-shell-reasoning-state] > ._245c867{position:relative;top:auto;cursor:pointer;min-height:40px;box-sizing:border-box}
   html [data-shell-reasoning-state] > ._245c867{color:var(--shell-reasoning-neutral)!important;-webkit-text-fill-color:currentColor}
@@ -126,7 +131,7 @@
   [data-shell-reasoning-state=collapsed] > :not(._245c867){display:none!important}
   [data-shell-reasoning-state=collapsed]{max-height:none!important;overflow:visible!important}
   [data-shell-reasoning-state=preview]{max-height:var(--shell-reasoning-height)!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior-y:contain;scrollbar-width:thin;overflow-anchor:none}
-  [data-shell-reasoning-state=preview] > ._245c867{position:sticky;top:0;z-index:2;background:var(--dsw-alias-bg-base,Canvas)}
+  html [data-shell-reasoning-state=preview] > ._245c867{position:sticky;top:0;z-index:2;background:var(--dsw-alias-bg-base,Canvas)!important}
   [data-shell-reasoning-state=expanded]{max-height:none!important;overflow:visible!important}
   [data-shell-reasoning-state] .ds-think-content{min-width:0;max-width:100%;box-sizing:border-box}
   [data-shell-reasoning-state] .ds-think-content pre{min-width:0;max-width:100%;overflow-x:auto}

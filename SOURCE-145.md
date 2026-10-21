@@ -23,7 +23,8 @@ Excluded: APKs, caches, generated build directories, private signing material,
 credentials and on-device account/chat data. The repository's original README
 and LICENSE are preserved.
 
-See `classic/DEV4-145-UI-FIX.md` for current repair details and verification.
+See `classic/DEV4-145-LIGHT-UI.md` for the latest visual revision and artifact.
+The earlier avatar/message/icon repair is documented in `classic/DEV4-145-UI-FIX.md`.
 
 Reference pre-change APK SHA-256:
 `B56B7A27590C6B0F30B0837349FB9D6881AD09F9E294D438F79ACBAF535407E0`.

@@ -2,22 +2,22 @@
 (()=>{
   'use strict';
   if(window.__dscCompanionInstall)return;
-  const KEY='dsc_companion_settings:v1',modes=['douyin','wechat','qq','post','dark_sms','ios_sms'];
-  const labels={douyin:'抖音',wechat:'微信',qq:'QQ',post:'帖子',dark_sms:'深色短信',ios_sms:'浅色短信'};
+  const KEY='dsc_companion_settings:v1',modes=['douyin','wechat','qq','post','ios_sms'];
+  const labels={douyin:'抖音',wechat:'微信',qq:'QQ',post:'帖子',ios_sms:'浅色短信'};
   const root=document.documentElement;
   window.__dscCompanionInstall=config=>{
     if(window.__shellMessageBeautyApi)return window.__shellMessageBeautyApi;
     let saved={};try{saved=JSON.parse(localStorage.getItem(KEY)||'{}')||{};}catch{}
     const profiles={};for(const m of modes)profiles[m]={assistantName:'DeepSeek',userName:'我',...saved.beautyProfiles?.[m]};
     const runtime={beautyAvatarUrls:{}};window.__dscCompanionRuntime=runtime;
-    let mode=modes.includes(saved.beautyMode)?saved.beautyMode:saved.linkedMode?'douyin':saved.iosSmsMode?'ios_sms':'';
+    let mode=saved.beautyMode==='dark_sms'?'ios_sms':modes.includes(saved.beautyMode)?saved.beautyMode:saved.linkedMode?'douyin':saved.iosSmsMode?'ios_sms':'';
     let colors={assistant:saved.bubbleColors?.assistant||'',user:saved.bubbleColors?.user||''};
     if(!saved.messageBeautyVersion){if(colors.assistant==='#f1f6ff')colors.assistant='';if(colors.user==='#dce8ff')colors.user='';}
     let frame=0,panel,observer,active=true;
-    const marked=new Map(),lists=new Set();
+    const marked=new Map();
     const style=document.createElement('style');style.id='shell-message-beauty-style';style.textContent=config?.cssText||'';(document.head||root).append(style);
     const validColor=s=>/^#[0-9a-f]{6}$/i.test(s||'');
-    function persist(){try{localStorage.setItem(KEY,JSON.stringify({...saved,messageBeautyVersion:2,beautyMode:mode,linkedMode:!!mode&&mode!=='ios_sms'&&mode!=='dark_sms',iosSmsMode:mode==='ios_sms'||mode==='dark_sms',beautyProfiles:profiles,bubbleColors:colors}));}catch{}}
+    function persist(){try{localStorage.setItem(KEY,JSON.stringify({...saved,messageBeautyVersion:3,beautyMode:mode,linkedMode:!!mode&&mode!=='ios_sms',iosSmsMode:mode==='ios_sms',beautyProfiles:profiles,bubbleColors:colors}));}catch{}}
     function avatar(role){return runtime.beautyAvatarUrls[mode+':'+role]||'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="24" fill="#e9edf5"/><g fill="none" stroke="#6e7e95" stroke-width="5" stroke-linecap="round"><circle cx="48" cy="34" r="13"/><path d="M24 75c0-30 48-30 48 0"/></g></svg>');}
     function forget(row,record){
       for(const a of ['data-shell-beauty-row','data-shell-beauty-name'])row.removeAttribute(a);
@@ -41,11 +41,8 @@
         const name=profiles[mode]?.[role==='user'?'userName':'assistantName']||(role==='user'?'我':'DeepSeek');
         if(row.getAttribute('data-shell-beauty-name')!==name)row.setAttribute('data-shell-beauty-name',name);
         const url=avatar(role);if(/^(data:image\/(?:jpeg|png|webp|svg\+xml)[;,]|https:\/\/)/i.test(url))row.style.setProperty('--shell-beauty-avatar','url('+JSON.stringify(url)+')');
-        const list=row.closest('.ds-virtual-list-visible-items')||row.parentElement;
-        if(list&&list!==document.body&&!list.querySelector('textarea,input,[contenteditable="true"],aside,nav')){list.setAttribute('data-shell-beauty-list','');lists.add(list);}
       }
       for(const [row,record] of marked)if(!seen.has(row)||!row.isConnected)forget(row,record);
-      for(const list of lists)if(!mode||!list.isConnected||!list.querySelector('[data-shell-beauty-row]')){list.removeAttribute('data-shell-beauty-list');lists.delete(list);}
     }
     function schedule(){if(!frame&&active)frame=requestAnimationFrame(decorate);}
     function setMode(value){mode=modes.includes(value)?value:'';persist();schedule();if(panel)renderPanel();}
@@ -66,10 +63,10 @@
       panel.append(sheet);
     }
     function open(){if(panel)return;panel=document.createElement('div');panel.setAttribute('data-shell-beauty-panel','');panel.addEventListener('click',e=>{if(e.target===panel)close();});document.body.append(panel);renderPanel();panel.querySelector('button')?.focus({preventScroll:true});}
-    const api={version:'shell-messages-2',getState:()=>({beautyMode:mode,beautyProfiles:profiles,bubbleColors:colors}),setBeautyMode:setMode,
+    const api={version:'shell-messages-3',getState:()=>({beautyMode:mode,beautyProfiles:profiles,bubbleColors:colors}),setBeautyMode:setMode,
       openSettings:open,closeSettings:close,setBeautyProfile:(m,p)=>{if(modes.includes(m)){profiles[m]={...profiles[m],...p};schedule();}},
       setConfig:value=>{if(Object.prototype.hasOwnProperty.call(value,'beautyMode'))setMode(value.beautyMode);},
-      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();for(const [row,record] of marked)forget(row,record);for(const list of lists)list.removeAttribute('data-shell-beauty-list');root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
+      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();for(const [row,record] of marked)forget(row,record);root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
     };
     window.__shellMessageBeautyApi=api;
     function start(){observer=new MutationObserver(schedule);observer.observe(document.body,{childList:true,subtree:true});schedule();}
