@@ -1,0 +1,213 @@
+param(
+    [string]$SourceDir = "$PSScriptRoot\stable-src-1.1.9",
+    [string]$OutputApk = "$PSScriptRoot\..\build\DeepSeek-Shell-Free-v1.2.0-dev-3-v144-restored.apk",
+    [int]$VersionCode = 144,
+    [string]$VersionName = '1.2.0-dev-3',
+    [string]$AppLabel = 'DeepSeek Shell Free Dev'
+)
+
+$ErrorActionPreference = "Stop"
+$androidJar = "J:\Android\sdk\platforms\android-37.0\android.jar"
+$buildTools = "J:\Android\sdk\build-tools\36.0.0"
+$apktoolDirectory = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..\.tools").Path
+$apktoolLink = "$env:TEMP\deepseek-shell-apktool-tools"
+$apktool = "$apktoolLink\apktool_3.0.3.jar"
+$keyStore = "$PSScriptRoot\..\build\DeepSeek-Shell-Offline.keystore"
+$passwordFile = "$PSScriptRoot\..\build\.signing\DeepSeek-Shell-Offline.pass"
+$moduleSource = "$PSScriptRoot\stable-module-src"
+$moduleBuild = "$PSScriptRoot\stable-module-build"
+$apktoolSource = "$env:TEMP\deepseek-shell-apktool-stable-src"
+
+# The JavaScript regression tests use paths relative to classic/. Make the
+# build independent of the caller's current directory.
+Push-Location $PSScriptRoot
+
+function Repair-DexChecksum([string]$Path) {
+    $bytes = [IO.File]::ReadAllBytes($Path)
+    if ($bytes.Length -lt 32 -or $bytes[0] -ne 0x64 -or $bytes[1] -ne 0x65 -or $bytes[2] -ne 0x78) { throw "Not a DEX file: $Path" }
+    $sha = [Security.Cryptography.SHA1]::Create().ComputeHash($bytes, 32, $bytes.Length - 32)
+    [Array]::Copy($sha, 0, $bytes, 12, $sha.Length)
+    [uint32]$a = 1
+    [uint32]$b = 0
+    for ($i = 12; $i -lt $bytes.Length; $i++) {
+        $a = ($a + $bytes[$i]) % 65521
+        $b = ($b + $a) % 65521
+    }
+    [uint32]$adler = ($b -shl 16) -bor $a
+    $bytes[8] = [byte]($adler -band 0xff)
+    $bytes[9] = [byte](($adler -shr 8) -band 0xff)
+    $bytes[10] = [byte](($adler -shr 16) -band 0xff)
+    $bytes[11] = [byte](($adler -shr 24) -band 0xff)
+    [IO.File]::WriteAllBytes($Path, $bytes)
+}
+
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\source-invariants.ps1" -SourceDir $SourceDir -ModuleSource $moduleSource -VersionCode $VersionCode -VersionName $VersionName -AppLabel $AppLabel
+if ($LASTEXITCODE -ne 0) { throw "Source invariant tests failed" }
+node "$PSScriptRoot\tests\skill-runtime.test.js"
+if ($LASTEXITCODE -ne 0) { throw "SKILL runtime tests failed" }
+node "$PSScriptRoot\tests\api-seed-bootstrap.test.js"
+if ($LASTEXITCODE -ne 0) { throw "API seed bootstrap test failed" }
+node "$PSScriptRoot\tests\skill-remount.test.js"
+if ($LASTEXITCODE -ne 0) { throw "SKILL remount test failed" }
+$env:FORCE_OFFICIAL_MODE = "1"
+try {
+    node "$PSScriptRoot\tests\skill-remount.test.js"
+    if ($LASTEXITCODE -ne 0) { throw "Official SKILL remount test failed" }
+} finally { Remove-Item Env:FORCE_OFFICIAL_MODE -ErrorAction SilentlyContinue }
+$env:FORCE_API_MODE = "1"
+try {
+    node "$PSScriptRoot\tests\skill-remount.test.js"
+    if ($LASTEXITCODE -ne 0) { throw "API SKILL remount test failed" }
+} finally { Remove-Item Env:FORCE_API_MODE -ErrorAction SilentlyContinue }
+node "$PSScriptRoot\tests\protocol.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Protocol tests failed" }
+node "$PSScriptRoot\tests\connection-migration.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Connection migration test failed" }
+node "$PSScriptRoot\tests\empty-store-regression.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Empty-store regression failed" }
+node "$PSScriptRoot\tests\prompt-turn-runtime.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Prompt turn regression failed" }
+node "$PSScriptRoot\tests\builtin-preset.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Builtin preset/JavaScript regression failed" }
+node "$PSScriptRoot\tests\api-resume-compat.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Stream resume compatibility regression failed" }
+node "$PSScriptRoot\tests\official-resume.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official stream resume regression failed" }
+node "$PSScriptRoot\tests\renderer-empty-store.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Renderer persistence regression failed" }
+node "$PSScriptRoot\tests\reasoning-projection.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Reasoning projection regression failed" }
+node "$PSScriptRoot\tests\agent-tools.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Agent tools regression failed" }
+node "$PSScriptRoot\tests\dev4-agent-rounds.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Dev4 multi-round regression failed" }
+node "$PSScriptRoot\tests\dev4-beauty.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Dev4 beauty integration regression failed" }
+node "$PSScriptRoot\tests\information-settings.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Information settings/persona delivery regression failed" }
+node "$PSScriptRoot\tests\local-tools.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Local tools regression failed" }
+node "$PSScriptRoot\tests\bridge-local-tools.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Local tools bridge regression failed" }
+node "$PSScriptRoot\tests\bridge-memory.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Memory bridge regression failed" }
+node "$PSScriptRoot\tests\conversation-memory.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Conversation memory regression failed" }
+node "$PSScriptRoot\tests\local-tool-state.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Local tools state/attachment regression failed" }
+node "$PSScriptRoot\tests\tool-target.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Tool result target/continuation regression failed" }
+node "$PSScriptRoot\tests\official-agent.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official hidden-tool regression failed" }
+node "$PSScriptRoot\tests\bridge-load.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Native bridge startup/reload regression failed" }
+node "$PSScriptRoot\tests\api-web-search.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official API web search regression failed" }
+node "$PSScriptRoot\tests\bridge-web-search.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Native web search bridge regression failed" }
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\run-market-tests.ps1"
+if ($LASTEXITCODE -ne 0) { throw "Persona market regression tests failed" }
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\run-apk-update-tests.ps1"
+if ($LASTEXITCODE -ne 0) { throw "APK update regression tests failed" }
+
+# aapt2 on Windows can misdecode non-ASCII command-line paths. Build through a
+# stable ASCII junction while keeping the editable source in its original path.
+if (Test-Path -LiteralPath $apktoolSource) {
+    $item = Get-Item -LiteralPath $apktoolSource -Force
+    if ($item.LinkType -ne "Junction") { throw "Unexpected apktool staging path: $apktoolSource" }
+} else {
+    New-Item -ItemType Junction -Path $apktoolSource -Target $SourceDir | Out-Null
+}
+if (Test-Path -LiteralPath $apktoolLink) {
+    $item = Get-Item -LiteralPath $apktoolLink -Force
+    if ($item.LinkType -ne "Junction") { throw "Unexpected apktool tool path: $apktoolLink" }
+} else {
+    New-Item -ItemType Junction -Path $apktoolLink -Target $apktoolDirectory | Out-Null
+}
+
+if (Test-Path -LiteralPath "$moduleBuild\classes") {
+    $classTarget = [IO.Path]::GetFullPath("$moduleBuild\classes")
+    if ($classTarget -ne ([IO.Path]::GetFullPath("$PSScriptRoot\stable-module-build\classes"))) { throw "Unexpected class build target" }
+    Remove-Item -LiteralPath "$moduleBuild\classes" -Recurse -Force
+}
+New-Item -ItemType Directory -Force "$moduleBuild\classes" | Out-Null
+$javaFiles = Get-ChildItem "$moduleSource\com\local\deepseekshell\*.java" | ForEach-Object FullName
+$toolJars = @(Get-ChildItem "$PSScriptRoot\vendor\shizuku\*.jar" | ForEach-Object FullName)
+$moduleClasspath = (@($androidJar) + $toolJars) -join ';'
+javac -encoding UTF-8 -source 8 -target 8 -cp $moduleClasspath -d "$moduleBuild\classes" $javaFiles
+if ($LASTEXITCODE -ne 0) { throw "SKILL Java compilation failed" }
+
+New-Item -ItemType Directory -Force "$moduleBuild\test-classes" | Out-Null
+javac -encoding UTF-8 -source 8 -target 8 -cp "$androidJar;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\SkillStoreJvmTest.java"
+if ($LASTEXITCODE -ne 0) { throw "SKILL JVM test compilation failed" }
+java -cp "$androidJar;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.SkillStoreJvmTest
+if ($LASTEXITCODE -ne 0) { throw "SKILL JVM tests failed" }
+javac -encoding UTF-8 -source 8 -target 8 -cp "$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\ChooserFallbackJvmTest.java"
+if ($LASTEXITCODE -ne 0) { throw "Chooser fallback JVM test compilation failed" }
+java -cp "$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.ChooserFallbackJvmTest
+if ($LASTEXITCODE -ne 0) { throw "Chooser fallback JVM test failed" }
+
+jar cf "$moduleBuild\skill-module.jar" -C "$moduleBuild\classes" .
+& "$buildTools\d8.bat" --min-api 26 --lib $androidJar --output $moduleBuild "$moduleBuild\skill-module.jar" @toolJars
+if ($LASTEXITCODE -ne 0) { throw "SKILL dex compilation failed" }
+
+# This workspace is memory constrained; apktool's default parallel smaling can
+# exhaust native memory on the 260 MB source APK.
+& java -Xms32m -Xmx384m -Xss512k -XX:+UseSerialGC -jar $apktool b -j 1 $apktoolSource -o "$moduleBuild\base.apk"
+if ($LASTEXITCODE -ne 0) { throw "APK rebuild failed" }
+
+Copy-Item -LiteralPath "$moduleBuild\classes.dex" -Destination "$moduleBuild\classes2.dex" -Force
+& jar uf "$moduleBuild\base.apk" -C $moduleBuild classes2.dex
+if ($LASTEXITCODE -ne 0) { throw "DEX insertion failed" }
+# The emulator-only x86_64 Gecko libraries account for ~84 MB compressed.
+# Repack through a temporary directory instead of ZipArchive Update: the latter
+# can leave stale CRC/size records in APKs produced by apktool on Windows.
+$repack = Join-Path $env:TEMP "deepseek-shell-repack-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Force $repack | Out-Null
+try {
+    Push-Location $repack
+    & jar xf "$moduleBuild\base.apk"
+    if ($LASTEXITCODE -ne 0) { throw "APK staging extraction failed" }
+    Repair-DexChecksum (Join-Path $repack "classes.dex")
+    if (Test-Path -LiteralPath (Join-Path $repack "classes2.dex")) { Repair-DexChecksum (Join-Path $repack "classes2.dex") }
+    $emulatorFiles = @(Get-ChildItem -LiteralPath (Join-Path $repack "lib\x86_64") -File -Recurse -ErrorAction SilentlyContinue)
+    foreach ($file in $emulatorFiles) { Remove-Item -LiteralPath $file.FullName -Force }
+    if (Test-Path -LiteralPath (Join-Path $repack "lib\x86_64")) { Remove-Item -LiteralPath (Join-Path $repack "lib\x86_64") -Force -Recurse }
+    & jar cf "$moduleBuild\base-no-x86_64.apk" -C $repack .
+    if ($LASTEXITCODE -ne 0) { throw "APK staging repack failed" }
+    # Android 11+ refuses compressed resources.arsc when targetSdk >= 30.
+    # jar cf compresses it, so replace that entry with a stored ZIP entry.
+    & jar u0f "$moduleBuild\base-no-x86_64.apk" -C $repack resources.arsc
+    if ($LASTEXITCODE -ne 0) { throw "APK resource table storage failed" }
+    Move-Item -LiteralPath "$moduleBuild\base-no-x86_64.apk" -Destination "$moduleBuild\base.apk" -Force
+    Write-Output "Removed $($emulatorFiles.Count) x86_64 emulator libraries from staged APK"
+} finally {
+    Pop-Location
+    if (Test-Path -LiteralPath $repack) { Remove-Item -LiteralPath $repack -Force -Recurse }
+}
+& "$buildTools\aapt2.exe" dump badging "$moduleBuild\base.apk" | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "APK ZIP integrity failed before alignment" }
+
+& "$buildTools\zipalign.exe" -P 16 -f 4 "$moduleBuild\base.apk" "$moduleBuild\aligned.apk"
+if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
+& "$buildTools\apksigner.bat" sign --ks $keyStore --ks-key-alias deepseek-shell-offline --ks-pass "file:$passwordFile" --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $OutputApk "$moduleBuild\aligned.apk"
+if ($LASTEXITCODE -ne 0) { throw "APK signing failed" }
+& "$buildTools\zipalign.exe" -c -P 16 4 $OutputApk
+if ($LASTEXITCODE -ne 0) { throw "Final APK alignment failed" }
+java "$PSScriptRoot\tests\ApkPackagingCheck.java" $OutputApk
+if ($LASTEXITCODE -ne 0) { throw "Final APK resource table is compressed or missing" }
+& "$buildTools\apksigner.bat" verify --verbose --print-certs $OutputApk
+if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed" }
+& "$buildTools\aapt2.exe" dump badging $OutputApk | Out-Null
+if ($LASTEXITCODE -ne 0) { throw "Final APK ZIP integrity failed" }
+
+$apkEntries = & jar tf $OutputApk
+if ($LASTEXITCODE -ne 0) { throw "APK entry verification failed" }
+$forbiddenProfiles = @($apkEntries | Where-Object { $_ -match '(?i)(baseline\.profm?$|\.dm$)' })
+if ($forbiddenProfiles.Count -ne 0) { throw "APK contains stale runtime profiles: $($forbiddenProfiles -join ', ')" }
+foreach ($requiredEntry in @("classes.dex", "classes2.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_writing.md", "assets/builtin_prompt_writing_2.md", "assets/prompt-deepseek.svg")) {
+    if ($apkEntries -notcontains $requiredEntry) { throw "APK is missing required entry: $requiredEntry" }
+}
+Write-Output "APK entry verification passed"
+if ($apkEntries -contains "assets/builtin_prompt_constitution.md") { throw "Removed constitution preset is still packaged" }
+Pop-Location

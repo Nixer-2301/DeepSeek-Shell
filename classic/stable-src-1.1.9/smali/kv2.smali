@@ -1,0 +1,12 @@
+.class public final Lkv2;
+.super Ljava/lang/Exception;
+.source "r8-map-id-db0c6a3388c2b9350ff2d54becdafde4d0ec3275fefae63584f70296a77d6840"
+
+
+# virtual methods
+.method public final fillInStackTrace()Ljava/lang/Throwable;
+    .locals 0
+
+    .line 1
+    return-object p0
+.end method

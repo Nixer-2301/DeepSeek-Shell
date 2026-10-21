@@ -1,0 +1,49 @@
+.class public abstract Lbw2;
+.super Ljava/lang/Object;
+.source "r8-map-id-db0c6a3388c2b9350ff2d54becdafde4d0ec3275fefae63584f70296a77d6840"
+
+
+# static fields
+.field public static final a:Luv2;
+
+.field public static final b:Luv2;
+
+
+# direct methods
+.method static constructor <clinit>()V
+    .locals 1
+
+    .line 1
+    new-instance v0, Luv2;
+
+    .line 2
+    .line 3
+    invoke-direct {v0}, Ljava/lang/Object;-><init>()V
+
+    .line 4
+    .line 5
+    .line 6
+    sput-object v0, Lbw2;->a:Luv2;
+
+    .line 7
+    .line 8
+    new-instance v0, Luv2;
+
+    .line 9
+    .line 10
+    invoke-direct {v0}, Ljava/lang/Object;-><init>()V
+
+    .line 11
+    .line 12
+    .line 13
+    sput-object v0, Lbw2;->b:Luv2;
+
+    .line 14
+    .line 15
+    return-void
+.end method
+
+
+# virtual methods
+.method public abstract a()V
+.end method

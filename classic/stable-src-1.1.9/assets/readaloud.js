@@ -1,0 +1,209 @@
+/* Enables DeepSeek's own read-aloud UI without adding a separate TTS service. */
+(() => {
+  'use strict';
+  if (window !== window.top || location.hostname !== 'chat.deepseek.com' || window.__shellReadAloud) return;
+
+  const runtimeWindow = window;
+
+  function install(onStatus) {
+    let featureDescriptor, readerDescriptor, originalFeature, patchedFeature;
+    let disposed = false, installed = false, timer = 0, runtime = null;
+    let registering = false, chunkQueue = null, registration = null;
+    let originalFactory = null, patchedFactory = null, featureStore = null;
+    let originalReader = null, patchedReader = null, featureReader = null, originalStartDescriptor = null;
+    let ttsPrototype = null, originalStart = null, patchedStart = null;
+    let runtimeEnsureDescriptor = null, originalEnsure = null, patchedEnsure = null;
+    let activeEngine = null;
+    let projectedConfigs = new WeakMap();
+    let status = '\u6b63\u5728\u68c0\u6d4b\u6717\u8bfb\u5165\u53e3\u2026';
+
+    function update(next) {
+      if (!disposed && next !== status) {
+        status = next;
+        if (typeof onStatus === 'function') onStatus(next);
+      }
+    }
+
+    function enable(name, value) {
+      if (disposed || name !== 'model_configs' || !Array.isArray(value)) return value;
+      if (!value.length) {
+        update('\u7b49\u5f85\u767b\u5f55\u53ca\u9875\u9762\u52a0\u8f7d\u3002');
+        return value;
+      }
+      if (value.length > 100 || value.some(item => !item || typeof item !== 'object' || Array.isArray(item) || typeof item.model_type !== 'string')) {
+        update('\u9875\u9762\u7ed3\u6784\u5df2\u53d8\u5316\uff0c\u8bf7\u91cd\u65b0\u6253\u5f00\u5e94\u7528\u3002');
+        return value;
+      }
+      if (!projectedConfigs.has(value)) {
+        projectedConfigs.set(value, value.map(item => {
+          if (item.tts_feature) return item;
+          return Object.assign({}, item, {tts_feature: {}});
+        }));
+      }
+      update('\u5b98\u65b9\u6717\u8bfb\u5165\u53e3\u5df2\u5f00\u542f\u3002');
+      return projectedConfigs.get(value);
+    }
+
+    function removeRegistration() {
+      if (!chunkQueue || !registration) return;
+      const index = chunkQueue.indexOf(registration);
+      if (index >= 0) chunkQueue.splice(index, 1);
+    }
+
+    function restore(owner, name, replacement, descriptor) {
+      if (!owner || owner[name] !== replacement) return;
+      if (descriptor) Object.defineProperty(owner, name, descriptor);
+      else delete owner[name];
+    }
+
+    function stopPlayback() {
+      if (!activeEngine) return false;
+      try {
+        if (activeEngine.getState().status === 'idle') return false;
+        activeEngine.stop('voice_change');
+        return true;
+      } catch {
+        return false;
+      }
+    }
+
+    function dispose() {
+      if (disposed) return;
+      stopPlayback();
+      disposed = true;
+      if (timer) runtimeWindow.clearTimeout(timer);
+      runtimeWindow.removeEventListener('load', probe);
+      if (registering) Promise.resolve().then(removeRegistration);
+      else removeRegistration();
+      try {
+        if (runtime?.m?.[7586] === patchedFactory) runtime.m[7586] = originalFactory;
+        restore(featureStore, 'getLatestFeature', patchedFeature, featureDescriptor);
+        restore(featureReader, 'get', patchedReader, readerDescriptor);
+        restore(ttsPrototype, 'start', patchedStart, originalStartDescriptor);
+        restore(runtime, 'e', patchedEnsure, runtimeEnsureDescriptor);
+        if (installed) featureStore.notifyUpdate();
+      } catch {}
+      projectedConfigs = new WeakMap();
+      activeEngine = null;
+    }
+
+    function hookTtsEngine() {
+      if (disposed || ttsPrototype || !runtime?.m) return;
+      const factory = runtime.m[6415];
+      if (typeof factory !== 'function' || !/TtsEngine disposed/.test(Function.prototype.toString.call(factory))) return;
+      try {
+        const exported = runtime(6415);
+        const prototype = exported?.TtsEngine?.prototype;
+        if (!prototype || typeof prototype.start !== 'function' || typeof prototype.stop !== 'function' || typeof prototype.getState !== 'function') return;
+        const descriptor = Object.getOwnPropertyDescriptor(prototype, 'start');
+        if (!descriptor || typeof descriptor.value !== 'function' || !descriptor.configurable) return;
+        const start = descriptor.value;
+        const replacement = function(...args) {
+          if (!disposed) activeEngine = this;
+          return start.apply(this, args);
+        };
+        Object.defineProperty(prototype, 'start', Object.assign({}, descriptor, {value: replacement}));
+        ttsPrototype = prototype;
+        originalStartDescriptor = descriptor;
+        originalStart = start;
+        patchedStart = replacement;
+      } catch {}
+    }
+
+    function fail() {
+      update('\u672a\u68c0\u6d4b\u5230\u5b98\u65b9\u6717\u8bfb\u5165\u53e3\uff0c\u8bf7\u91cd\u65b0\u6253\u5f00\u5e94\u7528\u3002');
+      dispose();
+    }
+
+    function connect(candidate) {
+      if (disposed || installed) return;
+      const store = candidate?.iM;
+      if (!store || store.reportScope !== 'model' || typeof store.getLatestFeature !== 'function' || typeof store.notifyUpdate !== 'function' || !store.reader || typeof store.reader.get !== 'function') {
+        fail();
+        return;
+      }
+      featureStore = store;
+      featureReader = store.reader;
+      originalFeature = store.getLatestFeature;
+      originalReader = featureReader.get;
+      featureDescriptor = Object.getOwnPropertyDescriptor(store, 'getLatestFeature');
+      readerDescriptor = Object.getOwnPropertyDescriptor(featureReader, 'get');
+      patchedFeature = function(name) { return enable(name, originalFeature.apply(this, arguments)); };
+      patchedReader = function(name) { return enable(name, originalReader.apply(this, arguments)); };
+      try {
+        Object.defineProperty(store, 'getLatestFeature', {configurable: true, writable: true, value: patchedFeature});
+        Object.defineProperty(featureReader, 'get', {configurable: true, writable: true, value: patchedReader});
+        installed = true;
+        if (timer) runtimeWindow.clearTimeout(timer);
+        runtimeWindow.removeEventListener('load', probe);
+        store.getLatestFeature('model_configs', []);
+        store.notifyUpdate();
+      } catch {
+        fail();
+      }
+    }
+
+    function probe() {
+      if (disposed || installed || !runtime) return;
+      try { connect(runtime(7586)); } catch { fail(); }
+    }
+
+    try {
+      runtimeWindow.addEventListener('load', probe, {once: true});
+      timer = runtimeWindow.setTimeout(fail, 15000);
+      chunkQueue = runtimeWindow.rspackChunk_deepseek_chat ||= [];
+      if (!Array.isArray(chunkQueue) || typeof chunkQueue.push !== 'function') {
+        fail();
+        return null;
+      }
+      registration = [[`shell-readaloud-${Date.now()}-${Math.random().toString(36).slice(2)}`], {}, value => {
+        registering = true;
+        try {
+          runtime = value;
+          const factory = runtime?.m?.[7586];
+          if (typeof runtime !== 'function' || typeof factory !== 'function') return fail();
+          const source = Function.prototype.toString.call(factory);
+          if (!/scope\s*:\s*["']model["']/.test(source) || !/getLatestFeature\(["']model_configs["']/.test(source)) return fail();
+          originalFactory = factory;
+          patchedFactory = function(module) {
+            const result = originalFactory.apply(this, arguments);
+            try { connect(module.exports); } catch { fail(); }
+            return result;
+          };
+          runtime.m[7586] = patchedFactory;
+          if (runtime.m[7586] !== patchedFactory) return fail();
+          hookTtsEngine();
+          if (!patchedEnsure && typeof runtime.e === 'function') {
+            runtimeEnsureDescriptor = Object.getOwnPropertyDescriptor(runtime, 'e');
+            originalEnsure = runtime.e;
+            patchedEnsure = function(chunk) {
+              const pending = originalEnsure.apply(this, arguments);
+              if (disposed || chunk !== 74268 || !pending || typeof pending.then !== 'function') return pending;
+              return pending.then(value => { hookTtsEngine(); return value; });
+            };
+            try { Object.defineProperty(runtime, 'e', Object.assign({}, runtimeEnsureDescriptor || {configurable: true, writable: true}, {value: patchedEnsure})); }
+            catch { patchedEnsure = null; }
+          }
+          if (document.readyState === 'complete') probe();
+        } finally {
+          registering = false;
+        }
+      }];
+      chunkQueue.push(registration);
+    } catch {
+      fail();
+    }
+
+    return {dispose, getStatus: () => status, stopPlayback};
+  }
+
+  let lastStatus = '';
+  const controller = install(status => { lastStatus = status; });
+  if (!controller) return;
+  Object.defineProperty(window, '__shellReadAloud', {
+    value: {getStatus: () => lastStatus || controller.getStatus(), stop: controller.stopPlayback},
+    configurable: false,
+    writable: false
+  });
+  window.addEventListener('pagehide', controller.dispose, {once: true});
+})();

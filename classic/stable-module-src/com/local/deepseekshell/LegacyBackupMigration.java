@@ -1,0 +1,140 @@
+package com.local.deepseekshell;
+
+import android.Manifest;
+import android.app.Activity;
+import android.content.*;
+import android.content.pm.PackageManager;
+import android.net.Uri;
+import android.os.*;
+import android.provider.Settings;
+import android.widget.Toast;
+import java.io.*;
+import java.lang.reflect.*;
+import java.util.*;
+import org.json.*;
+
+/** Local-only recovery from legacy Documents ZIPs, before the renderer's first load. */
+public final class LegacyBackupMigration {
+  private static final String PREFS="shell_legacy_zip_restore_v1";
+  private static final Handler MAIN=new Handler(Looper.getMainLooper());
+  private static boolean attempted;
+  private LegacyBackupMigration(){}
+  static Object field(Object owner,String name) throws Exception {Field f=owner.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(owner);}
+  static Object invoke(Object owner,String name,Class<?>[] types,Object...args) throws Exception {
+    Method m=owner.getClass().getDeclaredMethod(name,types);m.setAccessible(true);
+    try{return m.invoke(owner,args);}catch(InvocationTargetException e){if(e.getCause() instanceof Exception)throw (Exception)e.getCause();throw e;}
+  }
+  static boolean access(Context c){return Build.VERSION.SDK_INT>=30?Environment.isExternalStorageManager():c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
+  private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
+  public static void onResume(Activity activity){MAIN.postDelayed(()->checkAccess(activity),500);}
+  private static void checkAccess(Activity a){
+    if(a.isFinishing()||a.isDestroyed()||prefs(a).getBoolean("complete",false))return;
+    try {
+      Object vault=field(a,"vault");String scope=(String)field(a,"dataScope");
+      if(vault==null||scope==null||scope.isEmpty())return;
+      if(access(a)){
+        if(prefs(a).getBoolean("awaiting_access",false)){
+          prefs(a).edit().putBoolean("awaiting_access",false).commit();
+          synchronized(LegacyBackupMigration.class){attempted=false;}
+          // A new document discards any pre-permission empty snapshot, not user data.
+          invoke(a,"k4",new Class<?>[]{boolean.class},true);
+        }
+        return;
+      }
+      if(prefs(a).getBoolean("access_requested",false)||hasLocalData(a,vault,scope))return;
+      prefs(a).edit().putBoolean("access_requested",true).putBoolean("awaiting_access",true).commit();
+      if(Build.VERSION.SDK_INT>=30){
+        Intent intent=new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,Uri.parse("package:"+a.getPackageName()));
+        try{a.startActivity(intent);}catch(ActivityNotFoundException unavailable){a.startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));}
+      }else a.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE},9141);
+    }catch(Exception ignored){/* No store reset or repeated permission prompting on failure. */}
+  }
+  static boolean hasLocalData(Context context,Object vault,String scope) throws Exception {
+    if(MemoryStore.list(context).length()>0||SkillStore.list(context).length()>0)return true;
+    for(String kind:new String[]{"api-sessions","official-retention"}){
+      String raw=readText(vault,kind+"-"+scope);
+      if(raw==null||raw.trim().isEmpty())continue;
+      try{JSONObject obj=new JSONObject(raw);if(LegacyBackupArchive.emptyPlaceholder(obj))continue;JSONObject rows=obj.optJSONObject(kind.equals("api-sessions")?"sessions":"records");
+        if(rows!=null&&rows.length()>0){
+          if(kind.equals("official-retention"))return true;
+          for(Iterator<String> it=rows.keys();it.hasNext();){JSONObject session=rows.optJSONObject(it.next());
+            if(session==null)return true;
+            JSONArray messages=session.optJSONArray("messages");
+            if(messages==null||messages.length()>0||!session.optString("prompt").trim().isEmpty())return true;
+            String title=session.optString("title");if(!title.isEmpty()&&!title.equals("新对话"))return true;
+          }
+        }
+        if(obj.length()>0&&rows==null&&!(obj.length()==1&&obj.optInt("schema")==1))return true;}
+      catch(Exception malformed){return true;}
+    }
+    return false;
+  }
+  public static String read(Activity activity,Object vault,String key) throws Exception {
+    try{restoreOnce(activity,vault);}catch(Exception deferred){/* External access failure must not lock an empty private store. */}
+    if(!access(activity)&&!prefs(activity).getBoolean("access_requested",false))MAIN.post(()->checkAccess(activity));
+    String raw=readText(vault,key);
+    return raw!=null&&raw.trim().isEmpty()?null:raw;
+  }
+  static String readText(Object vault,String key) throws Exception{return (String)invoke(vault,"d",new Class<?>[]{String.class},key);}
+  static void writeText(Object vault,String key,String text) throws Exception {invoke(vault,"f",new Class<?>[]{String.class,String.class},key,text);}
+  static List<File> candidates(File documents){
+    ArrayList<File> files=new ArrayList<>();
+    for(File dir:new File[]{documents,new File(documents,"DeepSeek Shell Free"),new File(documents,"DeepSeek Shell"),new File(documents,"DeepSeek Shell/Memory")}){
+      File[] found=dir.listFiles();if(found==null)continue;
+      for(File f:found)if(f.isFile()&&f.canRead()&&f.getName().matches("DeepSeek[- ]Shell[- ]Free.*\\.zip")&&f.length()>0&&f.length()<=LegacyBackupArchive.MAX_TOTAL){
+        try{if(f.getCanonicalPath().startsWith(documents.getCanonicalPath()+File.separator))files.add(f);}catch(IOException ignored){}
+      }
+    }
+    files.sort((a,b)->{int order=b.getName().compareTo(a.getName());return order!=0?order:Long.compare(b.lastModified(),a.lastModified());});
+    return files;
+  }
+  private static synchronized void restoreOnce(Activity activity,Object vault){
+    if(attempted||prefs(activity).getBoolean("complete",false))return;
+    List<File> archives=candidates(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS));
+    if(archives.isEmpty()&&!access(activity))return; // No permission is not evidence that no backup exists.
+    attempted=true;
+    if(archives.isEmpty()){prefs(activity).edit().putBoolean("complete",true).commit();return;}
+    String scope;try{scope=(String)field(activity,"dataScope");if(scope==null||!scope.matches("[a-f0-9]{40}"))return;}catch(Exception error){return;}
+    for(File file:archives){
+      try(InputStream input=new FileInputStream(file);LegacyBackupArchive backup=LegacyBackupArchive.extract(input,activity.getCacheDir())){
+        if(!backup.hasContent())continue;
+        JSONObject defaults=new JSONObject();
+        try{defaults=(JSONObject)invoke(activity,"M1",new Class<?>[]{});}catch(Exception ignored){}
+        int count=restore(activity,vault,scope,defaults,backup);
+        // Refresh in-memory settings, without changing the currently active browser mode.
+        try{String config=readText(vault,"config-"+scope);if(config!=null){Field f=activity.getClass().getDeclaredField("config");f.setAccessible(true);f.set(activity,new JSONObject(config));}}catch(Exception ignored){}
+        if(!prefs(activity).edit().putBoolean("complete",true).commit())throw new IOException("无法记录恢复状态");
+        final int restored=count;
+        if(restored>0)MAIN.post(()->Toast.makeText(activity,"旧版备份已恢复，原 ZIP 已保留",Toast.LENGTH_SHORT).show());
+        return;
+      }catch(Exception invalid){/* Try an older intact archive; no source ZIP is modified or deleted. */}
+    }
+    MAIN.post(()->Toast.makeText(activity,"未找到可完整读取的 Shell 备份，原 ZIP 和本机数据已保留",Toast.LENGTH_LONG).show());
+  }
+  static int restore(Context context,Object vault,String scope,JSONObject defaults,LegacyBackupArchive backup) throws Exception {
+    int count=0;
+    synchronized(vault){
+      for(Map.Entry<String,File> entry:backup.records.entrySet()){
+        String original=entry.getKey(),key=original;
+        if(original.matches("(config|api-sessions|official-retention|attachments|background|ball-image)(-[a-f0-9]{40}|-[a-f0-9]{64})?"))key=original.replaceFirst("(-[a-f0-9]{40}|-[a-f0-9]{64})$","")+"-"+scope;
+        boolean binary=entry.getValue().getName().endsWith(".bin");
+        if(binary){byte[] old=(byte[])invoke(vault,"e",new Class<?>[]{String.class},key);if(old==null){invoke(vault,"g",new Class<?>[]{String.class,byte[].class},key,LegacyBackupArchive.bytes(entry.getValue()));count++;}continue;}
+        String incoming=LegacyBackupArchive.text(entry.getValue()),old=readText(vault,key);
+        if(original.startsWith("config")){
+          JSONObject merged=LegacyBackupArchive.mergeConfig(old==null?new JSONObject():new JSONObject(old),new JSONObject(incoming),defaults);
+          if(old==null||!new JSONObject(old).toString().equals(merged.toString())){writeText(vault,key,merged.toString());count++;}
+        }else if(original.startsWith("api-sessions")||original.startsWith("official-retention")){
+          JSONObject source=new JSONObject(incoming),current=old==null||old.trim().isEmpty()?new JSONObject():new JSONObject(old);
+          if(current.has("schema")&&current.optInt("schema")!=1)continue;
+          JSONObject merged=LegacyBackupArchive.merge(current,source);
+          if(old==null||!current.toString().equals(merged.toString())){writeText(vault,key,merged.toString());count++;}
+        }else if(old==null){writeText(vault,key,incoming);count++;}
+      }
+      count+=MemoryStore.importItems(context,backup.data.getJSONArray("memories"));
+      JSONArray skills=backup.data.getJSONArray("skills"),existing=SkillStore.list(context);HashSet<String> ids=new HashSet<>();
+      for(int i=0;i<existing.length();i++)ids.add(existing.getJSONObject(i).optString("id"));
+      for(int i=0;i<skills.length();i++){JSONObject item=skills.getJSONObject(i);if(ids.contains(item.getString("id")))continue;SkillStore.save(context,item.getString("id"),item.optString("name","SKILL"),item.getString("content"),item.optString("source","import"));ids.add(item.getString("id"));count++;}
+    }
+    return count;
+  }
+}

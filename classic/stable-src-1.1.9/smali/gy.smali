@@ -1,0 +1,26 @@
+.class public interface abstract Lgy;
+.super Ljava/lang/Object;
+.source "r8-map-id-db0c6a3388c2b9350ff2d54becdafde4d0ec3275fefae63584f70296a77d6840"
+
+
+# virtual methods
+.method public abstract onRejectPromise(ILjava/lang/String;)V
+.end method
+
+.method public abstract onSessionBatchedKeyChanged([B[Lorg/mozilla/gecko/media/SessionKeyInfo;)V
+.end method
+
+.method public abstract onSessionClosed(I[B)V
+.end method
+
+.method public abstract onSessionCreated(II[B[B)V
+.end method
+
+.method public abstract onSessionError([BLjava/lang/String;)V
+.end method
+
+.method public abstract onSessionMessage([BI[B)V
+.end method
+
+.method public abstract onSessionUpdated(I[B)V
+.end method

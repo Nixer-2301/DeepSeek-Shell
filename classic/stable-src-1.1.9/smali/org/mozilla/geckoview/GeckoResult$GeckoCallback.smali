@@ -1,0 +1,51 @@
+.class Lorg/mozilla/geckoview/GeckoResult$GeckoCallback;
+.super Lorg/mozilla/gecko/mozglue/JNIObject;
+.source "r8-map-id-db0c6a3388c2b9350ff2d54becdafde4d0ec3275fefae63584f70296a77d6840"
+
+
+# annotations
+.annotation system Ldalvik/annotation/EnclosingClass;
+    value = Lorg/mozilla/geckoview/GeckoResult;
+.end annotation
+
+.annotation system Ldalvik/annotation/InnerClass;
+    accessFlags = 0x9
+    name = "GeckoCallback"
+.end annotation
+
+.annotation runtime Lorg/mozilla/gecko/annotation/WrapForJNI;
+.end annotation
+
+
+# direct methods
+.method private constructor <init>()V
+    .locals 0
+
+    .line 1
+    invoke-direct {p0}, Lorg/mozilla/gecko/mozglue/JNIObject;-><init>()V
+
+    .line 2
+    .line 3
+    .line 4
+    return-void
+.end method
+
+.method private native call(Ljava/lang/Object;)V
+.end method
+
+.method public static bridge synthetic i(Lorg/mozilla/geckoview/GeckoResult$GeckoCallback;Ljava/lang/Object;)V
+    .locals 0
+
+    .line 1
+    invoke-direct {p0, p1}, Lorg/mozilla/geckoview/GeckoResult$GeckoCallback;->call(Ljava/lang/Object;)V
+
+    .line 2
+    .line 3
+    .line 4
+    return-void
+.end method
+
+
+# virtual methods
+.method public native disposeNative()V
+.end method

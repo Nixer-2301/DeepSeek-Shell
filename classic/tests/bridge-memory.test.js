@@ -1,0 +1,13 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm');
+const source=fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/bridge.js'),'utf8');
+function fixture(){let seq=0;const timers=new Map(),requests=[],events={},native={postMessage:text=>requests.push(JSON.parse(text))},window={ShellNative:native,addEventListener:(name,fn)=>events[name]=fn};vm.runInNewContext(source,{window,ShellNative:native,crypto:require('node:crypto').webcrypto,Uint8Array,DOMException,setTimeout:(f,ms)=>{timers.set(++seq,{f,ms});return seq;},clearTimeout:id=>timers.delete(id),Map,Promise,Error,JSON});return {memory:window.ShellMemory,timers,requests,events,reply:(r,result,type='end')=>native.onmessage({data:JSON.stringify({id:r.id,type,result:JSON.stringify(result),message:type==='error'?'fixture-error':undefined})})};}
+async function main(){
+ const a=fixture(),query=JSON.stringify({query:'茶',conversation:'A',limit:6}),result=a.memory.search(query);assert.equal(a.requests[0].action,'memory-search');assert.equal(a.requests[0].json,query);assert([...a.timers.values()].some(t=>t.ms===260000));a.reply(a.requests[0],{ok:true,vector_available:true,items:[]});assert.equal(JSON.parse(await result).vector_available,true);assert.equal(a.timers.size,0);
+ const b=fixture(),controller=new AbortController(),pending=b.memory.search(query,controller.signal);controller.abort();await assert.rejects(pending,e=>e.name==='AbortError');assert.equal(b.requests.at(-1).action,'memory-search-cancel');assert.equal(b.requests.at(-1).call,b.requests[0].id);b.reply(b.requests[0],{ok:true});assert.equal(b.timers.size,0);
+ const c=fixture(),already=new AbortController();already.abort();await assert.rejects(c.memory.search(query,already.signal),e=>e.name==='AbortError');assert.equal(c.requests.length,0);
+ const d=fixture(),closing=d.memory.search(query);d.events.pagehide();await assert.rejects(closing,e=>e.name==='AbortError');assert.equal(d.requests.length,2);assert.equal(d.timers.size,0);
+ const e=fixture(),timed=e.memory.search(query);[...e.timers.values()][0].f();await assert.rejects(timed,/未自动重试/);assert.equal(e.requests.length,2);assert.equal(e.requests[1].action,'memory-search-cancel');
+ const f=fixture(),failed=f.memory.search(query);f.reply(f.requests[0],{},'error');await assert.rejects(failed,/fixture-error/);assert.equal(f.requests.length,1);assert.equal(f.timers.size,0);
+ console.log('memory bridge: 260s queued-response budget, request/reply, cancellation, pre-abort, page-close, late reply, timeout and no retry passed');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

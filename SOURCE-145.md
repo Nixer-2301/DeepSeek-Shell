@@ -1,0 +1,26 @@
+# Dev 4 / 145 source snapshot
+
+This is the unmodified source baseline before the avatar crop, message styling,
+composer compatibility, duplicate message, and launcher icon fixes requested on
+2026-10-21. Application: DeepSeek Shell Free Dev, package
+`com.nixer.deepseekshell.dev`, version `1.2.0-dev-4`, versionCode `145`.
+
+The APK is rebuilt from `classic/stable-src-1.1.9` (apktool resources/smali and
+assets) plus Java sources in `classic/stable-module-src`. Tests live under
+`classic/tests`; Shizuku dependencies are in `classic/vendor`.
+Native libraries and Gecko's omni.ja are stored with Git LFS; clone with LFS.
+
+The existing Windows build entry point is
+`classic/build-1.2.0-variant.ps1 -Channel dev -VersionCode 145 -VersionName 1.2.0-dev-4`.
+It currently uses the local Android SDK/build-tools, JDK, apktool and private
+release keystore paths recorded in `classic/build-stable.ps1`. Configure those
+paths on another machine. The signing private key/password are intentionally
+absent: use your own local signing material to build a separate installable APK.
+Tests also need Node.js; native UI tests use Gradle and Android/Robolectric.
+
+Excluded: APKs, caches, generated build directories, private signing material,
+credentials and on-device account/chat data. The repository's original README
+and LICENSE are preserved.
+
+Reference pre-change APK SHA-256:
+`B56B7A27590C6B0F30B0837349FB9D6881AD09F9E294D438F79ACBAF535407E0`.

@@ -1,0 +1,39 @@
+{
+    "manifest_version": 2,
+    "name": "Shell embedded engine bridge",
+    "version": "110.53603.32234.4024",
+    "browser_specific_settings": {
+        "gecko": {
+            "id": "shell-engine@local.deepseekshell"
+        }
+    },
+    "permissions": [
+        "nativeMessaging",
+        "nativeMessagingFromContent",
+        "geckoViewAddons",
+        "webRequest",
+        "webRequestBlocking",
+        "http://*/*",
+        "https://*/*"
+    ],
+    "background": {
+        "scripts": [
+            "network-policy.js",
+            "feature-bootstrap.js"
+        ]
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://chat.deepseek.com/*",
+                "http://127.0.0.1/*"
+            ],
+            "js": [
+                "isolated.js"
+            ],
+            "run_at": "document_start",
+            "all_frames": false,
+            "world": "ISOLATED"
+        }
+    ]
+}

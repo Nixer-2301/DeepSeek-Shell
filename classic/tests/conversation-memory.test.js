@@ -1,0 +1,42 @@
+const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
+const {environment}=require('./prompt-turn-runtime.test.js'),P=require('../stable-src-1.1.9/assets/protocol.js');
+const runtime=fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8');
+function fixture({auto=false,bad=false,commitError=false}={}){
+ const a=environment(),requests=[],operations=[],profiles=new Map();let revision=1,summary='',compactions=0;
+ const profile={auto,revision:0,summary:'',mode:'api'};
+ a.window.ShellSkills={prompt:async()=> 'commands',list:async()=>'[]'};
+ a.window.ShellMemory={snapshot:async()=>JSON.stringify({text:'GLOBAL MUST NOT LEAK',revision:99}),workspace:async text=>{
+  const r=JSON.parse(text);operations.push(r);profiles.set(r.conversation,r.title||'story');
+  if(r.operation==='register')return JSON.stringify({ok:true,profile,revision:0});
+  if(r.operation==='compact'){compactions++;if(commitError)return JSON.stringify({ok:false,error:'changed while extracting'});summary=r.summary;profile.summary=summary;profile.signature=r.signature;profile.revision++;revision++;return JSON.stringify({ok:true,summary,items:[{text:'作品中甲负责乙',scope:'conversation'}]});}
+  return JSON.stringify({ok:true,revision,profile,store_revision:0,text:'LOCAL '+r.conversation+'\n'+summary,relations:[{from:'甲',predicate:'负责',to:'乙'}]});
+ },search:async()=>{throw Error('unexpected automatic search');}};
+ a.host.stream=(id,messages,cb)=>{requests.push({id,messages:P.copy(messages)});queueMicrotask(()=>{let content='完成本次回答';if(id.startsWith('seed-'))content='初始化完成';if(id.startsWith('compact-'))content=bad?'not-json':JSON.stringify({summary:'作品摘要：甲负责乙',facts:[{value:'作品中甲负责乙',entities:[{name:'甲'},{name:'乙'}],relations:[{from:'甲',predicate:'负责',to:'乙'}]}]});cb({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\n'});cb({type:'end'});});};
+ vm.runInContext(runtime,a.context);
+ const node=()=>({style:{},dataset:{},setAttribute(){},append(){},remove(){}});a.context.document.createElement=node;a.context.document.querySelectorAll=()=>[];
+ // contextNote uses this lazy node; leave body absent so real DOM observers do not start.
+ const oldGet=a.context.document.getElementById;a.context.document.getElementById=id=>id==='shell-context-notice'?node():oldGet(id);
+ a.host.seedFiles=conversation=>a.window.__shellSeedFiles(conversation);
+ return Object.assign(a,{requests,operations,profile,profiles,changed(){revision++;},get compactions(){return compactions;}});
+}
+async function main(){
+ const a=fixture();a.config.promptEnabled=true;await a.send('写作开始');
+ const memoryFiles=()=>a.uploads.filter(x=>x.file_name==='记忆.txt');assert.equal(memoryFiles().length,1);assert(memoryFiles()[0].content.includes('LOCAL api|'+a.s.id));assert(!a.uploads.some(x=>x.content.includes('GLOBAL MUST NOT LEAK')));
+ await a.send('继续',a.saved.sessions[a.s.id].current_message_id);assert.equal(memoryFiles().length,1,'unchanged snapshot is not reuploaded');a.changed();await a.send('修改后继续',a.saved.sessions[a.s.id].current_message_id);assert.equal(memoryFiles().length,2);assert(!a.requests.some(x=>x.id.startsWith('compact-')),'no consent means no organizer model call');
+ const tool=P.ToolProtocol.parse('<tool_use>\n{"tool":"memory_summary","arguments":{}}\n</tool_use>');assert.equal(tool.calls[0].function.name,'memory_summary');const r=a.window.ShellToolsAgent.record(a.s.id,999,'',tool.calls);await a.window.ShellToolsAgent.execute(r,'api|'+a.s.id,null,async()=>{});assert.equal(r.results[0].ok,true);assert.equal(r.results[0].result.relations[0].from,'甲');
+ for(const options of [{auto:true},{auto:true,bad:true},{auto:true,commitError:true}]){
+  const b=fixture(options);for(let i=0;i<5;i++)await b.send('第'+i+'节 '+('写作设定正文。'.repeat(1900)),b.saved.sessions[b.s.id].current_message_id);
+  assert(b.requests.some(x=>x.id.startsWith('compact-')),'consented long conversation invokes organizer');const record=b.saved.contextCompactions[b.s.id];
+  if(options.bad||options.commitError){assert(!record,'failed parse/commit never advances compaction boundary');assert(b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages.some(x=>x.content.includes('第0节')),'old source survives organizer failure');}
+  else {assert(record&&record.workspaceManaged);assert.equal(record.summary,'作品摘要：甲负责乙');assert(b.uploads.some(x=>x.file_name==='记忆.txt'&&x.content.includes('作品摘要')));const results=b.saved.sessions[b.s.id].messages.flatMap(x=>x.shell_tools?.results||[]);assert(results.some(x=>x.name==='memory_organize'&&x.ok));assert(b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages.some(x=>x.role==='system'&&x.content.includes('Earlier conversation summary')));}
+ }
+ const cancelled=fixture();for(let i=0;i<4;i++)await cancelled.send('旧原文 '+('正文'.repeat(6000)),cancelled.saved.sessions[cancelled.s.id].current_message_id);cancelled.profile.auto=true;
+ const previousStream=cancelled.host.stream;let organizing=false;cancelled.host.stream=(id,messages,callback)=>{if(id.startsWith('compact-')){organizing=true;return;}previousStream(id,messages,callback);};
+ const pending=cancelled.send('触发整理',cancelled.saved.sessions[cancelled.s.id].current_message_id);for(let i=0;!organizing&&i<100;i++)await new Promise(resolve=>setImmediate(resolve));assert(organizing);await cancelled.window.fetch(new Request('http://localhost/api/v0/chat/stop_stream',{method:'POST',body:JSON.stringify({chat_session_id:cancelled.s.id})}));await assert.rejects(pending);assert.equal(cancelled.compactions,0);assert(!cancelled.saved.contextCompactions[cancelled.s.id]);
+ const official=environment(true);let officialRevision=1,officialContent='官网作品设定';const ids=[];
+ official.window.ShellSkills={prompt:async()=> 'commands',list:async()=>'[]'};
+ official.window.ShellMemory={snapshot:async()=>{throw Error('global snapshot must not be used');},workspace:async text=>{const r=JSON.parse(text);ids.push(r.conversation);assert(r.conversation.endsWith('|fixture'));if(r.operation==='register'){assert.equal(r.mode,'official');return JSON.stringify({ok:true,profile:{auto:false}});}return JSON.stringify({ok:true,text:officialContent,revision:officialRevision,profile:{auto:false},relations:[]});}};
+ vm.runInContext(runtime,official.context);await official.send('官网继续写',2);assert.equal(official.uploads.filter(x=>x.file_name==='记忆.txt').length,1);await official.send('官网再继续',4);assert.equal(official.uploads.filter(x=>x.file_name==='记忆.txt').length,1);officialRevision++;officialContent='删除旧设定后的新快照';await official.send('更新后继续',4);assert.equal(official.uploads.filter(x=>x.file_name==='记忆.txt').length,2);assert(official.uploads.at(-1).content.includes('新快照'));assert(ids.length>0);
+ console.log('conversation memory: first/change-only scoped attachment, no global leak or unsolicited recall, summary tool, consented structured compaction, current-turn snapshot and failure-preserved original passed');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

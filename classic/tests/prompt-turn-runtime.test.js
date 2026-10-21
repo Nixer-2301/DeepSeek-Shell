@@ -1,0 +1,95 @@
+const assert=require('assert'),fs=require('fs'),path=require('path'),vm=require('vm');
+const {File}=require('buffer'),crypto=require('crypto').webcrypto;
+const P=require('../stable-src-1.1.9/assets/protocol.js');
+const asset=name=>fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets',name),'utf8');
+async function trace(h,msg,data){await fetch('http://localhost:8787/log',{method:'POST',body:JSON.stringify({sessionId:'shell-prompts-transient-stream-567612',hypothesisId:h,msg,data:{runId:'post-fix',...data}})}).catch(()=>{});}
+const tick=()=>new Promise(r=>setImmediate(r));
+function storage(){const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)};}
+function environment(official=false,options={}){
+ const sessions=new P.Sessions(),s=sessions.create('api');
+ const config={connection:'api',promptEnabled:false,promptEveryMessage:false,data:sessions.data};
+ const files=new Map(),calls=[],uploads=[],notices=[];let nextResult='end',pendingStream=null,quality=null,qualityCompleted=0;
+ const host={load:options.load||(async()=>config),save:async data=>{config.data=P.copy(data);},authorize:async()=>{},notice:text=>notices.push(text),cancel(){},
+  personaState:async()=>({enabled:false}),resolvePrompt:async()=>({content:'fixture custom\n【人设背景】\nfixture persona',source:'market',personaId:'ABCDE2'}),
+  seedFiles:async()=>[{name:'Shell-命令说明.txt',content:'fixture commands'},{name:'记忆.txt',content:'fixture memories',revision:0}],
+  importAttachment:async file=>{const item={id:crypto.randomUUID(),file_name:file.name,status:'SUCCESS',content:await file.text()};files.set(item.id,item);uploads.push(item);return item;},
+  attachmentInfo:async ids=>ids.map(id=>files.get(id)),
+  promptTurnState:async()=>({baseEnabled:quality?false:config.promptEnabled,baseEveryMessage:quality?false:config.promptEveryMessage,quality}),
+  promptClarity:async()=>({name:'Shell-理清思维-本次.txt',content:asset('builtin_prompt_clarity_once.txt')}),
+  promptTurnComplete:async token=>{assert.equal(token,quality.token);quality=null;qualityCompleted++;config.promptEnabled=false;config.promptEveryMessage=false;return {settings:{promptEnabled:false,promptEveryMessage:false,promptId:'',promptSource:'none'}};},
+  stream:(call,messages,emit)=>{
+   calls.push({call,messages:P.copy(messages)});
+   const finish=()=>{if(nextResult!=='end'){emit({type:nextResult,message:'fixture interrupted'});return;}emit({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content:call.startsWith('seed-')?'seed acknowledged':'fixture answer'},finish_reason:null}]})+'\n\n'});emit({type:'data',text:'data: [DONE]\n\n'});emit({type:'end'});};
+   if(nextResult==='hold')pendingStream={emit,finish:()=>{nextResult='end';finish();}};else queueMicrotask(finish);
+  }};
+ const location=new URL(official?'https://chat.deepseek.com/a/chat/s/fixture':'http://localhost/api.html');
+ let requestCount=0;
+ const rawFetch=async(input,init)=>{
+  if(options.fetch){const response=await options.fetch(input,init);if(response)return response;}
+  const req=input instanceof Request?input:new Request(new URL(input,location),init),url=new URL(req.url);requestCount++;
+  const json=value=>new Response(JSON.stringify(P.envelope(value)),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname==='/api/v0/users/current')return json({user:{id:'fixture-account'}});
+  if(url.pathname==='/api/v0/chat/create_pow_challenge')return json({challenge:{expire_at:Date.now()+60000,expire_after:60}});
+  if(url.pathname==='/api/v0/file/upload_file'){const form=await req.formData();return json(await host.importAttachment(form.get('file')));}
+  if(url.pathname==='/api/v0/file/fetch_files')return json({files:[files.get(url.searchParams.get('file_ids'))]});
+  if(url.pathname==='/api/v0/chat/completion'){
+    const body=await req.json();calls.push({call:'official',body});
+    const text=P.frame('ready',{request_message_id:3,response_message_id:4})+P.frame('delta',{v:{response:{message_id:4,parent_id:3,role:'ASSISTANT',status:nextResult==='end'?'FINISHED':'INCOMPLETE',fragments:P.fragments('fixture answer')}}})+(nextResult==='end'?P.frame('finish',{})+P.frame('close',{}):'');
+    return new Response(text,{headers:{'Content-Type':'text/event-stream'}});
+  }
+  throw Error('unexpected fixture path '+url.pathname);
+ };
+ class ProgressEvent extends Event {constructor(type,data){super(type);Object.assign(this,data);}}
+ class NativeXHR extends EventTarget {
+  constructor(){super();this.upload=new EventTarget();this.headers=new Headers();this.readyState=0;this.responseText='';this.responseType='';}
+  open(method,url){this.method=method;this.url=url;this.readyState=1;}
+  setRequestHeader(k,v){this.headers.set(k,v);}
+  getResponseHeader(k){return k.toLowerCase()==='content-type'?'text/event-stream':null;}
+  async send(body){try{const r=await rawFetch(new URL(this.url,location).href,{method:this.method,headers:this.headers,body});this.status=r.status;this.responseText=await r.text();this.response=this.responseText;this.readyState=3;this.dispatchEvent(new Event('progress'));this.readyState=4;for(const t of ['readystatechange','load','loadend'])this.dispatchEvent(new Event(t));}catch{this.dispatchEvent(new Event('error'));}}
+  abort(){this.dispatchEvent(new Event('abort'));}
+ }
+ const window={ShellProtocol:P,ShellHost:host,ShellNative:{},fetch:rawFetch,XMLHttpRequest:NativeXHR,addEventListener(){},localStorage:storage(),sessionStorage:storage()};window.window=window;window.self=window;
+ const document={readyState:'loading',addEventListener(){},getElementById(){return null;}};
+ const context={window,self:window,document,location,navigator:{sendBeacon:()=>false},localStorage:window.localStorage,sessionStorage:window.sessionStorage,URL,Request,Response,Headers,File,FormData,Blob,ReadableStream,TransformStream,TextEncoder,TextDecoder,AbortController,DOMException,EventTarget,Event,ProgressEvent,crypto,setTimeout,clearTimeout,setInterval,clearInterval,performance,MutationObserver:class{observe(){}},requestAnimationFrame:fn=>fn(),btoa:s=>Buffer.from(s).toString('base64')};
+ vm.createContext(context);vm.runInContext(asset('oneshot-prompt.js'),context);vm.runInContext(asset(official?'official.js':'adapter.js'),context);
+ if(official)window.rspackChunk_deepseek_chat[0][2](()=>({gx:async()=>({challengeResponse:{answer:1}}),Bx:()=>['x-fixture','1']}));
+ const send=async(text,parent=null)=>{const response=await window.fetch(new Request(location.origin+'/api/v0/chat/completion',{method:'POST',headers:{authorization:'fixture-only'},body:JSON.stringify({chat_session_id:official?'fixture':s.id,parent_message_id:parent,prompt:text,ref_file_ids:[]})}));return response.text();};
+ return {context,host,window,s,config,files,calls,uploads,send,notices,get saved(){return config.data;},set result(v){nextResult=v;},get pending(){return pendingStream;},get qualityCompleted(){return qualityCompleted;},armQuality(){config.promptEnabled=true;quality={token:crypto.randomUUID(),name:'Shell-持久化质量-本次.txt',content:asset('builtin_prompt_quality.txt')};}};
+}
+async function main(){
+ // Initial three-file seed must not consume clarity; only actual user gets it.
+ const a=environment();a.config.promptEnabled=true;a.host.personaState=async()=>({enabled:true});
+ a.window.__shellArmOneShot();await a.send('fixture first');
+ assert.equal(a.calls.length,2);assert(a.calls[0].call.startsWith('seed-'));
+ const seedFiles=a.calls[0].messages.flatMap(m=>m.shell_attachments||[]).map(id=>a.files.get(id));
+ assert.deepEqual(seedFiles.map(f=>f.file_name),P.seedFilenames);
+ assert(seedFiles[0].content.includes('fixture custom')&&seedFiles[0].content.includes('fixture persona'));
+ const first=a.calls[1].messages.at(-1);assert.equal(first.content,'fixture first');assert(first.shell_attachments.some(id=>a.files.get(id).file_name==='Shell-理清思维-本次.txt'));
+ assert.equal(a.window.__shellOneShotPrompt.armed(),false);
+ await trace('H1,H2','api-seed-and-user-attachments',{seedFiles:seedFiles.map(f=>f.file_name),customAndPersona:true,consumedAfterUser:true,userBodyUnchanged:true});
+ const parent=a.saved.sessions[a.s.id].current_message_id;await a.send('fixture second',parent);
+ assert(!a.calls.at(-1).messages.flatMap(m=>m.shell_attachments||[]).some(id=>a.files.get(id).file_name==='Shell-理清思维-本次.txt'));
+ // Both failure modes keep reservation; regeneration/replay do not acquire it.
+ for(const result of ['error','cancel']){const b=environment();b.window.__shellArmOneShot();b.result=result;await b.send('fixture failed');assert(b.window.__shellOneShotPrompt.armed());b.result='end';await b.send('fixture retry',b.saved.sessions[b.s.id].current_message_id);assert(!b.window.__shellOneShotPrompt.armed());}
+ // Quality once attaches on an existing conversation and restores empty.
+ const q=environment();await q.send('old');q.armQuality();await q.send('quality once',q.saved.sessions[q.s.id].current_message_id);
+ assert.equal(q.qualityCompleted,1);assert.equal(q.config.promptEnabled,false);assert(q.uploads.some(f=>f.file_name==='Shell-持久化质量-本次.txt'));
+ const before=q.uploads.length;await q.send('after once',q.saved.sessions[q.s.id].current_message_id);assert.equal(q.uploads.length,before);
+ // Continuous quality uses the normal file path every round, no auto-restore.
+ q.config.promptEnabled=true;q.config.promptEveryMessage=true;
+ for(let i=0;i<2;i++)await q.send('quality each '+i,q.saved.sessions[q.s.id].current_message_id);
+ assert.equal(q.uploads.slice(before).filter(f=>f.file_name===P.seedFilename).length,2);assert(q.config.promptEnabled);assert.equal(q.qualityCompleted,1);
+ await trace('H3','quality-once-vs-every',{onceRestoredEmpty:true,eachRoundAttachments:2,errorAndCancelRetain:true});
+ // Official fetch and XHR take the same transactional attachment path.
+ for(const xhr of [false,true]){
+  const o=environment(true);o.armQuality();o.window.__shellArmOneShot();
+  if(xhr)await new Promise((resolve,reject)=>{const x=new o.window.XMLHttpRequest();x.open('POST','/api/v0/chat/completion');x.setRequestHeader('authorization','fixture-only');x.onload=resolve;x.onerror=()=>reject(Error('XHR fixture failed'));x.send(JSON.stringify({chat_session_id:'fixture',parent_message_id:2,prompt:'official user',ref_file_ids:[]}));});
+  else await o.send('official user',2);
+  await tick();const sent=o.calls.find(c=>c.call==='official').body;assert.equal(sent.prompt,'official user');assert.equal(sent.ref_file_ids.length,2);assert(!o.window.__shellOneShotPrompt.armed());assert.equal(o.qualityCompleted,1);
+ }
+ const fail=environment(true);fail.window.__shellArmOneShot();fail.result='cancel';await fail.send('interrupted',2);assert(fail.window.__shellOneShotPrompt.armed());
+ await trace('H2,H3','official-fetch-xhr',{attachments:2,userBodyUnchanged:true,bothTransports:true,interruptionRetains:true});
+ console.log('prompt-turn-runtime: current stable assets, first-turn files, one-shot/continuous quality, fetch/XHR, failure/cancel, immutable user text passed');
+}
+if(require.main===module)main().catch(e=>{console.error(e);process.exitCode=1;});
+module.exports={environment};

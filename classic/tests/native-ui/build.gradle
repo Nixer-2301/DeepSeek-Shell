@@ -1,0 +1,78 @@
+plugins { id 'java' }
+repositories { mavenCentral(); google() }
+java { toolchain { languageVersion = JavaLanguageVersion.of(21) } }
+sourceSets.main.java {
+    srcDir '../../stable-module-src'
+    include 'com/local/deepseekshell/*.java'
+}
+configurations { androidTestAars }
+dependencies {
+    implementation fileTree(dir: '../../vendor/shizuku', include: ['*.jar'])
+    compileOnly files('J:/Android/sdk/platforms/android-37.0/android.jar')
+    testCompileOnly files('J:/Android/sdk/platforms/android-37.0/android.jar')
+    testRuntimeOnly files('J:/Android/sdk/platforms/android-37.0/android.jar')
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation('org.robolectric:robolectric:4.15.1') {
+        exclude group: 'androidx.test', module: 'monitor'
+        exclude group: 'androidx.test.espresso', module: 'espresso-idling-resource'
+    }
+    androidTestAars 'androidx.test:monitor:1.7.2@aar'
+    androidTestAars 'androidx.test.espresso:espresso-idling-resource:3.6.1@aar'
+}
+tasks.register('prepareAndroidTestAars') {
+    doLast {
+        configurations.androidTestAars.files.each { archive ->
+            copy {
+                from zipTree(archive)
+                include 'classes.jar'
+                into layout.buildDirectory.dir('test-aars')
+                rename 'classes.jar', archive.name.replace('.aar', '.jar')
+            }
+        }
+    }
+}
+test {
+    dependsOn 'prepareAndroidTestAars'
+    classpath += files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    systemProperty 'shell.debug.session', 'shell-market-icons-list-141-aed001'
+    testLogging { events 'passed', 'failed'; showStandardStreams = true }
+    maxHeapSize = '512m'
+}
+// JavaExec avoids Gradle's shaded worker bootstrap on Unicode Windows checkout paths.
+tasks.register('promptProbe', JavaExec) {
+    dependsOn 'testClasses', 'prepareAndroidTestAars'
+    classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    mainClass = 'org.junit.runner.JUnitCore'
+    args 'com.local.deepseekshell.PromptTurnTest', 'com.local.deepseekshell.BuiltinPromptTest', 'com.local.deepseekshell.AgentMemoryTest', 'com.local.deepseekshell.DeepSeekSearchTest', 'com.local.deepseekshell.MemoryRecallTest', 'com.local.deepseekshell.MemoryWorkspaceTest'
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    systemProperty 'shell.debug.session', 'shell-prompts-transient-stream-567612'
+    systemProperty 'shell.debug.trace.enabled', project.findProperty('debugTrace') ?: 'false'
+    maxHeapSize = project.findProperty('probeHeap') ?: '512m'
+    jvmArgs '-XX:+UseSerialGC', '-Xss512k'
+}
+tasks.register('layoutProbe', JavaExec) {
+    dependsOn 'testClasses', 'prepareAndroidTestAars'
+    classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    mainClass = 'org.junit.runner.JUnitCore'
+    args 'com.local.deepseekshell.MarketLayoutTest', 'com.local.deepseekshell.MarketFlowTest', 'com.local.deepseekshell.EntryLoginTest', 'com.local.deepseekshell.BackupMigrationTest', 'com.local.deepseekshell.MigrationPermissionTest', 'com.local.deepseekshell.AboutGroupsTest', 'com.local.deepseekshell.MemorySpaceTest', 'com.local.deepseekshell.UiMotionTest'
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    systemProperty 'shell.debug.session', 'shell-v141-entry-login-migration-fd277d'
+    systemProperty 'shell.debug.trace.enabled', project.findProperty('debugTrace') ?: 'false'
+    systemProperty 'shell.before', project.findProperty('beforeFix') ?: 'false'
+    maxHeapSize = project.findProperty('probeHeap') ?: '512m'
+    jvmArgs '-XX:+UseSerialGC', '-Xss512k'
+}
+
+tasks.register('localToolProbe', JavaExec) {
+    dependsOn 'testClasses', 'prepareAndroidTestAars'
+    classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
+    mainClass = 'org.junit.runner.JUnitCore'
+    args 'com.local.deepseekshell.LocalToolsTest', 'com.local.deepseekshell.Dev4IntegrationTest', 'com.local.deepseekshell.InformationSettingsTest'
+    systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
+    maxHeapSize = project.findProperty('probeHeap') ?: '256m'
+    jvmArgs '-XX:+UseSerialGC', '-Xss512k'
+}
