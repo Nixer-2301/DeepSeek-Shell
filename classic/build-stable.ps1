@@ -81,6 +81,8 @@ node "$PSScriptRoot\tests\agent-tools.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Agent tools regression failed" }
 node "$PSScriptRoot\tests\dev4-agent-rounds.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Dev4 multi-round regression failed" }
+node "$PSScriptRoot\tests\agent-protocol-v2.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Tool protocol v2 regression failed" }
 node "$PSScriptRoot\tests\dev4-beauty.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Dev4 beauty integration regression failed" }
 node "$PSScriptRoot\tests\information-settings.test.js"

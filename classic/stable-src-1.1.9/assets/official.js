@@ -288,7 +288,7 @@
     });refreshToolView(session);return shown;
   }
   function officialToolTurn(binding,messageId,raw){
-    const agent=window.ShellToolsAgent;if(!agent||binding.scope!==scope||!P.ToolProtocol.parse(raw).hasTool)return;
+    const agent=window.ShellToolsAgent;if(!agent||binding.scope!==scope||!P.ToolProtocol.parse(raw).hasProtocol)return;
     archive.toolTraces||={};const key=scope+'|'+binding.session+'|'+messageId,runKey=scope+'|'+binding.session;
     if(archive.toolTraces[key])return toolRuns.get(runKey)||Promise.resolve(archive.toolTraces[key]);
     if(!binding.toolHeaders||binding.operation==='/api/v0/chat/resume_stream')return;
@@ -311,21 +311,24 @@
           origin.message_id=user.message_id;origin.content=P.messageText(user);origin.attachment_ids=[...(user.ref_file_ids||[])];
         }
         P.ToolProtocol.continuation(origin);r.origin=origin;await persist();
-        let calls=parsed.calls,currentRaw=raw,parent=messageId;const ids=new Set();
+        let currentRaw=raw,parent=messageId,finalOnly=false,stepOnly=0;const ids=new Set();
         r.calls=[];
         for(let round=0;;round++){
-        check(controller.signal);if(calls.length>5)throw Error('单轮最多调用 5 个工具');
-        calls=P.copy(calls);for(let i=0;i<calls.length;i++){const call=calls[i];if(call.id?.startsWith('shell-call-'))call.id='official-'+messageId+'-'+round+'-'+i;if(ids.has(call.id)||!call.id)throw Error('工具 ID 无效或重复');ids.add(call.id);}
+        check(controller.signal);const part=P.ToolProtocol.parse(currentRaw);if(part.error||part.pending)throw Error(part.error||'协议标签未闭合，未执行');agent.addSteps(r,part,round);
+        if(part.hasFinal){if(!part.final)throw Error('工具后的最终回答为空');r.ack=part.final;r.final=part.final;r.head=parent;r.phase='done';break;}
+        let calls=P.copy(part.calls);if(calls.length>5)throw Error('单轮最多调用 5 个工具');if(calls.length&&finalOnly)throw Error('操作失败或被拒绝后未继续执行工具');
+        if(!calls.length&&!part.hasProtocol){if(!currentRaw.trim())throw Error('工具后的回答为空');r.ack=currentRaw;r.final=currentRaw;r.head=parent;r.phase='done';break;}
+        if(!calls.length&&++stepOnly>1)throw Error('模型连续只返回步骤，未给出工具或最终回答');if(calls.length)stepOnly=0;
+        for(let i=0;i<calls.length;i++){const call=calls[i];if(call.id?.startsWith('shell-call-'))call.id='official-'+messageId+'-'+round+'-'+i;if(ids.has(call.id)||!call.id)throw Error('工具 ID 无效或重复');ids.add(call.id);}
         const batch=agent.record(binding.session,messageId,currentRaw,calls);batch.origin=origin;r.calls.push(...calls);
-        await progress?.update('executing',calls.map(c=>c.function.name));
-        await agent.execute(batch,scope+'|'+binding.session,controller.signal,persist,r);
+        if(calls.length){await progress?.update('executing',calls.map(c=>c.function.name));await agent.execute(batch,scope+'|'+binding.session,controller.signal,persist,r);}
         check(controller.signal);if(scope!==r.account)throw Error('账号已切换');r.phase='confirming';await persist();agent.register(r);
         const files=[];for(const result of batch.results){const id=result.ok&&result.result?.screenshot?.image_id;if(!id)continue;if(!host.toolImage)throw Error('截图附件通道未就绪');const image=await host.toolImage(id);check(controller.signal);const bytes=Uint8Array.from(atob(image.base64),c=>c.charCodeAt(0));files.push(await uploadToolFile(new File([bytes],image.name||'工具截图.jpg',{type:image.mime||'image/jpeg'}),binding.toolHeaders,controller.signal));}
         await progress?.update('thinking');
         const path='/api/v0/chat/completion',headers=await proof(path,binding.toolHeaders,controller.signal);
         headers.set('content-type','application/json');
-        const failed=batch.results.some(v=>!v.ok);
-        let instruction=P.ToolProtocol.continuation(r.origin,batch.results);if(!failed)instruction=instruction.replace('本阶段不再调用工具，不输出协议标签。','如仍需工具才能完成当前任务，可继续调用已开启的工具，每轮最多五个独立工具；有依赖的操作分轮。不重复已成功、失败或被拒绝的操作。任务完成后回答原用户，不再输出协议标签。');
+        finalOnly=finalOnly||batch.results.some(v=>!v.ok);
+        const instruction=P.ToolProtocol.continuation(r.origin,batch.results,{finalOnly,repair:!calls.length});
         const payload={...binding.toolPayload,chat_session_id:binding.session,parent_message_id:parent,prompt:instruction,ref_file_ids:files.map(f=>f.id),search_enabled:false,thinking_enabled:false};delete payload.client_stream_id;
         let nextId=null;
         const reducer=new P.OfficialReducer(),parser=new P.SseReader(event=>{
@@ -345,9 +348,7 @@
         await reader.cancel().catch(()=>{});reader=null;
         const answer=P.messageText(reducer.root.response);if(!answer.trim()||answer.length>200000)throw Error('工具后的回答为空或过长，未自动重试');
         check(controller.signal);if(scope!==r.account)throw Error('账号已切换');
-        const next=P.ToolProtocol.parse(answer);if(next.error||next.pending)throw Error(next.error||'工具标签未闭合');
-        if(next.hasTool){if(failed)throw Error('操作失败或被拒绝后未继续执行工具');calls=next.calls;currentRaw=answer;parent=nextId;r.head=nextId;await persist();continue;}
-        r.ack=answer;r.final=answer;r.head=r.ackId;r.phase='done';break;
+        currentRaw=answer;parent=nextId;r.head=nextId;await persist();
         }
       }catch(error){r.phase='failed';r.error=error.message||'工具结果未确认，未自动重试';}
       finally{binding.toolSignal?.removeEventListener('abort',abort);if(reader)await reader.cancel().catch(()=>{});await persist().catch(()=>{});agent.register(r);toolControllers.delete(runKey);await progress?.finish();}
@@ -472,7 +473,7 @@
         // Our extra retention snapshots change the frontend's inherited path.
         // Explicitly resolve EVERY subsequent original top-level delta using
         // the independent server parser state to prevent cross-frame corruption.
-        if(window.ShellToolsAgent&&P.ToolProtocol.parse(P.messageText(reducer.root.response)).hasTool){
+        if(window.ShellToolsAgent&&P.ToolProtocol.parse(P.messageText(reducer.root.response)).hasProtocol){
           const projected=P.copy(reducer.root.response);for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.visible(f.content);
           // The official mobile renderer rejects mid-stream response-root SET.
           output+=P.frame('delta',{p:'response/fragments',o:'SET',v:projected.fragments||[]});

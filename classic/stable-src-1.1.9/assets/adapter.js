@@ -479,7 +479,7 @@
         if(window.ShellToolsAgent){
           window.ShellToolsAgent.setView(run.session.id,run.session.messages,config.connection+'|'+run.session.id);
           if(host.localToolCatalog){const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具状态暂不可用，原消息未发送');messages.unshift({role:'system',content:'本次请求重新读取的手机本地工具开关（覆盖旧附件中的状态；模型不能授予系统权限）：已开启 '+JSON.stringify((catalog.tools||[]).filter(tool=>tool.enabled).map(tool=>tool.name))+'。未列出的本地工具尚未开启，需用户自行在设置中开启。实际执行仍以原生权限校验和本次确认结果为准。'});}
-          messages.unshift({role:'system',content:'Shell 客户端工具：可调用提供的 SKILL 和记忆函数。需要保存时只保存用户明确事实，默认记忆范围 conversation；跨对话偏好才用 global。工具调用是本次回复的中间步骤；收到工具结果后，本次回复尚未完成，请利用结果继续回答明确指定的 target_user_message，没有明确问题时自然回应它。不要只确认收到结果或等待用户重问；'+(agentWeb?'联网模式允许在预算内继续思考和调用工具，最后再回答当前问题。':'最终回答阶段不再次调用工具。')});
+          messages.unshift({role:'system',content:'Shell 客户端工具：可调用提供的 SKILL 和记忆函数。需要保存时只保存用户明确事实，默认记忆范围 conversation；跨对话偏好才用 global。工具调用是本次回复的中间步骤；收到工具结果后，本次回复尚未完成，请利用结果继续回答明确指定的 target_user_message，没有明确问题时自然回应它。不要只确认收到结果或等待用户重问。'+P.ToolProtocol.instructions});
           // Memory retrieval is an explicit model tool, not an extra remote job on every turn.
         }
         const resumedSearch=run.continuing?P.WebSearch.stored(run.answer.search_data):null;
