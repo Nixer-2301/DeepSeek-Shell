@@ -19,7 +19,7 @@ assert(native.includes('JSONObject.quote(css)'));assert(native.includes('catch (
 const channel=asset('gecko-extension/feature-bootstrap.js');
 assert(channel.includes('value.code.length > 1048576'));assert(channel.includes('shell_bootstrap'));
 assert(channel.includes("value.origin !== 'https://chat.deepseek.com'"));
-assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4027','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
+assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4028','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
 const scripts=['gecko-extension/page.js','bridge.js','protocol.js','skill-runtime.js','adapter.js','oneshot-prompt.js','readaloud.js','appearance.js','beauty-bootstrap.js'];
 const maxBundle=scripts.reduce((n,name)=>n+asset(name).length+5,code.length+asset('beauty-information.js').length);
 assert(maxBundle<1048576,'native-only Gecko bundle stays below the bounded transport limit');

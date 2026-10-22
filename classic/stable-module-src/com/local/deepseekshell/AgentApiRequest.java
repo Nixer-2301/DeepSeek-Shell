@@ -38,6 +38,7 @@ public final class AgentApiRequest {
         // Chat Completions-shaped messages here made Responses/Messages requests fail
         // with HTTP 422 before an Agent tool call was even started.
         convertMessages(base,mode,messages);
+        deepSeekThinking(base,config,mode,call);
         if(call==null||!call.startsWith("api-agent-"))return base;
         boolean confirmation=call.contains("-confirm-");
         // The final answer has no tools: a result must not start an unbounded loop.
@@ -59,15 +60,24 @@ public final class AgentApiRequest {
         else if("anthropic_messages".equals(mode))base.put("messages",anthropic(messages));
         return base;
     }
+    private static void deepSeekThinking(JSONObject body,JSONObject config,String mode,String call) throws Exception {
+        if(!DeepSeekWebSearch.official(config))return;
+        boolean enabled=call!=null&&call.contains("-medium-")&&!call.contains("-local-")&&!call.contains("-confirm-");
+        // Flash uses an explicit on/off switch. reasoning_effort controls only
+        // intensity and cannot disable thinking; every transport entry uses this policy.
+        body.remove("reasoning_effort");
+        if("responses".equals(mode)) {
+            body.remove("thinking");body.put("reasoning",new JSONObject().put("effort",enabled?"high":"none"));
+        } else {
+            JSONObject thinking=new JSONObject().put("type",enabled?"enabled":"disabled");
+            if("anthropic_messages".equals(mode)) {if(enabled)thinking.put("budget_tokens",4096);}
+            else if(enabled)body.put("reasoning_effort","high");
+            body.put("thinking",thinking);
+        }
+    }
     public static JSONObject body(android.app.Activity activity,JSONObject config,JSONArray messages,String call) throws Exception {
         String mode=config.optString("apiRequestMode","chat_completions");
-        JSONObject out=body(config,LocalToolImages.materialize(activity,messages,mode),call);
-        if(call!=null&&call.startsWith("api-agent-")&&DeepSeekWebSearch.official(config)){
-            boolean execution=call.contains("-local-")||call.contains("-confirm-");
-            if("responses".equals(mode)){out.remove("thinking");out.put("reasoning",new JSONObject().put("effort",execution?"none":"high"));}
-            else out.put("thinking",new JSONObject().put("type",execution?"disabled":"enabled"));
-        }
-        return out;
+        return body(config,LocalToolImages.materialize(activity,messages,mode),call);
     }
     static JSONArray responses(JSONArray messages) throws Exception {
         JSONArray out=new JSONArray();

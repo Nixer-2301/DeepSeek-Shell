@@ -18,9 +18,10 @@ async function stage(page,{title='正在思考',code=false,dark=false,font=16}={
     <style>:root{color-scheme:${dark?'dark':'light'};--dsw-alias-bg-base:${dark?'#202124':'#fff'}}
     body{font:${font}px/1.65 sans-serif;margin:18px;background:var(--dsw-alias-bg-base);color:${dark?'#ddd':'#333'}}
     ._245c867{padding:8px 0;color:inherit}.ds-think-content{padding-left:14px;border-left:1px solid #aaa}
+    .e1675d8b{padding:5px 0 5px 22px;position:relative}.e1675d8b ._9ecc93a{border-left:1px solid #aaa;height:calc(100% - 24px);position:absolute;top:31px;left:7.5px}
     .ds-markdown p{margin:0}pre{white-space:pre}._4d41763{font:inherit}</style>
     <div id="root"><div class="_74c0879"><div class="_245c867"><div class="_5ab5d64"><span class="_4d41763"></span></div><div class="c99b79f8"></div></div><div class="c2b72bb8"></div>
-    <div class="ds-think-content"><div class="ds-markdown"></div></div><div class="_8f7678d"></div></div>
+    <div class="e1675d8b ds-think-content"><div class="_9ecc93a"></div><div class="ds-markdown"></div></div><div class="_8f7678d"></div></div>
     <div class="ds-assistant-message-main-content">正文原样保留。Answer unchanged.</div></div>`);
   await page.evaluate(({title,code})=>{
     window.ShellHost={load:async()=>({})};window.ShellNative={postMessage(){}};
@@ -54,6 +55,7 @@ async function run(page,out){
     if(out)await page.screenshot({path:path.join(out,`reasoning-preview-${width}.png`),scale:'css'});
     await page.getByRole('button',{name:/展开完整思考/}).click();await mode(page,'expanded');
     const expanded=await snapshot(page);assert(expanded.height>initial.height*2);assert.equal(expanded.lines,30);assert.equal(expanded.nativeToggleCount,0);
+    assert(await page.locator('.ds-think-content').evaluate(el=>el.querySelector('.ds-markdown').getBoundingClientRect().left-el.querySelector('._9ecc93a').getBoundingClientRect().right>=12),'native guide must keep its text gutter');
     if(out&&width===390)await page.screenshot({path:path.join(out,'reasoning-expanded-390.png'),scale:'css'});
     await page.getByRole('button',{name:/收起思考/}).press('Enter');await mode(page,'preview');
     await page.getByRole('button',{name:/展开完整思考/}).click();

@@ -63,6 +63,8 @@ node "$PSScriptRoot\tests\protocol.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Protocol tests failed" }
 node "$PSScriptRoot\tests\connection-migration.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Connection migration test failed" }
+node "$PSScriptRoot\tests\api-session-delete.test.js"
+if ($LASTEXITCODE -ne 0) { throw "API session deletion tests failed" }
 node "$PSScriptRoot\tests\empty-store-regression.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Empty-store regression failed" }
 node "$PSScriptRoot\tests\prompt-turn-runtime.test.js"

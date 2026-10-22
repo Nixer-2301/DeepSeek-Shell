@@ -71,7 +71,7 @@ tasks.register('localToolProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'com.local.deepseekshell.LocalToolsTest', 'com.local.deepseekshell.Dev4IntegrationTest', 'com.local.deepseekshell.InformationSettingsTest', 'com.local.deepseekshell.AvatarCropTest'
+    args 'com.local.deepseekshell.LocalToolsTest', 'com.local.deepseekshell.Dev4IntegrationTest', 'com.local.deepseekshell.InformationSettingsTest', 'com.local.deepseekshell.AvatarCropTest', 'com.local.deepseekshell.DeepSeekThinkingTest'
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     maxHeapSize = project.findProperty('probeHeap') ?: '256m'
     jvmArgs '-XX:+UseSerialGC', '-Xss512k'

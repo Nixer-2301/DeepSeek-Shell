@@ -344,7 +344,22 @@
       }),cache_control:'REPLACE',cache_reset_at:0});
     }
     if(path==='/api/v0/chat_session/update' || path==='/api/v0/chat_session/update_title') {const s=session();if(typeof data.title==='string'){s.title=data.title.slice(0,200);if(store.data.preinjections[s.id])store.data.preinjections[s.id].userTitle=s.title;}if(typeof data.pinned==='boolean')s.pinned=data.pinned;s.updated_at=Date.now()/1000;await save();return json({chat_session:metadata(s),title:s.title,chat_session_updated_at:s.updated_at});}
-    if(path==='/api/v0/chat_session/delete'){const s=session();if(active.has(s.id))throw Error('请先停止生成');delete store.data.sessions[s.id];await save();return json({});}
+    if(path==='/api/v0/chat_session/delete'||path==='/api/v0/chat_session/delete_all'){
+      if(persistenceError)throw Error('本机保存失败，请先重启检查');
+      const ids=path.endsWith('/delete_all')?store.list(config.connection).map(s=>s.id):
+        data.chat_session_ids??[data.chat_session_id||url.searchParams.get('chat_session_id')];
+      if(!Array.isArray(ids)||!ids.length&&!path.endsWith('/delete_all')||ids.some(id=>typeof id!=='string'||!id.trim()))throw Error('请选择要删除的对话');
+      // The pinned renderer posts an array even for a single deletion. Validate
+      // the entire batch before mutating, preserving connection and live-run guards.
+      const sessions=[...new Set(ids)].map(id=>store.get(id,config.connection));
+      if(sessions.some(s=>active.has(s.id)))throw Error('请先停止生成');
+      const removed=[];
+      for(const s of sessions)for(const key of ['sessions','preinjections','contextCompactions','memoryRevisions','withdrawnRevisionsSent','memoryMaintenance']){
+        const map=store.data[key];if(map&&Object.hasOwn(map,s.id)){removed.push([map,s.id,map[s.id]]);delete map[s.id];}
+      }
+      try{await save();}catch(error){for(const [map,id,value]of removed)map[id]=value;throw error;}
+      return json({});
+    }
     if(path==='/api/v0/chat/stop_stream'){active.get(data.chat_session_id)?.cancel();return json({});}
     if(path==='/api/v0/chat/resume_stream'){
       const s=session(),requested=data.response_message_id??data.message_id??url.searchParams.get('response_message_id')??url.searchParams.get('message_id')??s.current_message_id;

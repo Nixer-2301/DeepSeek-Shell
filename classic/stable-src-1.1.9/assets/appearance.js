@@ -118,7 +118,7 @@
   [data-shell-reasoning-state]{--shell-reasoning-neutral:#62666e;min-width:0;max-width:100%;box-sizing:border-box}
   html [data-shell-reasoning-state],html [data-shell-reasoning-state] > ._245c867,html [data-shell-reasoning-state] > ._245c867 .c99b79f8,html [data-shell-reasoning-state] .ds-think-content{background:transparent!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
   html [data-shell-reasoning-state] > ._245c867{font-size:12px!important;padding:0!important}
-  html [data-shell-reasoning-state] .ds-think-content{font-size:13px!important;padding:4px 0 8px!important}
+  html [data-shell-reasoning-state] .ds-think-content{font-size:13px!important;padding:4px 0 8px!important;padding-inline-start:22px!important}
   html [data-shell-reasoning-state] .ds-think-content .ds-markdown{font-size:13px!important;line-height:1.65}
   html [data-shell-reasoning-state] .ds-think-content::before,html [data-shell-reasoning-state] .ds-think-content::after{border:0!important;background:none!important;box-shadow:none!important}
   html[data-shell-dark] [data-shell-reasoning-state],html[data-ds-dark-theme] [data-shell-reasoning-state],html:has(body[data-ds-dark-theme]) [data-shell-reasoning-state]{--shell-reasoning-neutral:#b0b3ba}
