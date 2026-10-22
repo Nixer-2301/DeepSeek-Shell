@@ -98,7 +98,7 @@ public final class AboutContent {
     /** Build-channel-aware about text; the APK package is the source of truth. */
     public static String text(Context context) {
         String version = "1.2.0-dev-4";
-        long code = 146;
+        long code = 145;
         boolean dev = false;
         if (context != null) {
             try {
