@@ -98,7 +98,7 @@ public final class AboutContent {
     /** Build-channel-aware about text; the APK package is the source of truth. */
     public static String text(Context context) {
         String version = "1.2.0-dev-4";
-        long code = 145;
+        long code = 146;
         boolean dev = false;
         if (context != null) {
             try {
@@ -119,14 +119,14 @@ public final class AboutContent {
                 + "- API适配DeepSeek的搜索接口（仅支持DeepSeek端点）\n"
                 + "- 增加了模型可调用工具 // Dev-3\n"
                 + "- 优化设置项\n"
-                + "- 增强记忆功能及可视化记忆\n\n"
-                + "以往更新内容\n"
-                + "- 太多了懒得写（doge）\n"
-                + "另外，更新内容其实有这篇更新内容.txt\n"
-                + "我希望应用多一点活人味，GPT在写的时候感觉毫无感情，像是个机器人一样\n"
-                + "要是能让用户能在用软件的过程中为软件的设计而笑\n"
-                + "以后会埋入很多很多的彩蛋和好玩的内容~\n"
-                + "不要拿去售卖，二改哦\n\n"
+                + "- 增强记忆功能及可视化记忆\n"
+                + "- 工具调用优化 // Dev-4\n"
+                + "- 新增美化功能（实验性）\n"
+                + "- HTTP错误将按照错误码进行对照并悬浮窗提醒\n"
+                + "- 修复：API下无法删除对话\n"
+                + "- 修复：Response API无法使用\n\n"
+                + "禁止转卖\n"
+                + "若您是通过非官方渠道（shell.nixer.top官网，交流群群文件等由Nixer所管理的渠道）下载，请添加下方群聊获取官方版本，我们不对非官方渠道的版本的安全做保障，您的数据可能泄露。\n\n"
                 + "使用说明\n"
                 + "• 官网模式访问 DeepSeek 官网，API 模式访问你配置的 HTTPS 接口。\n"
                 + "• 用户消息和剧情优先于后台提示词、SKILL 命令说明与记忆。\n"
