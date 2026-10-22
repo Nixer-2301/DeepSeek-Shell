@@ -39,9 +39,16 @@ public class InformationSettingsTest {
  @Test public void informationEditorOpensWithoutChangingStoredIdentity()throws Exception{
   InformationSettingsActivity a=Robolectric.buildActivity(InformationSettingsActivity.class).setup().get();assertEquals(3,LocalToolsTest.views(a.getWindow().getDecorView(),EditText.class).size());assertEquals("",InformationStore.value(a,"user_name",""));assertEquals("",InformationStore.userPersonaId(a));a.finish();
  }
- @Test public void settingDestinationIsRememberedOnlyUntilExplicitReturn()throws Exception{
-  LocalToolsTest.ToolActivity owner=Robolectric.buildActivity(LocalToolsTest.ToolActivity.class).setup().get();SettingsRetention.launch(owner,LocalToolsActivity.class);assertEquals(LocalToolsActivity.class,SettingsRetention.destination(owner));Intent intent=LocalToolsTest.shadowActivity(owner).getNextStartedActivity();assertEquals(owner.getLocalClassName(),intent.getStringExtra(SettingsRetention.EXTRA));
-  Activity child=Robolectric.buildActivity(Activity.class,intent).setup().get();SettingsRetention.returned(child);assertNull(SettingsRetention.destination(owner));child.finish();owner.finish();
+ @Test public void settingsNavigationDoesNotPersistDestination()throws Exception{
+  LocalToolsTest.ToolActivity owner=Robolectric.buildActivity(LocalToolsTest.ToolActivity.class).setup().get();
+  SettingsRetention.launch(owner,LocalToolsActivity.class);
+  assertNull(SettingsRetention.destination(owner));
+  Intent intent=LocalToolsTest.shadowActivity(owner).getNextStartedActivity();
+  assertNull(intent.getStringExtra(SettingsRetention.EXTRA));
+  Activity child=Robolectric.buildActivity(Activity.class,intent).setup().get();
+  SettingsRetention.returned(child);
+  assertNull(SettingsRetention.destination(owner));
+  child.finish();owner.finish();
  }
  @Test public void latestAvatarChoiceWinsAndResetCancelsPendingWrites()throws Exception{
   Context c=RuntimeEnvironment.getApplication();InformationStore.resetAvatars(c);

@@ -17715,34 +17715,10 @@
     :cond_a
     :goto_7
     :try_start_c
-    new-instance v0, Ljava/lang/StringBuilder;
+    invoke-static {v2}, Lcom/local/deepseekshell/ApiHttpErrors;->message(I)Ljava/lang/String;
 
     .line 513
     .line 514
-    invoke-direct {v0, v6}, Ljava/lang/StringBuilder;-><init>(Ljava/lang/String;)V
-
-    .line 515
-    .line 516
-    .line 517
-    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(I)Ljava/lang/StringBuilder;
-
-    .line 518
-    .line 519
-    .line 520
-    const-string v2, "\uff1b\u672a\u91cd\u8bd5\u6216\u8f6c\u53d1\u5230\u5176\u4ed6\u5730\u5740"
-
-    .line 521
-    .line 522
-    invoke-virtual {v0, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 523
-    .line 524
-    .line 525
-    invoke-virtual {v0}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    .line 526
-    .line 527
-    .line 528
     move-result-object v6
 
     .line 529

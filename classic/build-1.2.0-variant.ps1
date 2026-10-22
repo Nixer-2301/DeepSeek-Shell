@@ -10,7 +10,8 @@ $ErrorActionPreference = 'Stop'
 $root = $PSScriptRoot
 $source = Join-Path $root 'stable-src-1.1.9'
 $manifestPath = Join-Path $source 'AndroidManifest.xml'
-$original = Get-Content -Raw -LiteralPath $manifestPath
+$originalBytes = [IO.File]::ReadAllBytes($manifestPath)
+$original = [IO.File]::ReadAllText($manifestPath)
 
 if ($Channel -eq 'dev') {
     if (-not $OutputApk) { $OutputApk = Join-Path $root '..\build\DeepSeek-Shell-Free-v1.2.0-dev-4-v145.apk' }
@@ -34,13 +35,13 @@ try {
     $manifest = [regex]::Replace($manifest, 'android:versionCode="[0-9]+"', 'android:versionCode="' + $VersionCode + '"', 1)
     $manifest = [regex]::Replace($manifest, 'android:versionName="[^"]+"', 'android:versionName="' + $VersionName + '"', 1)
     $manifest = [regex]::Replace($manifest, 'android:label="[^"]+"', 'android:label="' + $label + '"', 1)
-    Set-Content -LiteralPath $manifestPath -Value $manifest -Encoding UTF8
+    [IO.File]::WriteAllText($manifestPath, $manifest, (New-Object Text.UTF8Encoding($false)))
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build-stable.ps1') `
         -SourceDir $source -OutputApk $OutputApk -VersionCode $VersionCode `
         -VersionName $VersionName -AppLabel $label
     if ($LASTEXITCODE -ne 0) { throw "variant build failed" }
 } finally {
-    Set-Content -LiteralPath $manifestPath -Value $original -Encoding UTF8
+    [IO.File]::WriteAllBytes($manifestPath, $originalBytes)
 }
 
 Write-Output "Built $Channel package $package -> $OutputApk"

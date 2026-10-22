@@ -59,7 +59,7 @@ public final class LocalToolsActivity extends Activity {
     @Override public void onDestroy(){handler.removeCallbacksAndMessages(null);if(root!=null)root.animate().cancel();super.onDestroy();}
     @Override public void onBackPressed(){finish();}
     @Override public void finish(){
-        if(leaving)return;leaving=true;SettingsRetention.returned(this);
+        if(leaving)return;leaving=true;
         if(search!=null)((InputMethodManager)getSystemService(INPUT_METHOD_SERVICE)).hideSoftInputFromWindow(search.getWindowToken(),0);
         if(root!=null)UiMotion.exit(root,()->closePage());else closePage();
     }

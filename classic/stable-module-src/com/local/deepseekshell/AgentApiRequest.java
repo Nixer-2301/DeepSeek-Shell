@@ -33,10 +33,13 @@ public final class AgentApiRequest {
     public static JSONObject body(JSONObject config,JSONArray messages,String call) throws Exception {
         String requestedMode=config.optString("apiRequestMode","chat_completions");if(!"responses".equals(requestedMode)&&!"anthropic_messages".equals(requestedMode)){messages=new JSONArray(messages.toString());for(int i=0;i<messages.length();i++)messages.getJSONObject(i).remove("shell_provider_reasoning");}
         JSONObject base=(JSONObject)Class.forName("com.local.deepseekshell.OfflineApiRequest").getMethod("body",JSONObject.class,JSONArray.class,String.class).invoke(null,config,messages,call);
+        String mode=config.optString("apiRequestMode","chat_completions");
+        // The regular API turn also needs provider-native message items. Returning the
+        // Chat Completions-shaped messages here made Responses/Messages requests fail
+        // with HTTP 422 before an Agent tool call was even started.
+        convertMessages(base,mode,messages);
         if(call==null||!call.startsWith("api-agent-"))return base;
-        String mode=config.optString("apiRequestMode","chat_completions");boolean confirmation=call.contains("-confirm-");
-        if("responses".equals(mode))base.put("input",responses(messages));
-        else if("anthropic_messages".equals(mode))base.put("messages",anthropic(messages));
+        boolean confirmation=call.contains("-confirm-");
         // The final answer has no tools: a result must not start an unbounded loop.
         if(!confirmation){
             JSONArray tools=new JSONArray();JSONArray definitions=definitions(call.contains("-web-")&&DeepSeekWebSearch.official(config));
@@ -49,6 +52,11 @@ public final class AgentApiRequest {
             base.put("tools",tools);
         }
         if(confirmation){if("anthropic_messages".equals(mode))base.put("max_tokens",8192);else if("responses".equals(mode))base.put("max_output_tokens",8192);else base.put("max_tokens",8192);}
+        return base;
+    }
+    static JSONObject convertMessages(JSONObject base,String mode,JSONArray messages) throws Exception {
+        if("responses".equals(mode))base.put("input",responses(messages));
+        else if("anthropic_messages".equals(mode))base.put("messages",anthropic(messages));
         return base;
     }
     public static JSONObject body(android.app.Activity activity,JSONObject config,JSONArray messages,String call) throws Exception {

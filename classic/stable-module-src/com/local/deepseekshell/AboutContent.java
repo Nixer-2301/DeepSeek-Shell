@@ -11,15 +11,18 @@ import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import java.lang.ref.WeakReference;
 import android.widget.Toast;
 
 public final class AboutContent {
     private AboutContent() {}
+    private static volatile WeakReference<Activity> dataOwner = new WeakReference<>(null);
     private static final String[] GROUP_NAMES = {"NixerのAI交流群", "NixerのAI交流2群"};
     private static final String[] GROUP_NUMBERS = {"1121692703", "1126866896"};
     private static final String[] GROUP_KEYS = {"DLYTLq3A-i5qtFWZFYuLNli4GXQJNP7A", "0w9qZsevFBbALA7kkGvac6j3yOVgZpVG"};
 
     public static LinearLayout view(Activity activity) {
+        if (!(activity instanceof AboutActivity)) dataOwner = new WeakReference<>(activity);
         LinearLayout layout = new LinearLayout(activity);
         layout.setOrientation(LinearLayout.VERTICAL);
         int padding = MarketUi.dp(activity, 18);
@@ -41,8 +44,26 @@ public final class AboutContent {
             layout.addView(button, params);
             button.setOnClickListener(v -> joinGroup(activity, index));
         }
+        TextView dataHeading = MarketUi.text(activity, "数据管理", 16, MarketUi.TEXT);
+        LinearLayout.LayoutParams dataTitleParams = new LinearLayout.LayoutParams(-1, -2);
+        dataTitleParams.topMargin = MarketUi.dp(activity, 22);
+        dataTitleParams.bottomMargin = MarketUi.dp(activity, 8);
+        layout.addView(dataHeading, dataTitleParams);
+        TextView export = MarketUi.action(activity, "导出聊天记录", false);
+        export.setContentDescription("数据管理：导出聊天记录");
+        LinearLayout.LayoutParams exportParams = new LinearLayout.LayoutParams(-1, -2);
+        layout.addView(export, exportParams);
+        export.setOnClickListener(v -> {
+            Activity owner = dataOwner.get();
+            if (owner == null) owner = activity;
+            try { owner.startActivity(new Intent(owner, DataManagementActivity.class)); }
+            catch (RuntimeException error) { Toast.makeText(owner, "无法打开数据管理：" + error.getMessage(), Toast.LENGTH_SHORT).show(); }
+        });
         return layout;
     }
+
+    static Activity dataOwner() { return dataOwner.get(); }
+    static void setDataOwner(Activity activity) { if (activity != null) dataOwner = new WeakReference<>(activity); }
 
     static Uri groupUri(int index) {
         return Uri.parse("mqqopensdkapi://bizAgent/qm/qr?url=http%3A%2F%2Fqm.qq.com%2Fcgi-bin%2Fqm%2Fqr%3Ffrom%3Dapp%26p%3Dandroid%26jump_from%3Dwebapi%26k%3D" + GROUP_KEYS[index]);

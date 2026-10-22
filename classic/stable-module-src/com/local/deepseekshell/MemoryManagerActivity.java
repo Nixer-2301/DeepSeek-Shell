@@ -40,7 +40,7 @@ public final class MemoryManagerActivity extends Activity {
     private TextView workspacePicker;
     private String selectedConversation="";
     private View pageView;private boolean leavingPage;
-    @Override public void finish(){if(leavingPage)return;leavingPage=true;SettingsRetention.returned(this);if(pageView==null){super.finish();UiMotion.noSystemTransition(this);}else UiMotion.exit(pageView,()->{super.finish();UiMotion.noSystemTransition(this);});}
+    @Override public void finish(){if(leavingPage)return;leavingPage=true;if(pageView==null){super.finish();UiMotion.noSystemTransition(this);}else UiMotion.exit(pageView,()->{super.finish();UiMotion.noSystemTransition(this);});}
     @Override protected void onDestroy(){if(pageView!=null)pageView.animate().cancel();super.onDestroy();}
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }

@@ -56,4 +56,21 @@ public class AboutGroupsTest {
         assertEquals("1126866896",clipboard.getPrimaryClip().getItemAt(0).getText());
         activity.finish();
     }
+    @Test public void aboutExistsOnlyInSettingsAndKeepsMainDataOwner() {
+        RecordingActivity owner=Robolectric.buildActivity(RecordingActivity.class).setup().get();
+        LinearLayout root=MarketUi.vertical(owner);
+        TextView legacy=MarketUi.text(owner,"关于",14,MarketUi.TEXT);
+        legacy.setContentDescription("关于\n版本记录、帮助与声明");root.addView(legacy);
+        FloatingSettings.install(owner,root,15);
+        assertEquals("the moved About entry must leave the original quick menu",-1,root.indexOfChild(legacy));
+        assertEquals(2,root.getChildCount()); assertNull(owner.last);
+        root.getChildAt(0).performClick();
+        android.view.View about=LocalToolsTest.views(root,android.view.View.class).stream().filter(v->"设置：关于".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
+        about.performClick();assertEquals(AboutActivity.class.getName(),owner.last.getComponent().getClassName());assertSame(owner,AboutContent.dataOwner());
+        AboutActivity page=Robolectric.buildActivity(AboutActivity.class,owner.last).setup().get();assertSame(owner,AboutContent.dataOwner());
+        TextView export=LocalToolsTest.views(page.getWindow().getDecorView(),TextView.class).stream().filter(v->"数据管理：导出聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
+        export.performClick();assertEquals(DataManagementActivity.class.getName(),owner.last.getComponent().getClassName());
+        ((LinearLayout)root.getChildAt(0)).getChildAt(0).performClick();assertEquals(2,root.getChildCount());assertEquals(-1,root.indexOfChild(legacy));
+        page.finish();owner.finish();
+    }
 }

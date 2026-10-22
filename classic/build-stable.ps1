@@ -79,6 +79,10 @@ node "$PSScriptRoot\tests\reasoning-projection.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Reasoning projection regression failed" }
 node "$PSScriptRoot\tests\agent-tools.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Agent tools regression failed" }
+node "$PSScriptRoot\tests\tool-error-status.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Tool error status regression failed" }
+node "$PSScriptRoot\tests\api-request-shape.test.js"
+if ($LASTEXITCODE -ne 0) { throw "API request shape regression failed" }
 node "$PSScriptRoot\tests\dev4-agent-rounds.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Dev4 multi-round regression failed" }
 node "$PSScriptRoot\tests\agent-protocol-v2.test.js"
@@ -116,11 +120,20 @@ if ($LASTEXITCODE -ne 0) { throw "APK update regression tests failed" }
 
 # aapt2 on Windows can misdecode non-ASCII command-line paths. Build through a
 # stable ASCII junction while keeping the editable source in its original path.
+$sourceTarget = [IO.Path]::GetFullPath((Resolve-Path -LiteralPath $SourceDir).Path)
 if (Test-Path -LiteralPath $apktoolSource) {
     $item = Get-Item -LiteralPath $apktoolSource -Force
     if ($item.LinkType -ne "Junction") { throw "Unexpected apktool staging path: $apktoolSource" }
+    $stagingTarget = [IO.Path]::GetFullPath([string]$item.Target)
+    if ($stagingTarget -ne $sourceTarget) {
+        Write-Output "Refreshing stale apktool staging junction: $stagingTarget -> $sourceTarget"
+        # Delete only the junction, never its source tree. Windows PowerShell's
+        # Remove-Item can fail with NullReferenceException on directory links.
+        [IO.Directory]::Delete($apktoolSource)
+        New-Item -ItemType Junction -Path $apktoolSource -Target $sourceTarget | Out-Null
+    }
 } else {
-    New-Item -ItemType Junction -Path $apktoolSource -Target $SourceDir | Out-Null
+    New-Item -ItemType Junction -Path $apktoolSource -Target $sourceTarget | Out-Null
 }
 if (Test-Path -LiteralPath $apktoolLink) {
     $item = Get-Item -LiteralPath $apktoolLink -Force
@@ -174,6 +187,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw "APK staging extraction failed" }
     Repair-DexChecksum (Join-Path $repack "classes.dex")
     if (Test-Path -LiteralPath (Join-Path $repack "classes2.dex")) { Repair-DexChecksum (Join-Path $repack "classes2.dex") }
+    # R8 removed these PQC algorithms but left their lookup tables. Refuse to
+    # trim them if a future DEX reintroduces an algorithm or resource reference.
+    java "$PSScriptRoot\tests\ApkDevReleaseCheck.java" --pqc-precheck $repack
+    if ($LASTEXITCODE -ne 0) { throw "PQC resource removal precheck failed" }
+    $unusedPqcFiles = @(
+        "org/bouncycastle/pqc/crypto/picnic/lowmc.properties",
+        "org/bouncycastle/pqc/crypto/sike/p434.properties",
+        "org/bouncycastle/pqc/crypto/sike/p503.properties",
+        "org/bouncycastle/pqc/crypto/sike/p610.properties",
+        "org/bouncycastle/pqc/crypto/sike/p751.properties"
+    )
+    foreach ($path in $unusedPqcFiles) {
+        $file = Join-Path $repack $path
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file -Force }
+    }
+    Write-Output "Removed five unreferenced PQC lookup-table paths from staged APK"
     $emulatorFiles = @(Get-ChildItem -LiteralPath (Join-Path $repack "lib\x86_64") -File -Recurse -ErrorAction SilentlyContinue)
     foreach ($file in $emulatorFiles) { Remove-Item -LiteralPath $file.FullName -Force }
     if (Test-Path -LiteralPath (Join-Path $repack "lib\x86_64")) { Remove-Item -LiteralPath (Join-Path $repack "lib\x86_64") -Force -Recurse }
@@ -200,6 +229,8 @@ if ($LASTEXITCODE -ne 0) { throw "APK signing failed" }
 if ($LASTEXITCODE -ne 0) { throw "Final APK alignment failed" }
 java "$PSScriptRoot\tests\ApkPackagingCheck.java" $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "Final APK resource table is compressed or missing" }
+java "$PSScriptRoot\tests\ApkDevReleaseCheck.java" $OutputApk
+if ($LASTEXITCODE -ne 0) { throw "Final APK release/resource verification failed" }
 & "$buildTools\apksigner.bat" verify --verbose --print-certs $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed" }
 & "$buildTools\aapt2.exe" dump badging $OutputApk | Out-Null

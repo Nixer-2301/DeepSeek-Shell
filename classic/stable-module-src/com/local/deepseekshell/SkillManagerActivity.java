@@ -199,7 +199,7 @@ public final class SkillManagerActivity extends Activity {
     }
 
     private void toggleMenu() { if (menuOpen) closeMenu(); else openMenu(); }
-    @Override public void finish(){if(leavingPage)return;leavingPage=true;SettingsRetention.returned(this);if(pageRoot==null){super.finish();UiMotion.noSystemTransition(this);}else UiMotion.exit(pageRoot,()->{super.finish();UiMotion.noSystemTransition(this);});}
+    @Override public void finish(){if(leavingPage)return;leavingPage=true;if(pageRoot==null){super.finish();UiMotion.noSystemTransition(this);}else UiMotion.exit(pageRoot,()->{super.finish();UiMotion.noSystemTransition(this);});}
     @Override protected void onDestroy(){if(pageRoot!=null)pageRoot.animate().cancel();if(actionMenu!=null)actionMenu.animate().cancel();if(menuScrim!=null)menuScrim.animate().cancel();if(fab!=null)fab.animate().cancel();super.onDestroy();}
 
     @Override public void onBackPressed() {

@@ -45,7 +45,7 @@ tasks.register('promptProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'com.local.deepseekshell.PromptTurnTest', 'com.local.deepseekshell.BuiltinPromptTest', 'com.local.deepseekshell.AgentMemoryTest', 'com.local.deepseekshell.DeepSeekSearchTest', 'com.local.deepseekshell.MemoryRecallTest', 'com.local.deepseekshell.MemoryWorkspaceTest'
+    args 'com.local.deepseekshell.PromptTurnTest', 'com.local.deepseekshell.BuiltinPromptTest', 'com.local.deepseekshell.AgentMemoryTest', 'com.local.deepseekshell.ApiHttpErrorsTest', 'com.local.deepseekshell.DeepSeekSearchTest', 'com.local.deepseekshell.MemoryRecallTest', 'com.local.deepseekshell.MemoryWorkspaceTest'
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     systemProperty 'shell.debug.session', 'shell-prompts-transient-stream-567612'
     systemProperty 'shell.debug.trace.enabled', project.findProperty('debugTrace') ?: 'false'
@@ -57,7 +57,7 @@ tasks.register('layoutProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'com.local.deepseekshell.MarketLayoutTest', 'com.local.deepseekshell.MarketFlowTest', 'com.local.deepseekshell.EntryLoginTest', 'com.local.deepseekshell.BackupMigrationTest', 'com.local.deepseekshell.MigrationPermissionTest', 'com.local.deepseekshell.AboutGroupsTest', 'com.local.deepseekshell.MemorySpaceTest', 'com.local.deepseekshell.UiMotionTest'
+    args 'com.local.deepseekshell.MarketLayoutTest', 'com.local.deepseekshell.MarketFlowTest', 'com.local.deepseekshell.EntryLoginTest', 'com.local.deepseekshell.BackupMigrationTest', 'com.local.deepseekshell.MigrationPermissionTest', 'com.local.deepseekshell.AboutGroupsTest', 'com.local.deepseekshell.DataExportTest', 'com.local.deepseekshell.MemorySpaceTest', 'com.local.deepseekshell.UiMotionTest'
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     systemProperty 'shell.debug.session', 'shell-v141-entry-login-migration-fd277d'
     systemProperty 'shell.debug.trace.enabled', project.findProperty('debugTrace') ?: 'false'

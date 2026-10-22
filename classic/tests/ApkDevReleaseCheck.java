@@ -1,6 +1,7 @@
 import java.io.File;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Enumeration;
@@ -11,10 +12,48 @@ import java.util.zip.ZipFile;
 
 /** Read-only ZIP/DEX/asset sanity checks. No key/password access or extraction. */
 class ApkDevReleaseCheck {
+    static final String[] UNUSED_PQC_RESOURCES = {
+        "org/bouncycastle/pqc/crypto/picnic/lowmc.properties",
+        "org/bouncycastle/pqc/crypto/sike/p434.properties",
+        "org/bouncycastle/pqc/crypto/sike/p503.properties",
+        "org/bouncycastle/pqc/crypto/sike/p610.properties",
+        "org/bouncycastle/pqc/crypto/sike/p751.properties"
+    };
     static void require(boolean ok,String message) { if(!ok) throw new IllegalStateException(message); }
     static int u16(byte[] b,int n) { return (b[n]&255)|((b[n+1]&255)<<8); }
     static long u32(byte[] b,int n) { return Integer.toUnsignedLong(u16(b,n)|(u16(b,n+2)<<16)); }
+    static void requirePqcUnused(byte[] dex,String name) {
+        String strings=new String(dex,StandardCharsets.ISO_8859_1);
+        for(String algorithm:new String[]{"picnic","sike"}) {
+            for(String prefix:new String[]{"org/bouncycastle/pqc/crypto/","org/bouncycastle/pqc/legacy/crypto/",
+                    "org.bouncycastle.pqc.crypto.","org.bouncycastle.pqc.legacy.crypto."})
+                require(!strings.contains(prefix+algorithm),"Cannot remove referenced PQC algorithm from "+name+": "+algorithm);
+        }
+        for(String path:UNUSED_PQC_RESOURCES) {
+            String basename=path.substring(path.lastIndexOf('/')+1);
+            require(!strings.contains(path) && !strings.contains(basename),"Cannot remove referenced PQC resource from "+name+": "+path);
+        }
+    }
+    static void requirePqcPackaging(ZipFile zip) {
+        for(String path:UNUSED_PQC_RESOURCES)
+            require(zip.getEntry(path)==null,"Unused PQC resource still packaged: "+path);
+        for(String path:new String[]{"org/bouncycastle/x509/CertPathReviewerMessages.properties",
+                "org/bouncycastle/x509/CertPathReviewerMessages_de.properties",
+                "META-INF/androidx/annotation/annotation/LICENSE.txt",
+                "META-INF/androidx/collection/collection/LICENSE.txt",
+                "META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt","assets/licenses/Shizuku-API-MIT.txt"})
+            require(zip.getEntry(path)!=null,"Required retained resource missing: "+path);
+    }
     public static void main(String[] args) throws Exception {
+        if(args.length==2 && args[0].equals("--pqc-precheck")) {
+            for(String name:new String[]{"classes.dex","classes2.dex"}) {
+                File dex=new File(args[1],name);
+                require(dex.isFile(),"PQC precheck DEX missing: "+name);
+                requirePqcUnused(Files.readAllBytes(dex.toPath()),name);
+            }
+            System.out.println("PQC precheck: both DEX files have no algorithm or resource references");
+            return;
+        }
         File file=new File(args[0]); int entries=0,dexFiles=0;
         try(ZipFile zip=new ZipFile(file)) {
             Enumeration<? extends ZipEntry> all=zip.entries();
@@ -35,9 +74,10 @@ class ApkDevReleaseCheck {
                     Adler32 adler=new Adler32(); adler.update(dex,12,dex.length-12);
                     require(adler.getValue()==u32(dex,8),"DEX checksum mismatch: "+name);
                     require(u32(dex,32)==dex.length,"DEX file size mismatch: "+name);
+                    requirePqcUnused(dex,name);
                     if(name.equals("classes2.dex")) {
                         String strings=new String(dex,StandardCharsets.ISO_8859_1);
-                        for(String klass:new String[]{"MarketRefreshGate","MarketVerification","PersonaMarketActivity$VerificationForm","MarketUi$Icon","ApkUpdateManager","LegacyBackupArchive","LegacyBackupMigration","PromptTurnState","PromptSelectionBinding","BuiltinPromptResources","AgentApiRequest","MemoryRetrievalProvider","BeautyAssets","ToolRunService","LocalToolImages","InformationStore","InformationSettingsActivity$AvatarPreview","AvatarCropActivity$CropView","SettingsRetention","ToolSessionAuthorization"})
+                        for(String klass:new String[]{"MarketRefreshGate","MarketVerification","PersonaMarketActivity$VerificationForm","MarketUi$Icon","ApkUpdateManager","LegacyBackupArchive","LegacyBackupMigration","PromptTurnState","PromptSelectionBinding","BuiltinPromptResources","AgentApiRequest","MemoryRetrievalProvider","BeautyAssets","ToolRunService","LocalToolImages","InformationStore","InformationSettingsActivity$AvatarPreview","AvatarCropActivity$CropView","SettingsRetention","ToolSessionAuthorization","ApiHttpErrors","AboutActivity","DataManagementActivity"})
                             require(strings.contains(klass),"New runtime class missing: "+klass);
                         require(!strings.contains("shell-market-align-auth-b2356b") && !strings.contains("shell-prompts-transient-stream-567612") && !strings.contains("shell-market-icons-list-141-aed001") && !strings.contains("localhost:8787"),"JVM instrumentation shipped");
                         require(!strings.contains("setWebContentsDebuggingEnabled"),"Temporary WebView debugger shipped");
@@ -53,6 +93,7 @@ class ApkDevReleaseCheck {
                 entries++;
             }
             require(dexFiles==2,"Expected two DEX files");
+            requirePqcPackaging(zip);
             require(zip.getEntry("lib/x86_64/libxul.so")==null,"Emulator-only Gecko ABI shipped");
             require(zip.getEntry("resources.arsc").getMethod()==ZipEntry.STORED,"Compressed resource table");
         }

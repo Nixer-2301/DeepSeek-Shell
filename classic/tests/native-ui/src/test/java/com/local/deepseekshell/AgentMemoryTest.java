@@ -52,6 +52,16 @@ public class AgentMemoryTest {
     @Test public void responseProtocolUsesNativeFunctionItems() throws Exception {
         JSONArray wire=AgentApiRequest.responses(exchange());assertEquals("function_call",wire.getJSONObject(1).getString("type"));assertEquals("function_call_output",wire.getJSONObject(2).getString("type"));assertEquals("call-1",wire.getJSONObject(2).getString("call_id"));
     }
+    @Test public void ordinaryResponsesAndAnthropicBodiesConvertMessagesBeforeAgentToolDispatch() throws Exception {
+        JSONArray source=exchange();
+        JSONObject responses=AgentApiRequest.convertMessages(new JSONObject().put("input",source),"responses",source);
+        assertEquals("function_call",responses.getJSONArray("input").getJSONObject(1).getString("type"));
+        assertEquals("function_call_output",responses.getJSONArray("input").getJSONObject(2).getString("type"));
+        JSONObject anthropic=AgentApiRequest.convertMessages(new JSONObject().put("messages",source),"anthropic_messages",source);
+        assertFalse(anthropic.getJSONArray("messages").toString().contains("\"role\":\"tool\""));
+        assertEquals("tool_result",anthropic.getJSONArray("messages").getJSONObject(1).getJSONArray("content").getJSONObject(0).getString("type"));
+        assertFalse(anthropic.has("input"));
+    }
     @Test public void anthropicProtocolUsesNativeBlocksWithoutToolRole() throws Exception {
         JSONArray wire=AgentApiRequest.anthropic(exchange());assertEquals(2,wire.length());assertEquals("assistant",wire.getJSONObject(0).getString("role"));assertEquals("tool_use",wire.getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("type"));assertEquals("user",wire.getJSONObject(1).getString("role"));assertEquals("tool_result",wire.getJSONObject(1).getJSONArray("content").getJSONObject(0).getString("type"));assertEquals(6,AgentApiRequest.definitions().length());
     }
