@@ -44,6 +44,10 @@ public final class AboutContent {
             layout.addView(button, params);
             button.setOnClickListener(v -> joinGroup(activity, index));
         }
+        TextView feedback = MarketUi.action(activity, "问题反馈", false);
+        feedback.setContentDescription("提交问题反馈");
+        layout.addView(feedback, MarketUi.spaced(activity, -2, 12));
+        feedback.setOnClickListener(v -> AppFeedback.show(activity));
         TextView dataHeading = MarketUi.text(activity, "数据管理", 16, MarketUi.TEXT);
         LinearLayout.LayoutParams dataTitleParams = new LinearLayout.LayoutParams(-1, -2);
         dataTitleParams.topMargin = MarketUi.dp(activity, 22);
@@ -94,7 +98,7 @@ public final class AboutContent {
     /** Build-channel-aware about text; the APK package is the source of truth. */
     public static String text(Context context) {
         String version = "1.2.0-dev-4";
-        long code = 145;
+        long code = 146;
         boolean dev = false;
         if (context != null) {
             try {
