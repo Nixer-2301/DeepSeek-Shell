@@ -50,7 +50,7 @@ async function nativeMixed(){
 }
 async function website(xhr=false){
  let requests=0,tools=0;const backend=[],bodies=[];
- const replies=[initial,tag('skill_list')+'\n'+tag('skill_list'),'<tool_step>整理已经返回的结果。</tool_step>',final];
+  const replies=[initial,final];
  const a=install(environment(true,{fetch:async(input,init)=>{
   const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init),url=new URL(req.url);
   if(url.pathname==='/api/v0/chat/history_messages')return new Response(JSON.stringify(P.envelope({chat_session:{id:'fixture',current_message_id:backend.at(-1).message_id},chat_messages:backend})),{headers:{'Content-Type':'application/json'}});
@@ -60,9 +60,9 @@ async function website(xhr=false){
   return new Response(P.frame('ready',{request_message_id:user,response_message_id:id})+P.frame('delta',{v:{response:{message_id:id,parent_id:user,role:'ASSISTANT',status:'WIP',fragments:P.fragments(text.slice(0,4))}}})+P.frame('delta',{p:'response/fragments/0/content',o:'APPEND',v:text.slice(4)})+P.frame('delta',{p:'response/status',o:'SET',v:'FINISHED'})+P.frame('close',{}),{headers:{'Content-Type':'text/event-stream'}});
  }}));a.config.data={schema:1,records:{},prompts:{},preinjections:{}};a.window.ShellSkills.list=async()=>{tools++;return '[]';};
  const wire=await (xhr?new Promise((resolve,reject)=>{const x=new a.window.XMLHttpRequest();x.open('POST','/api/v0/chat/completion');x.setRequestHeader('authorization','fixture-only');x.onload=()=>resolve(x.responseText);x.onerror=()=>reject(Error('XHR failed'));x.send(JSON.stringify({chat_session_id:'fixture',parent_message_id:2,prompt:'完成多轮任务',ref_file_ids:[]}));}):a.send('完成多轮任务',2));
- const record=Object.values(a.saved.toolTraces)[0];assert.equal(requests,4);assert.equal(tools,3);assert.equal(record.phase,'done');assert.equal(record.steps.length,2);assert.equal(record.head,10);assert.deepEqual(bodies.map(b=>b.parent_message_id),[2,4,6,8]);assert.equal(P.messageText(projected(wire)),'已经完成当前请求。');assert(!/<(?:tool_use|tool_step|final_answer)>/.test(wire));
- const history=await a.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}})).then(r=>r.json());assert.deepEqual(history.data.biz_data.chat_messages.map(m=>m.message_id),[3,4]);assert.equal(P.messageText(history.data.biz_data.chat_messages.at(-1)),'已经完成当前请求。');assert.equal(tools,3);
- await log('H3-website',{transport:xhr?'xhr':'fetch',requests,tools,steps:record.steps.length,final:record.final,historyNoReplay:true});
+  const record=Object.values(a.saved.toolTraces)[0];assert.equal(requests,2);assert.equal(tools,1);assert.equal(record.phase,'done');assert.equal(record.steps.length,1);assert.equal(record.head,6);assert.deepEqual(bodies.map(b=>b.parent_message_id),[2,4]);assert.equal(P.messageText(projected(wire)),'已经完成当前请求。');assert(!/<(?:tool_use|tool_step|final_answer)>/.test(wire));
+ const history=await a.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}})).then(r=>r.json());assert.deepEqual(history.data.biz_data.chat_messages.map(m=>m.message_id),[3,4]);assert.equal(P.messageText(history.data.biz_data.chat_messages.at(-1)),'已经完成当前请求。');assert.equal(tools,1);
+  await log('H3-website',{transport:xhr?'xhr':'fetch',requests,tools,steps:record.steps.length,final:record.final,historyNoReplay:true,singleToolRound:true});
 }
 async function failures(){
  for(const raw of [tag('skill_list')+final,tag('skill_list')+'\n'+tag('not_a_tool'),'<tool_use>{"tool":"skill_list"}</tool_use>\n<tool_use>',Array.from({length:6},()=>tag('skill_list')).join('\n')]){

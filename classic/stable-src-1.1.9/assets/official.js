@@ -314,6 +314,11 @@
         r.calls=[];
         for(let round=0;;round++){
         check(controller.signal);const part=P.ToolProtocol.parse(currentRaw);if(part.error||part.pending)throw Error(part.error||'协议标签未闭合，未执行');agent.addSteps(r,part,round);
+        // The website transport supports one tool batch only.  A response after
+        // that batch is the final confirmation turn: accept a clean final answer
+        // (including <final_answer>), but never execute a second tool batch.
+        if(round>0&&part.calls.length)throw Error('官网模式只支持一轮工具调用，最终确认阶段未给出最终回答');
+        if(round>0&&part.hasProtocol&&!part.hasFinal)throw Error('官网模式最终确认阶段未给出最终回答');
         if(part.hasFinal){if(!part.final)throw Error('工具后的最终回答为空');r.ack=part.final;r.final=part.final;r.head=parent;r.phase='done';break;}
         let calls=P.copy(part.calls);if(calls.length>5)throw Error('单轮最多调用 5 个工具');if(calls.length&&finalOnly)throw Error('操作失败或被拒绝后未继续执行工具');
         if(!calls.length&&!part.hasProtocol){if(!currentRaw.trim())throw Error('工具后的回答为空');r.ack=currentRaw;r.final=currentRaw;r.head=parent;r.phase='done';break;}

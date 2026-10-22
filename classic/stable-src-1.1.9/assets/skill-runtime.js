@@ -7,7 +7,7 @@
   const T=P.ToolProtocol,official=location.hostname==='chat.deepseek.com';
   const records=new Map(),live=new Set();let view=[],currentSession='',scheduled=false;
   function runController(signal){const controller=new AbortController(),abort=()=>controller.abort();controller.signal.addEventListener('abort',()=>host.localToolRevoke?.().catch(()=>{}),{once:true});signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();return {controller,release:()=>signal?.removeEventListener('abort',abort)};}
-  const modeNote=(official?'官网模式：用 <tool_use> 标签包住客户端指令，不能放进代码块。':'API 模式：优先使用提供的原生函数工具，可在同一轮并行调用；不支持函数工具时可使用 <tool_use> 指令。')+T.instructions;
+  const modeNote=(official?'官网模式：本次回复只允许一轮工具调用；首次响应可用 <tool_use> 标签并行调用最多 5 个工具，不能放进代码块。工具结果返回后必须直接用 <final_answer> 给出最终回答，确认阶段禁止再次输出工具指令。':'API 模式：优先使用提供的原生函数工具，可在同一轮并行调用；不支持函数工具时可使用 <tool_use> 指令。')+T.instructions;
   const protocolPrompt=async()=>String(await skills.prompt()||'')+'\n\n'+modeNote;
   const fallback='请按用户当前请求回答。需要使用客户端工具时遵守附带的命令说明，收到工具结果后完整回答当前请求，不只确认收到结果。';
   const load=host.load.bind(host);host.load=async()=>{const config=await load();config.prompt=String(config.prompt||'').trim()||fallback;config.promptEnabled=true;return config;};
