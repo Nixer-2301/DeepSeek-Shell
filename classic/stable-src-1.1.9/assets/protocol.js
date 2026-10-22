@@ -474,6 +474,7 @@
   // native vault still keeps each record encrypted and credentials are never
   // exposed to the renderer. Official sessions use a separate non-hash scope.
   const ToolProtocol={
+    unavailableText:'工具指令未执行：本机工具通道未就绪，指令已隐藏。',
     localNames:['get_device_info','get_device_status','get_storage_info','get_network_info','get_audio_state','list_installed_apps','get_app_details','get_app_activity','get_screen_time','query_contacts','contact_create','contact_update','contact_delete','get_device_location','get_current_notifications','notification_dismiss','get_current_media','media_play','media_pause','media_next','media_previous','media_stop','calendar_list','calendar_query','calendar_create','calendar_update','calendar_delete','clipboard_read','clipboard_write','query_media_library','file_roots','file_list','file_info','file_read','file_write','file_mkdir','file_rename','file_delete','list_sensors','read_device_sensor','get_time_info','calculate','hash_text','encode_text','eval_javascript','text_to_speech','stop_speech','ask_user','open_url','open_app','share_text','dial_phone','compose_sms','compose_email','set_alarm','set_timer','open_camera','open_settings','sms_query','sms_send','phone_call','device_control_status','device_screen_snapshot','device_ui_hierarchy','device_tap','device_swipe','device_input_text','device_keyevent','device_shell','device_force_stop','device_install_apk','device_uninstall_app','device_setting_read','device_setting_write','device_set_volume','device_set_brightness','device_wifi','device_bluetooth'],
     get names(){return ['skill_list','skill_read','memory_add','memory_search','memory_read','memory_summary',...this.localNames];},
     instructions:'Shell 回复协议 v2：需要工具时，先用 <tool_step>简短说明本步要做什么</tool_step> 描述执行步骤，再调用提供的原生函数工具；不支持原生函数的官网/兼容接口用 <tool_use> 包住工具 JSON（一个对象、对象数组或多个对象均可）。步骤说明不是隐藏思考，不要输出内部推理。每轮最多 5 个独立工具，等待客户端返回全部结果后再决定下一步，不能预先编造结果。有依赖的操作分轮执行。工具阶段可以继续多轮，直到任务完成或用户停止。最终回答仅用 <final_answer>面向本次用户的回复</final_answer>，不要在最终回答中执行工具，也不要把 tool_use 与 final_answer 放在同一条消息。步骤、命令和中间结果由工具面板展示；主聊天只展示最终正文，标签不会展示。普通聊天和不支持此协议的旧回复仍可直接输出正文。',
@@ -534,7 +535,8 @@
       const visible=hasFinal&&!error?final.trim():at>=0?text.slice(0,at).trimEnd():text;
       return {calls:error||pending?[]:calls,error,pending,hasTool,hasProtocol:at>=0,hasFinal,final:hasFinal?final.trim():null,steps,visible};
     },
-    visible(text){return ToolProtocol.parse(text).visible;}
+    visible(text){return ToolProtocol.parse(text).visible;},
+    display(text,toolsAvailable=true){const parsed=ToolProtocol.parse(text),visible=parsed.visible,needsTools=parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length>0);if(needsTools&&!toolsAvailable)return [visible,ToolProtocol.unavailableText].filter(Boolean).join('\n\n');return visible;}
   };
   const WebSearch={
     query(text){const value=String(text||'').trim();if(!value)throw Error('开启联网搜索时请输入搜索问题');return Array.from(value).slice(0,128).join('');},

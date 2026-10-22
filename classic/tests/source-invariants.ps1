@@ -87,6 +87,13 @@ Assert-True ($patch.Contains('manifest.optLong("versionCode", -1L) != installedC
 $adapter = Get-Content -Raw (Join-Path $source "assets\adapter.js")
 $official = Get-Content -Raw (Join-Path $source "assets\official.js")
 $runtime = Get-Content -Raw (Join-Path $source "assets\skill-runtime.js")
+$protocolGuard = Get-Content -Raw (Join-Path $source "assets\protocol-guard.js")
+$localServerRoute = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\i1.smali")
+$localAssetRoute = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\MainActivity`$d.smali")
+Assert-True ($protocolGuard.Contains('window.ShellToolsAgent') -and $protocolGuard.Contains('replaceChildren')) "Protocol guard must hide unhandled tags without executing tools"
+Assert-True ($main.Contains('protocol-guard.js') -and $localServerRoute.Contains('protocol-guard.js') -and $localAssetRoute.Contains('protocol-guard.js')) "Protocol guard is not injected in both WebView paths and allowed by both local asset routes"
+Assert-True ((Get-Content -Raw (Join-Path $source "assets\api.html")).Contains('<script src="/protocol-guard.js"></script>')) "API page is missing the protocol fallback script"
+Assert-True ((Get-Content -Raw (Join-Path $PSScriptRoot "..\build-stable.ps1")).Contains('assets/protocol-guard.js')) "APK verification does not require the protocol fallback asset"
 Assert-True ($adapter.Contains('__shellSkillHandle')) "API responses are not connected to SKILL dispatch"
 Assert-True ($official.Contains('__shellSkillHandle')) "Official responses are not connected to SKILL dispatch"
 Assert-True ($runtime.Contains('window.ShellToolsAgent=') -and $adapter.Contains('ShellToolsAgent.apiTurn') -and $official.Contains('officialToolTurn')) "Transport-owned tool dispatch is missing"

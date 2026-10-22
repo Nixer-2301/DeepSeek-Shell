@@ -21,6 +21,17 @@ async function parser(){
  const origin={message_id:3,content:'继续本次任务',attachment_ids:[]};assert(T.continuation(origin).includes('仍需操作时'));assert(T.continuation(origin,[],{finalOnly:true}).includes('不得再次调用工具'));assert(T.continuation(origin,[],{repair:true}).includes('刚才只收到了步骤说明'));
  await log('H1-parser',{multiline:true,multipleBlocks:2,ambiguousRejected:true,streamingTagsHidden:true});
 }
+async function unavailable(){
+ const raw='<tool_step>先核对设备状态。</tool_step>\n<tool_use>\n'+JSON.stringify({tool:'skill_list',arguments:{}})+'\n</tool_use>';
+ const a=environment();
+ let calls=0;a.host.stream=(id,messages,cb)=>{calls++;queueMicrotask(()=>{emit(cb,{content:raw});cb({type:'end'});});};
+ const wire=await a.send('请求调用工具');
+ assert.equal(calls,1,'missing tool runtime must not start a confirmation request');
+ assert(!wire.includes('<tool_'));assert(wire.includes('本机工具通道未就绪'));
+ const live=projected(wire);assert.equal(live.status,'INCOMPLETE');assert.equal(P.messageText(live),'工具指令未执行：本机工具通道未就绪，指令已隐藏。');
+ const history=await a.window.fetch(new Request('http://localhost/api/v0/chat/history_messages?chat_session_id='+a.s.id)).then(r=>r.text());assert(!history.includes('<tool_'));assert(history.includes('本机工具通道未就绪'));
+ await log('H5-unavailable-api',{protocolHidden:true,commandsNotExecuted:true});
+}
 async function api(){
  const a=install(environment()),requests=[];let tools=0,turn=0;a.window.ShellSkills.list=async()=>{tools++;return '[]';};
  const replies=[initial,tag('skill_list')+'\n'+tag('skill_list'),'<tool_step>工具已经返回，正在整理答案。</tool_step>',final];
@@ -60,4 +71,4 @@ async function failures(){
  const a=install(environment());let requested=0;a.host.stream=(id,m,cb)=>{requested++;queueMicrotask(()=>{emit(cb,{content:'<tool_step>只有步骤。</tool_step>'});cb({type:'end'});});};const message={message_id:22,fragments:[]};await a.window.ShellToolsAgent.apiTurn({session:'fixture',message,decoder:{text:'<tool_step>开始步骤。</tool_step>',tools:[]},messages:[],conversation:'api|fixture',save:async()=>{},origin:{message_id:21,content:'测试',attachment_ids:[]}});assert.equal(requested,1);assert.equal(message.shell_tools.phase,'failed');assert(message.shell_tools.error.includes('连续只返回步骤'));
  await log('H4-errors',{atomicRejection:true,stepOnlyRepairBounded:true});
 }
-parser().then(api).then(nativeMixed).then(()=>website()).then(()=>website(true)).then(failures).then(()=>console.log('agent protocol v2: multiline/multiple blocks, steps, native/tag rounds, final projection, fetch/XHR history, atomic rejection and bounded step repair passed')).catch(error=>{console.error(error);process.exitCode=1;});
+parser().then(unavailable).then(api).then(nativeMixed).then(()=>website()).then(()=>website(true)).then(failures).then(()=>console.log('agent protocol v2: multiline/multiple blocks, unavailable-runtime redaction, steps, native/tag rounds, final projection, fetch/XHR history, atomic rejection and bounded step repair passed')).catch(error=>{console.error(error);process.exitCode=1;});

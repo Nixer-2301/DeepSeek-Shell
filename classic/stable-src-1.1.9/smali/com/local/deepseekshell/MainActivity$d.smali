@@ -637,6 +637,8 @@
 
     .line 260
     :cond_6
+    const-string v5, "protocol-guard.js"
+    invoke-virtual {v4, v5}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
     const-string v5, "skill-runtime.js"
     invoke-virtual {v4, v5}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
     const-string v5, "oneshot-prompt.js"

@@ -1,0 +1,48 @@
+/* Fail-closed presentation guard for sessions where the optional agent runtime
+ * is not installed. It never calls a tool or reads native data. */
+(() => {
+  'use strict';
+  if (window.__shellProtocolGuard) return;
+  window.__shellProtocolGuard = true;
+  const unavailable = '工具指令未执行：本机工具通道未就绪，指令已隐藏。';
+  const protocolPrefix = /<(?:tool_use|tool_step|final_answer)\b/i;
+  const fallback = raw => {
+    let text = String(raw || ''), hasTool = false;
+    text = text.replace(/<tool_use\b[^>]*>[\s\S]*?(?:<\/tool_use>|$)/gi, () => { hasTool = true; return ''; });
+    text = text.replace(/<tool_step\b[^>]*>[\s\S]*?(?:<\/tool_step>|$)/gi, () => { hasTool = true; return ''; });
+    text = text.replace(/<final_answer\b[^>]*>([\s\S]*?)(?:<\/final_answer>|$)/gi, '$1');
+    if (protocolPrefix.test(String(raw || '')) && !/<\/final_answer\s*>/i.test(String(raw || ''))) hasTool = true;
+    return [text.trim(), hasTool ? unavailable : ''].filter(Boolean).join('\n\n');
+  };
+  const sanitize = raw => {
+    const text = String(raw || ''), protocol = window.ShellProtocol?.ToolProtocol;
+    if (protocol) {
+      try {
+        const parsed = protocol.parse(text), needsTool = parsed.hasTool || (!parsed.hasFinal && parsed.steps?.length);
+        if (!parsed.hasProtocol && !parsed.pending) return text;
+        return [parsed.visible || '', needsTool ? unavailable : ''].filter(Boolean).join('\n\n');
+      } catch (_) {
+        return fallback(text);
+      }
+    }
+    return fallback(text);
+  };
+  const scan = () => {
+    if (window.ShellToolsAgent) return;
+    for (const root of document.querySelectorAll('.ds-assistant-message-main-content')) {
+      const raw = root.textContent || '';
+      if (!protocolPrefix.test(raw)) continue;
+      const safe = sanitize(raw);
+      if (safe !== raw) root.replaceChildren(document.createTextNode(safe));
+    }
+  };
+  let timer;
+  const schedule = () => { clearTimeout(timer); timer = setTimeout(scan, 16); };
+  const start = () => {
+    if (!document.documentElement) return;
+    new MutationObserver(schedule).observe(document.documentElement, {childList: true, subtree: true, characterData: true});
+    schedule();
+  };
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once: true});
+  else start();
+})();

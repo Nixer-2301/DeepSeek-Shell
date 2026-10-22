@@ -276,13 +276,12 @@
   function sessionRecord(id){return scope&&archive.preinjections[scope+'|'+id];}
   function refreshToolView(session){window.ShellToolsAgent?.setView(session,Object.values(archive.toolTraces||{}).filter(r=>r.account===scope&&r.session===session).map(r=>({message_id:r.messageId,shell_tools:r})),scope+'|'+session);}
   function toolProjection(session,messages,meta){
-    if(!window.ShellToolsAgent)return messages;
-    const hidden=new Set(),parents=new Map(),finals=new Map();
-    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session){if(r.final||r.phase==='failed')finals.set(r.messageId,window.ShellToolsAgent.displayText(r));for(const id of r.hiddenIds||[]){hidden.add(id);parents.set(id,r.messageId);}}
+    const agent=window.ShellToolsAgent,hidden=new Set(),parents=new Map(),finals=new Map(),handled=new Set();
+    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session){handled.add(r.messageId);if(agent&&(r.final||r.phase==='failed'))finals.set(r.messageId,agent.displayText(r));for(const id of r.hiddenIds||[]){hidden.add(id);parents.set(id,r.messageId);}}
     if(meta&&hidden.has(meta.current_message_id))meta.current_message_id=parents.get(meta.current_message_id);
     const shown=messages.filter(m=>!hidden.has(m.message_id)).map(m=>{
       const copy=P.copy(m);if(parents.has(copy.parent_id))copy.parent_id=parents.get(copy.parent_id);
-      if(copy.role==='ASSISTANT')for(const f of copy.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.visible(f.content);
+      if(copy.role==='ASSISTANT')for(const f of copy.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!agent&&handled.has(copy.message_id));
       if(finals.has(copy.message_id))copy.fragments=[...(copy.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(finals.get(copy.message_id)).filter(f=>f.type==='RESPONSE')];
       return copy;
     });refreshToolView(session);return shown;
@@ -473,13 +472,13 @@
         // Our extra retention snapshots change the frontend's inherited path.
         // Explicitly resolve EVERY subsequent original top-level delta using
         // the independent server parser state to prevent cross-frame corruption.
-        if(window.ShellToolsAgent&&P.ToolProtocol.parse(P.messageText(reducer.root.response)).hasProtocol){
+        if(P.ToolProtocol.parse(P.messageText(reducer.root.response)).hasProtocol){
           const projected=P.copy(reducer.root.response);for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.visible(f.content);
           // The official mobile renderer rejects mid-stream response-root SET.
           output+=P.frame('delta',{p:'response/fragments',o:'SET',v:projected.fragments||[]});
           if(projected.status)output+=P.frame('delta',{p:'response/status',o:'SET',v:projected.status==='FINISHED'&&binding.operation!=='/api/v0/chat/resume_stream'?'WIP':projected.status});
         }else output+=P.frame('delta',{...data,p:reducer.path,o:reducer.op});
-        if(config.retention&&retention.revisions.length){const display=retention.display(true);if(window.ShellToolsAgent)display.text=P.ToolProtocol.visible(display.text);if(display.text!==retention.current.text||display.reasoning!==retention.current.reasoning)output+=P.frame('delta',{p:'response/fragments',o:'SET',v:replaceText(reducer.root.response?.fragments||[],display)});}
+        if(config.retention&&retention.revisions.length){const display=retention.display(true);display.text=P.ToolProtocol.visible(display.text);if(display.text!==retention.current.text||display.reasoning!==retention.current.reasoning)output+=P.frame('delta',{p:'response/fragments',o:'SET',v:replaceText(reducer.root.response?.fragments||[],display)});}
         if(binding.scope&&binding.scope===scope&&messageId!=null&&changed){
           const key=binding.scope+'|'+binding.session+'|'+messageId,previous=archive.records[key];archive.records[key]={current:P.copy(retention.current),revisions:P.copy(retention.revisions),...(host.usage?{usageEventId:previous?.usageEventId||crypto.randomUUID(),usageQueued:!!previous?.usageQueued}:{})};
           if(!reported){reported=true;persist().then(()=>{if(binding.scope===scope&&!uncertain){notify('防撤回已生效',false,'success');reportRetention(key);}},()=>{if(binding.scope===scope)notify('防撤回保存失败，请勿清除数据');});}else save();
@@ -488,10 +487,13 @@
     });
     return {feed(text){reader.feed(text);const out=output;output='';return out;},get waiting(){return !!toolWork;},complete(){
       return completion||=(async()=>{
-        if(!toolWork)return '';
+        if(!toolWork){
+          const raw=P.messageText(reducer.root.response),parsed=P.ToolProtocol.parse(raw);if(!(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)))return '';
+          const shown=P.ToolProtocol.display(raw,false);return P.frame('delta',{p:'response/fragments',o:'SET',v:[...(reducer.root.response?.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(shown).filter(f=>f.type==='RESPONSE')]})+P.frame('toast',{type:'error',content:'工具指令未执行；工具通道未就绪或本次请求未授权'} )+P.frame('delta',{p:'response/status',o:'SET',v:'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
+        }
         const r=await toolWork;let out='';
         if(binding.scope!==scope)return P.frame('delta',{p:'response/status',o:'SET',v:'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
-        const shown=r?window.ShellToolsAgent.displayText(r):P.ToolProtocol.visible(P.messageText(reducer.root.response));
+        const shown=r?window.ShellToolsAgent.displayText(r):P.ToolProtocol.display(P.messageText(reducer.root.response),false);
         if(shown)out+=P.frame('delta',{p:'response/fragments',o:'SET',v:[...(reducer.root.response?.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(shown).filter(f=>f.type==='RESPONSE')]});
         if(!r?.final)out+=P.frame('toast',{type:'error',content:'工具处理未完成，请点 > 查看记录；未自动重试'});
         return out+P.frame('delta',{p:'response/status',o:'SET',v:r?.final?'FINISHED':'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});

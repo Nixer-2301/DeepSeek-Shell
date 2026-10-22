@@ -66,4 +66,17 @@ async function finalFailure(){
  const record=Object.values(a.saved.toolTraces)[0];assert.equal(record.phase,'failed');assert(!record.final);assert.equal(requests,2);assert.equal(tools,1);
  console.log('official agent: failed final answer leaves explicit incomplete reply, hides protocol and never retries tools');
 }
-main().then(()=>main(true)).then(incomplete).then(unreadableArchive).then(finalFailure).catch(error=>{console.error(error);process.exitCode=1;});
+async function unavailableRuntime(){
+ let requests=0,tools=0;const raw='<tool_step>先核对设备状态。</tool_step>\n<tool_use>\n[skill:list]\n</tool_use>';
+ const a=environment(true,{fetch:async(input,init)=>{
+  const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init),url=new URL(req.url);
+  if(url.pathname!=='/api/v0/chat/completion')return null;
+  requests++;
+  return new Response(P.frame('ready',{request_message_id:3,response_message_id:4})+P.frame('delta',{v:{response:{message_id:4,parent_id:3,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments(raw)}}})+P.frame('close',{}),{headers:{'Content-Type':'text/event-stream'}});
+ }});
+ a.config.data={schema:1,records:{},prompts:{},preinjections:{}};a.window.ShellSkills={prompt:async()=>'',list:async()=>{tools++;return '[]';}};
+ const wire=await a.send('缺少工具运行时回归');assert.equal(requests,1);assert.equal(tools,0);assert(!wire.includes('<tool_'));assert(!wire.includes('[skill:list]'));assert(wire.includes('工具通道未就绪'));
+ const projected=new P.OfficialReducer();new P.SseReader(e=>{const v=JSON.parse(e.data);if(Object.hasOwn(v,'v'))projected.apply(v);}).feed(wire);assert.equal(P.messageText(projected.root.response),'工具指令未执行：本机工具通道未就绪，指令已隐藏。');assert.equal(projected.root.response.status,'INCOMPLETE');
+ console.log('official agent: missing runtime hides protocol, does not execute and returns explicit incomplete status');
+}
+main().then(()=>main(true)).then(incomplete).then(unreadableArchive).then(finalFailure).then(unavailableRuntime).catch(error=>{console.error(error);process.exitCode=1;});

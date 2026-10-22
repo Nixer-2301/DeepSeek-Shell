@@ -21994,6 +21994,14 @@
     :goto_4
     invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
+    const-string v0, "protocol-guard.js"
+
+    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
+    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
     const-string v0, "oneshot-prompt.js"
 
     invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
@@ -22454,6 +22462,14 @@
     .line 105
     .line 106
     :goto_3
+    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
+
+    const-string v0, "protocol-guard.js"
+
+    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
+
+    move-result-object v0
+
     invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
 
     const-string v0, "oneshot-prompt.js"

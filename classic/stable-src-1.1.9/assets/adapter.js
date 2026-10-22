@@ -338,7 +338,7 @@
           const display=retention.display(true);m.fragments=P.fragments(display.text,display.reasoning);
         }
         if(m.fragments.some(f=>f.type==='THINK'&&f.content))m.fragments=m.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
-        if(window.ShellToolsAgent&&m.role==='ASSISTANT')for(const f of m.fragments)if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.visible(f.content);
+        if(m.role==='ASSISTANT')for(const f of m.fragments)if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
         if(m.shell_tools&&(m.shell_tools.final||m.shell_tools.phase==='failed'))m.fragments=[...m.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(m.shell_tools)||m.shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
         return m;
       }),cache_control:'REPLACE',cache_reset_at:0});
@@ -352,7 +352,7 @@
       if(!answer)throw Error('无法恢复此回复，请刷新会话历史；未重复发送请求');
       emit(P.frame('ready',{request_message_id:answer.parent_id,response_message_id:answer.message_id,model_type:'default'}));
       const projected=P.copy(answer);
-      if(window.ShellToolsAgent)for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.visible(f.content);
+      for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
       if(projected.shell_tools&&(projected.shell_tools.final||projected.shell_tools.phase==='failed'))projected.fragments=[...projected.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(projected.shell_tools)||projected.shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
       if(projected.fragments.some(f=>f.type==='THINK'&&f.content))projected.thinking_enabled=true;
       projected.fragments=projected.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
@@ -520,7 +520,7 @@
         if(run.continuing)snapshot={text:run.prefixText+snapshot.text,reasoning:run.prefixReasoning+(run.prefixReasoning&&snapshot.reasoning?'\n':'')+snapshot.reasoning};
         speed.set(Math.max(0,snapshot.text.length+snapshot.reasoning.length-speedBase));
         const revisionCount=retention.revisions.length;
-        const accepted=retention.accept(snapshot,agentWeb?false:config.retention),display={...accepted,text:agentWeb?window.ShellToolsAgent.webVisible(accepted.text):window.ShellToolsAgent?P.ToolProtocol.visible(accepted.text):accepted.text};
+        const accepted=retention.accept(snapshot,agentWeb?false:config.retention),display={...accepted,text:agentWeb?window.ShellToolsAgent.webVisible(accepted.text):P.ToolProtocol.visible(accepted.text)};
         if(retention.revisions.length!==revisionCount){retained=true;if(host.usage&&!run.answer.usageEventId)run.answer.usageEventId=crypto.randomUUID();}
         run.answer.fragments=P.fragments(snapshot.text,snapshot.reasoning);
         if(snapshot.reasoning){
@@ -564,6 +564,10 @@
             write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});
           }
           if(run.answer.shell_tools?.phase==='failed')write('toast',{type:'error',content:'工具处理未完成，请点 > 查看记录；未自动重试'});
+        }
+        if(!window.ShellToolsAgent&&!error&&kind==='end'){
+          const raw=P.messageText(run.answer),parsed=P.ToolProtocol.parse(raw);
+          if(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)){run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(P.ToolProtocol.display(raw,false)).filter(f=>f.type==='RESPONSE')];run.answer.status='INCOMPLETE';write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});}
         }
         run.session.updated_at=Date.now()/1000;run.session.version++;
         const maintenance=store.data.memoryMaintenance?.[run.session.id];

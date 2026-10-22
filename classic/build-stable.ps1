@@ -101,6 +101,8 @@ node "$PSScriptRoot\tests\tool-target.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Tool result target/continuation regression failed" }
 node "$PSScriptRoot\tests\official-agent.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official hidden-tool regression failed" }
+node "$PSScriptRoot\tests\protocol-guard.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Protocol guard regression failed" }
 node "$PSScriptRoot\tests\bridge-load.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Native bridge startup/reload regression failed" }
 node "$PSScriptRoot\tests\api-web-search.test.js"
@@ -207,7 +209,7 @@ $apkEntries = & jar tf $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "APK entry verification failed" }
 $forbiddenProfiles = @($apkEntries | Where-Object { $_ -match '(?i)(baseline\.profm?$|\.dm$)' })
 if ($forbiddenProfiles.Count -ne 0) { throw "APK contains stale runtime profiles: $($forbiddenProfiles -join ', ')" }
-foreach ($requiredEntry in @("classes.dex", "classes2.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_writing.md", "assets/builtin_prompt_writing_2.md", "assets/prompt-deepseek.svg")) {
+foreach ($requiredEntry in @("classes.dex", "classes2.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/protocol-guard.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_writing.md", "assets/builtin_prompt_writing_2.md", "assets/prompt-deepseek.svg")) {
     if ($apkEntries -notcontains $requiredEntry) { throw "APK is missing required entry: $requiredEntry" }
 }
 Write-Output "APK entry verification passed"
