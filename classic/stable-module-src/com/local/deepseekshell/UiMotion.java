@@ -13,11 +13,11 @@ final class UiMotion {
     private UiMotion(){}
     static boolean enabled(){return ValueAnimator.areAnimatorsEnabled();}
     static void noSystemTransition(Activity owner){owner.overridePendingTransition(0,0);if(Build.VERSION.SDK_INT>=34){owner.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_OPEN,0,0);owner.overrideActivityTransition(Activity.OVERRIDE_TRANSITION_CLOSE,0,0);}}
-    static void enterPage(Activity owner,View view){noSystemTransition(owner);enter(view);}
+    static void enterPage(Activity owner,View view){if(ShellPage.isPage(owner))ShellPage.activity(owner);noSystemTransition(owner);enter(view);}
     static void enter(View view){view.animate().cancel();view.setScaleX(1);view.setScaleY(1);if(!enabled()){view.setAlpha(1);view.setTranslationY(0);return;}view.setAlpha(0);view.setTranslationY(MarketUi.dp(view.getContext(),6));view.animate().withEndAction(null).setStartDelay(0).alpha(1).translationY(0).setDuration(ENTER_MS).setInterpolator(new DecelerateInterpolator(1.5f)).start();}
     static void exit(View view,Runnable end){view.animate().cancel();view.setScaleX(1);view.setScaleY(1);if(!enabled()){view.setAlpha(0);view.setTranslationY(0);end.run();return;}view.animate().withEndAction(end).setStartDelay(0).alpha(0).translationY(MarketUi.dp(view.getContext(),6)).setDuration(EXIT_MS).setInterpolator(new DecelerateInterpolator(1.5f)).start();}
     static void press(View view,boolean down){view.animate().cancel();view.setScaleX(1);view.setScaleY(1);if(!enabled()){view.setAlpha(1);return;}view.animate().withEndAction(null).setStartDelay(0).alpha(down?.72f:1).setDuration(down?70:100).start();}
-    static void dialog(Dialog dialog){Window w=dialog.getWindow();if(w==null)return;w.setWindowAnimations(0);enter(w.getDecorView());}
+    static void dialog(Dialog dialog){Window w=dialog.getWindow();if(w==null)return;ShellTheme.dialog(dialog);w.setWindowAnimations(0);enter(w.getDecorView());}
 
     /** Resizes real window bounds, so text is not stretched. Reversal starts at the current size. */
     static final class DialogBounds {

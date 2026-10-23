@@ -66,15 +66,15 @@ public class AboutGroupsTest {
         assertEquals(2,root.getChildCount()); assertNull(owner.last);
         root.getChildAt(0).performClick();
         android.view.View about=LocalToolsTest.views(root,android.view.View.class).stream().filter(v->"设置：关于".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
-        about.performClick();assertNull("About must stay inside the existing popup",owner.last);assertSame(owner,AboutContent.dataOwner());
-        assertEquals("关于（悬浮窗）",root.getContentDescription());assertEquals(2,root.getChildCount());
-        android.widget.ScrollView scroll=(android.widget.ScrollView)root.getChildAt(1);
-        assertTrue(scroll.getLayoutParams().height>0);
-        assertTrue(scroll.getLayoutParams().height<owner.getResources().getDisplayMetrics().heightPixels);
-        assertNotNull(UiMotionTest.described(root,"提交问题反馈"));
-        TextView export=LocalToolsTest.views(root,TextView.class).stream().filter(v->"数据管理：导出聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
+        about.performClick();assertNull("About must open a dialog without replacing the Activity",owner.last);assertSame(owner,AboutContent.dataOwner());
+        android.app.Dialog dialog=org.robolectric.shadows.ShadowDialog.getLatestDialog();assertTrue(dialog.isShowing());
+        assertEquals(Math.round(owner.getResources().getDisplayMetrics().widthPixels*.92f),dialog.getWindow().getAttributes().width);
+        android.view.View decor=dialog.getWindow().getDecorView();
+        assertNotNull(UiMotionTest.described(decor,"关闭页面"));
+        assertNotNull(UiMotionTest.described(decor,"提交问题反馈"));
+        TextView export=LocalToolsTest.views(decor,TextView.class).stream().filter(v->"数据管理：导出聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
         export.performClick();assertEquals(DataManagementActivity.class.getName(),owner.last.getComponent().getClassName());
-        ((LinearLayout)root.getChildAt(0)).getChildAt(0).performClick();assertEquals("设置目录，六个入口",root.getContentDescription());assertEquals(7,root.getChildCount());
+        dialog.dismiss();assertEquals("设置目录，六个入口",root.getContentDescription());assertEquals(7,root.getChildCount());
         ((LinearLayout)root.getChildAt(0)).getChildAt(0).performClick();assertEquals(2,root.getChildCount());assertEquals(-1,root.indexOfChild(legacy));
         owner.finish();
     }

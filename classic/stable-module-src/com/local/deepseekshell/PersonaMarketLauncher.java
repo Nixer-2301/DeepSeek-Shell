@@ -28,6 +28,7 @@ public final class PersonaMarketLauncher {
     params.setMargins(0, 0, 0, dp(activity,4));
     parent.addView(button, params);
     FloatingSettings.install(activity,parent,fontSize(activity));
+    ShellTheme.watch(parent);
     button.setOnClickListener(
         new View.OnClickListener() {
           @Override

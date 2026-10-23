@@ -269,7 +269,7 @@
     move-result-object p0
 
     .line 5
-    invoke-virtual {p0}, Landroid/app/Dialog;->show()V
+    invoke-static {p0}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 6
     .line 7

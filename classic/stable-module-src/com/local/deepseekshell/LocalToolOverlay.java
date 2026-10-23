@@ -23,6 +23,6 @@ final class LocalToolOverlay {
         TextView session=MarketUi.action(c,"本次会话内授权",false);session.setFilterTouchesWhenObscured(true);session.setContentDescription("本次会话内授权：自动同意当前对话所有已开启工具");card.addView(session,new LinearLayout.LayoutParams(-1,-2));session.setOnClickListener(v->{try{ToolSessionAuthorization.grant(job);finish.accept(true);}catch(Exception e){finish.accept(false);}});
         cancel.setOnClickListener(v->finish.accept(false));approve.setOnClickListener(v->finish.accept(true));card.setFocusableInTouchMode(true);card.setOnKeyListener((v,key,event)->{if(key==KeyEvent.KEYCODE_BACK&&event.getAction()==KeyEvent.ACTION_UP){finish.accept(false);return true;}return false;});card.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener(){public void onViewAttachedToWindow(View v){}public void onViewDetachedFromWindow(View v){finish.accept(false);}});
         WindowManager.LayoutParams params=new WindowManager.LayoutParams(Math.min(MarketUi.dp(c,600),c.getResources().getDisplayMetrics().widthPixels-MarketUi.dp(c,32)),-2,WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,WindowManager.LayoutParams.FLAG_DIM_BEHIND,PixelFormat.TRANSLUCENT);params.gravity=Gravity.CENTER;params.dimAmount=.35f;params.setTitle("Shell：单次工具确认");
-        wm.addView(card,params);card.requestFocus();return ()->finish.accept(false);
+        ShellTheme.watch(card);wm.addView(card,params);card.requestFocus();return ()->finish.accept(false);
     }
 }

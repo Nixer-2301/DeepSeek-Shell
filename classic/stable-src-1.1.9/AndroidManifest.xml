@@ -55,13 +55,13 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
-        <activity android:exported="false" android:name="com.local.deepseekshell.SkillManagerActivity" android:windowSoftInputMode="adjustResize"/>
-        <activity android:exported="false" android:name="com.local.deepseekshell.MemoryManagerActivity" android:windowSoftInputMode="adjustResize"/>
-        <activity android:exported="false" android:name="com.local.deepseekshell.LocalToolsActivity" android:windowSoftInputMode="adjustResize"/>
-        <activity android:exported="false" android:name="com.local.deepseekshell.InformationSettingsActivity" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.SkillManagerActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.MemoryManagerActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.LocalToolsActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.InformationSettingsActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
         <activity android:exported="false" android:name="com.local.deepseekshell.AvatarCropActivity" android:windowSoftInputMode="adjustResize"/>
-        <activity android:exported="false" android:name="com.local.deepseekshell.AboutActivity" android:windowSoftInputMode="adjustResize"/>
-        <activity android:exported="false" android:name="com.local.deepseekshell.DataManagementActivity" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.AboutActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.DataManagementActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
         <service android:exported="false" android:name="com.local.deepseekshell.LocalJavascriptService" android:process=":tool_js"/>
         <service android:exported="true" android:label="DeepSeek Shell Free Dev" android:name="com.local.deepseekshell.LocalToolNotifications" android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
@@ -70,7 +70,7 @@
         </service>
         <provider android:authorities="com.nixer.deepseekshell.dev.shizuku" android:exported="true" android:multiprocess="false" android:name="rikka.shizuku.ShizukuProvider" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
-        <activity android:exported="false" android:name="com.local.deepseekshell.PersonaMarketActivity" android:theme="@style/AppTheme" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.PersonaMarketActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
         <service android:enabled="true" android:exported="false" android:isolatedProcess="false" android:name="org.mozilla.gecko.crashhelper.CrashHelper" android:process=":crashhelper_disable_art_image_" android:stopWithTask="true"/>
         <service android:enabled="true" android:exported="false" android:isolatedProcess="false" android:name="org.mozilla.gecko.media.MediaManager" android:process=":media"/>
         <service android:enabled="true" android:exported="false" android:isolatedProcess="false" android:name="org.mozilla.gecko.process.GeckoChildProcessServices$gmplugin" android:process=":gmplugin_disable_art_image_"/>

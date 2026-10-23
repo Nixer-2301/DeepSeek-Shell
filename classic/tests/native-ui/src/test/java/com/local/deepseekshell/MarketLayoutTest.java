@@ -51,6 +51,19 @@ public class MarketLayoutTest {
                 View.MeasureSpec.makeMeasureSpec(MarketUi.dp(context, 800), View.MeasureSpec.AT_MOST));
         view.layout(0, 0, view.getMeasuredWidth(), view.getMeasuredHeight());
     }
+    @Test public void quickArrowRendersItsTintInsteadOfOnlyStoringIt() {
+        Context c=RuntimeEnvironment.getApplication();
+        LinearLayout row=MarketUi.quickRow(c,"设置","快捷入口",14);
+        android.widget.ImageView arrow=(android.widget.ImageView)((LinearLayout)row.getChildAt(0)).getChildAt(1);
+        Bitmap bitmap=Bitmap.createBitmap(24,24,Bitmap.Config.ARGB_8888);
+        for(int color:new int[]{MarketUi.TEXT,0xfff4f4f6}) {
+            arrow.setImageTintList(android.content.res.ColorStateList.valueOf(color));bitmap.eraseColor(Color.TRANSPARENT);
+            arrow.getDrawable().setBounds(0,0,24,24);arrow.getDrawable().draw(new Canvas(bitmap));
+            boolean found=false;for(int y=0;y<24;y++)for(int x=0;x<24;x++)if(bitmap.getPixel(x,y)==color)found=true;
+            assertTrue("Tint must affect rendered pixels",found);
+        }
+        bitmap.recycle();
+    }
     @Test public void baselineProbe() throws Exception {
         Context c = RuntimeEnvironment.getApplication();
         LinearLayout row = new LinearLayout(c); row.setGravity(Gravity.CENTER_VERTICAL);

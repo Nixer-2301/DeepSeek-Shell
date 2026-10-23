@@ -109,9 +109,9 @@ public final class UpdateCheckListener implements DialogInterface.OnClickListene
     }
 
     private void download(JSONObject update) {
-        final ProgressDialog progress = new ProgressDialog(activity); progress.setTitle("正在下载热补丁"); progress.setMessage("校验并装入中…"); progress.setIndeterminate(true); progress.setCancelable(false); progress.show();
-        new Thread(() -> { try { HotPatchManager.downloadAndInstall(activity, update); activity.runOnUiThread(() -> { progress.dismiss(); new AlertDialog.Builder(activity).setTitle("热补丁已安装").setMessage("补丁已安全装入，重启应用后生效。").setPositiveButton("立即重启", (d, w) -> activity.recreate()).setNegativeButton("稍后", null).show(); }); } catch (Exception error) { activity.runOnUiThread(() -> { progress.dismiss(); showMessage("热补丁安装失败", error.getMessage() == null ? "补丁未修改，应用保持原状" : error.getMessage()); }); } }, "shell-patch-download").start();
+        final ProgressDialog progress = new ProgressDialog(activity); progress.setTitle("正在下载热补丁"); progress.setMessage("校验并装入中…"); progress.setIndeterminate(true); progress.setCancelable(false); ShellTheme.show(progress);
+        new Thread(() -> { try { HotPatchManager.downloadAndInstall(activity, update); activity.runOnUiThread(() -> { progress.dismiss(); MiuiStyle.applyDialog(new AlertDialog.Builder(activity).setTitle("热补丁已安装").setMessage("补丁已安全装入，重启应用后生效。").setPositiveButton("立即重启", (d, w) -> activity.recreate()).setNegativeButton("稍后", null).show()); }); } catch (Exception error) { activity.runOnUiThread(() -> { progress.dismiss(); showMessage("热补丁安装失败", error.getMessage() == null ? "补丁未修改，应用保持原状" : error.getMessage()); }); } }, "shell-patch-download").start();
     }
 
-    private void showMessage(String title, String message) { activity.runOnUiThread(() -> { if (!activity.isFinishing()) new AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton("知道了", null).show(); }); }
+    private void showMessage(String title, String message) { activity.runOnUiThread(() -> { if (!activity.isFinishing()) MiuiStyle.applyDialog(new AlertDialog.Builder(activity).setTitle(title).setMessage(message).setPositiveButton("知道了", null).show()); }); }
 }

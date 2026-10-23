@@ -5,8 +5,10 @@ version `1.2.0-dev-4`, versionCode `146`.
 
 This release retains the session deletion, DeepSeek thinking-switch and thinking
 guide repairs from commit `716968b33280779bdc49b1ffe389e0607c1c9604`.
-Only the Dev build default/internal version and the user-provided release notes
-have changed for this release. About remains inside the floating settings panel.
+The published release changed the Dev build default/internal version and the
+user-provided release notes. Subsequent local source changes fix wallpaper avatars,
+synchronize native surfaces with the webpage theme, and use inset rounded windows
+for About and native detail pages. The settings directory remains a floating panel.
 
 Build with:
 

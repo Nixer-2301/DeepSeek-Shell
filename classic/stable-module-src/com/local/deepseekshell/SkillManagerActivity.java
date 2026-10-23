@@ -300,14 +300,15 @@ public final class SkillManagerActivity extends Activity {
         }});
         dialog.show();
         if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(rounded(Color.WHITE, 0, 24));
+        ShellTheme.dialog(dialog);
     }
 
     private void confirmDelete(final String id, String name) {
-        new AlertDialog.Builder(this).setTitle("删除 SKILL").setMessage("确定删除“" + name + "”？")
+        MiuiStyle.applyDialog(new AlertDialog.Builder(this).setTitle("删除 SKILL").setMessage("确定删除“" + name + "”？")
                 .setNegativeButton("取消", null).setPositiveButton("删除", new DialogInterface.OnClickListener() { @Override public void onClick(DialogInterface dialog, int which) {
                     try { SkillStore.delete(SkillManagerActivity.this, id); refresh(); }
                     catch (Exception error) { toast(error.getMessage()); }
-                }}).show();
+                }}).show());
     }
 
     private void importFile() {
@@ -358,6 +359,7 @@ public final class SkillManagerActivity extends Activity {
         }});
         dialog.show();
         if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(rounded(Color.WHITE, 0, 24));
+        ShellTheme.dialog(dialog);
     }
 
     private void fetchGithub(final String rawUrl) {

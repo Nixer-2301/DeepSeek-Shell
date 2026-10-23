@@ -211,14 +211,15 @@ public final class MemoryManagerActivity extends Activity {
         }));
         dialog.show();
         if (dialog.getWindow() != null) dialog.getWindow().setBackgroundDrawable(shape(Color.WHITE, 0, 24));
+        ShellTheme.dialog(dialog);
     }
 
     private void confirmDelete(String id) {
-        new AlertDialog.Builder(this).setTitle("删除记忆").setMessage("将删除此事实及其实体关系，并在下次发送新的快照。摘要是独立文本，若也包含这项信息，请同步编辑摘要。原聊天和已经发送的附件不会被撤回。")
+        MiuiStyle.applyDialog(new AlertDialog.Builder(this).setTitle("删除记忆").setMessage("将删除此事实及其实体关系，并在下次发送新的快照。摘要是独立文本，若也包含这项信息，请同步编辑摘要。原聊天和已经发送的附件不会被撤回。")
                 .setNegativeButton("取消", null).setPositiveButton("删除", (dialog, which) -> {
                     try { MemoryStore.delete(this, id); refresh(); }
                     catch (Exception error) { toast(error.getMessage()); }
-                }).show();
+                }).show());
     }
 
     private void configureRetrieval(){
@@ -292,10 +293,10 @@ public final class MemoryManagerActivity extends Activity {
                 JSONObject backup = new JSONObject(new String(bytes, StandardCharsets.UTF_8));
                 if (backup.optInt("schema") != 1 || backup.optJSONArray("memories") == null ||
                         backup.optJSONArray("skills") == null) throw new IllegalArgumentException("不是支持的 Shell 备份");
-                new AlertDialog.Builder(this).setTitle("导入备份")
+                MiuiStyle.applyDialog(new AlertDialog.Builder(this).setTitle("导入备份")
                         .setMessage("将合并记忆和 SKILL；现有条目不会删除或覆盖。")
                         .setNegativeButton("取消", null)
-                        .setPositiveButton("导入", (dialog, which) -> restoreBackup(backup)).show();
+                        .setPositiveButton("导入", (dialog, which) -> restoreBackup(backup)).show());
             } catch (Exception error) { toast("读取失败：" + error.getMessage()); }
             return;
         }

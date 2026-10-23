@@ -40,6 +40,8 @@
     .line 13
     invoke-direct {p0, p1, v0, v1, v2}, Landroid/widget/PopupWindow;-><init>(Landroid/view/View;IIZ)V
 
+    invoke-static {p1}, Lcom/local/deepseekshell/ShellTheme;->watch(Landroid/view/View;)V
+
     .line 14
     .line 15
     .line 16

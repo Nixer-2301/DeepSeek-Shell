@@ -21,7 +21,7 @@
   html[data-shell-wallpaper][data-shell-dark]{--shell-reading:rgba(24,25,29,.88);--shell-panel:rgba(28,29,33,.95);--shell-ink:#f0f1f3;--shell-muted:#c3c6ce}
   html[data-shell-wallpaper],html[data-shell-wallpaper] body,html[data-shell-wallpaper] #root,
   html[data-shell-wallpaper] [data-shell-background],html[data-shell-wallpaper] [data-shell-header],html[data-shell-wallpaper] [data-shell-thinking],html[data-shell-wallpaper] [data-shell-footer]{background:transparent!important;background-image:none!important;box-shadow:none!important}
-  html[data-shell-wallpaper] :is([data-shell-background],[data-shell-header],[data-shell-thinking],[data-shell-footer])::before,
+  html[data-shell-wallpaper] :is([data-shell-background],[data-shell-header],[data-shell-thinking],[data-shell-footer]):not([data-shell-beauty-row])::before,
   html[data-shell-wallpaper] :is([data-shell-background],[data-shell-header],[data-shell-thinking],[data-shell-footer])::after{background:transparent!important;background-image:none!important;box-shadow:none!important}
   html[data-shell-wallpaper] [data-shell-reading]{background:var(--shell-reading)!important;color:var(--shell-ink)!important;border-radius:14px;padding:12px;box-sizing:border-box}
   html[data-shell-wallpaper] .ds-think-content,html[data-shell-wallpaper] .ds-think-content .ds-markdown{color:var(--shell-muted)!important}
@@ -53,6 +53,18 @@
     if([document.body,root].some(el=>el?.hasAttribute('data-ds-dark-theme')))return true;
     for(const el of [document.body,root]){const v=el?.getAttribute('data-theme');if(v==='dark'||el?.classList.contains('dark'))return true;if(v==='light'||el?.classList.contains('light'))return false;}
     for(const el of [document.body,root]){const token=getComputedStyle(el).getPropertyValue('--dsw-alias-bg-base').trim();const rgb=token.match(/^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/);if(rgb)return .2126*Number(rgb[1])+.7152*Number(rgb[2])+.0722*Number(rgb[3])<100;const hex=token.match(/^#([\da-f]{6}|[\da-f]{3})$/i);if(hex){const h=hex[1].length===3?[...hex[1]].map(c=>c+c).join(''):hex[1];return [0,2,4].map(i=>parseInt(h.slice(i,i+2),16)).reduce((a,b)=>a+b,0)<300;}}
+    // Wallpaper makes the original surfaces transparent. Sample the page's own
+    // background synchronously, restoring the attribute before the next paint.
+    const wallpaper=root.hasAttribute('data-shell-wallpaper');
+    try{
+      if(wallpaper)root.removeAttribute('data-shell-wallpaper');
+      for(const el of [document.getElementById('root'),document.body,root]){
+        if(!el)continue;const color=getComputedStyle(el).backgroundColor;
+        const rgb=color.match(/^rgba?\(\s*(\d+)[, ]+\s*(\d+)[, ]+\s*(\d+)/);
+        if(!rgb||color.startsWith('rgba(')&&parseFloat(color.split(',')[3])<.95)continue;
+        return .2126*Number(rgb[1])+.7152*Number(rgb[2])+.0722*Number(rgb[3])<100;
+      }
+    }finally{if(wallpaper)root.setAttribute('data-shell-wallpaper','');}
     return window.matchMedia?.('(prefers-color-scheme: dark)').matches||false;
   }
   function surface(el){const c=getComputedStyle(el);return c.backgroundColor!=='rgba(0, 0, 0, 0)'||c.backgroundImage!=='none'||c.boxShadow!=='none';}

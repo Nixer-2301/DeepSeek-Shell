@@ -15763,7 +15763,7 @@
     .line 102
     .line 103
     .line 104
-    invoke-virtual {v7}, Landroid/app/Dialog;->show()V
+    invoke-static {v7}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 105
     .line 106
@@ -19086,6 +19086,8 @@
     .line 133
     iput-boolean v0, v1, Lcom/local/deepseekshell/MainActivity;->darkBackground:Z
 
+    invoke-static {v1, v0}, Lcom/local/deepseekshell/ShellTheme;->set(Landroid/app/Activity;Z)V
+
     .line 134
     .line 135
     iget-object v0, v1, Lcom/local/deepseekshell/MainActivity;->config:Lorg/json/JSONObject;
@@ -20584,7 +20586,7 @@
     move-result-object v0
 
     .line 182
-    invoke-virtual {v0}, Landroid/app/Dialog;->show()V
+    invoke-static {v0}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 183
     .line 184
@@ -25906,7 +25908,7 @@
     move-result-object v13
 
     .line 244
-    invoke-virtual {v13}, Landroid/app/Dialog;->show()V
+    invoke-static {v13}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 245
     .line 246
@@ -26629,7 +26631,7 @@
     move-result-object v5
 
     .line 324
-    invoke-virtual {v5}, Landroid/app/Dialog;->show()V
+    invoke-static {v5}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 325
     .line 326
@@ -28726,7 +28728,7 @@
     .line 822
     .line 823
     .line 824
-    invoke-virtual {v7}, Landroid/app/Dialog;->show()V
+    invoke-static {v7}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 825
     .line 826

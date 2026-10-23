@@ -103,7 +103,7 @@ Shell/
 | 原生 API 请求与 HTTP 错误 | `AgentApiRequest.java`、`ApiHttpErrors.java` 及既有 smali 请求构造器 |
 | 本地工具、权限、Root/Shizuku | `LocalTool*.java`、`ShellControlService.java`、`ToolSessionAuthorization.java` |
 | 工具进度通知与悬浮提示 | `ToolRunService.java`、`LocalToolOverlay.java`、`LocalToolPresentation.java` |
-| 悬浮设置、关于、导出 | `FloatingSettings.java`、`AboutContent.java`、`DataManagementActivity.java` |
+| 悬浮设置、关于、导出与主题 | `FloatingSettings.java`、`AboutContent.java`、`DataManagementActivity.java`、`ShellPage.java`、`ShellTheme.java` |
 | 记忆、摘要、关系、向量与星图 | `Memory*.java`、`assets/skill-runtime.js`、`adapter.js` |
 | 人设市场与用户人设 | `Market*.java`、`Persona*.java`、`Information*.java` |
 | 预注入提示词与附件 | `BuiltinPromptResources.java`、`Prompt*.java`、`assets/builtin_prompt_*` |
@@ -115,7 +115,8 @@ Shell/
 
 ## 现有产品约定
 
-- 设置目录和关于页在原有悬浮面板内显示，不把关于页改回全屏 Activity。长列表编辑页按现有流程处理，不要求所有页面都塞入悬浮窗。
+- 设置目录保留原悬浮面板。关于使用近全屏圆角弹窗；人设市场、记忆、SKILL、本地工具、信息设置及数据管理使用同样的圆角窗口，宽 92%、高 94%（左右各 4%、上下各 3% 留白）、32dp 圆角、X 关闭。内页返回与关闭分开，不重载底层聊天。
+- 原生悬浮设置和详情跟随网页检测到的深浅主题；深色为黑底、白/银文字，切换 220ms，保留输入和页面状态。新建窗口读取最近主题，系统关闭动画时直接应用终态。聊天美化头像不能被应用背景的透明化规则清除。
 - 设置页面滞留功能已移除；`SettingsRetention.java` 是兼容既有二进制调用的空实现，不要看到类名就恢复功能。
 - 美化以用户提供的聊天样式为依据，只修改消息展示，不重做发送框。头像、名称和思考展开布局需一起检查。
 - 思考展示有预览、完全展开、完成收起三态；展示状态与模型 API 是否启用思考是不同层次，不能仅隐藏思考文本来实现关闭思考。

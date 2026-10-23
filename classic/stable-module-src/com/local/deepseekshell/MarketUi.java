@@ -135,6 +135,10 @@ final class MarketUi {
     @Override public int getIntrinsicWidth() { return size; }
     @Override public int getIntrinsicHeight() { return size; }
     @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); invalidateSelf(); }
+    @Override public void setTintList(ColorStateList tint) {
+      paint.setColor(tint == null ? ACCENT : tint.getColorForState(getState(), tint.getDefaultColor()));
+      invalidateSelf();
+    }
     @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); invalidateSelf(); }
     @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
   }
@@ -172,7 +176,7 @@ final class MarketUi {
     heading.addView(label,new LinearLayout.LayoutParams(-2,-2));
     ImageView arrow = new ImageView(c);
     arrow.setImageDrawable(new Icon(c,"forward"));
-    arrow.setColorFilter(TEXT);
+    arrow.setImageTintList(ColorStateList.valueOf(TEXT));
     arrow.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
     LinearLayout.LayoutParams icon = new LinearLayout.LayoutParams(dp(c,12),dp(c,18));
     icon.leftMargin = dp(c,6);

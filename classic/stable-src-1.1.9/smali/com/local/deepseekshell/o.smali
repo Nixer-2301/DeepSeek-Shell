@@ -3412,7 +3412,7 @@
 
     .line 423
     .line 424
-    invoke-virtual {v0}, Landroid/app/Dialog;->show()V
+    invoke-static {v0}, Lcom/local/deepseekshell/ShellTheme;->show(Landroid/app/Dialog;)V
 
     .line 425
     .line 426

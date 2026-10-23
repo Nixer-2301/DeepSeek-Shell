@@ -30,7 +30,7 @@ import java.util.concurrent.Future;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-/** Native full-screen market. The underlying conversation is never resized or reloaded. */
+/** Native inset market window. The underlying conversation is never resized or reloaded. */
 public final class PersonaMarketActivity extends Activity {
   private final Handler main = new Handler();
   private final ExecutorService worker = Executors.newFixedThreadPool(2);
@@ -94,6 +94,7 @@ public final class PersonaMarketActivity extends Activity {
     surface.requestApplyInsets();
     buildBrowse();
     showBrowse();
+    UiMotion.enterPage(this, surface);
     load(true);
   }
 
@@ -140,10 +141,13 @@ public final class PersonaMarketActivity extends Activity {
   }
 
   private void show(View view, String name) {
+    boolean replacing = surface.getChildCount() > 0;
     screen = name;
     if (!"account".equals(name) && authVerification != null) authVerification.cancel();
     surface.removeAllViews();
     surface.addView(view, new FrameLayout.LayoutParams(-1, -1));
+    ShellTheme.watch(surface);
+    if (replacing) UiMotion.enter(view);
     updateRefresh();
   }
 
@@ -156,7 +160,8 @@ public final class PersonaMarketActivity extends Activity {
     LinearLayout row = new LinearLayout(this);
     row.setGravity(Gravity.CENTER_VERTICAL);
     row.setPadding(dp(16), dp(10), dp(16), dp(10));
-    ImageButton arrow = MarketUi.icon(this, "back", "返回");
+    ImageButton arrow = account ? MarketUi.icon(this, "clear", "关闭人设市场")
+        : MarketUi.icon(this, "back", "返回");
     row.addView(arrow, new LinearLayout.LayoutParams(dp(48), dp(48)));
     arrow.setOnClickListener(v -> back.run());
     TextView label = text(title, 22, MarketUi.TEXT);
@@ -178,6 +183,8 @@ public final class PersonaMarketActivity extends Activity {
       avatar.setContentDescription("人设市场账号");
       row.addView(avatar, new LinearLayout.LayoutParams(dp(48), dp(48)));
       avatar.setOnClickListener(v -> account());
+    } else {
+      row.addView(ShellPage.close(this, this::finish), new LinearLayout.LayoutParams(dp(48), dp(48)));
     }
     return row;
   }

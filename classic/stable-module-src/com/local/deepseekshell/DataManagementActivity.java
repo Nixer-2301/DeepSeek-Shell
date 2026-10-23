@@ -79,6 +79,7 @@ public final class DataManagementActivity extends Activity {
             LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,dp(48)); p.topMargin=dp(8); list.addView(row,p);
         }
         scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
+        UiMotion.enterPage(this,root);
     }
 
     private void loadArchives() {
