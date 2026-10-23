@@ -14,7 +14,10 @@ $originalBytes = [IO.File]::ReadAllBytes($manifestPath)
 $original = [IO.File]::ReadAllText($manifestPath)
 
 if ($Channel -eq 'dev') {
-    if (-not $OutputApk) { $OutputApk = Join-Path $root '..\build\DeepSeek-Shell-Free-v1.2.0-dev-4-v146.apk' }
+    if (-not $OutputApk) {
+        $OutputApk = Join-Path $root '..\build\.temp\DeepSeek-Shell-Free-v1.2.0-dev-4-v146.apk'
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputApk) | Out-Null
+    }
     if (-not $VersionCode) { $VersionCode = 146 }
     if (-not $VersionName) { $VersionName = '1.2.0-dev-4' }
     $package = 'com.nixer.deepseekshell.dev'

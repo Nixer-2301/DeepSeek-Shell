@@ -14,7 +14,9 @@ Build with:
 ./classic/build-1.2.0-variant.ps1 -Channel dev -VersionCode 146 -VersionName 1.2.0-dev-4
 ```
 
-Expected local artifact: `build/DeepSeek-Shell-Free-v1.2.0-dev-4-v146.apk`.
+Local test output: `build/.temp/DeepSeek-Shell-Free-v1.2.0-dev-4-v146.apk`.
+The approved published APK and its evidence are archived locally under
+`build/release/1.2.0-dev-4-v146/`. Test builds do not replace that artifact.
 See `SOURCE-145.md` for repository layout and local build prerequisites.
 APK signing material is not part of this repository.
 
