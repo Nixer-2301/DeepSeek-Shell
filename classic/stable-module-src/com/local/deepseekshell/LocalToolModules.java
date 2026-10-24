@@ -29,7 +29,7 @@ final class LocalToolModules {
         add("interaction","朗读与提问","朗读或停止朗读，以及向你提问","内容与计算","tts","ask");
         add("environment","位置与传感器","最近位置、传感器列表与短时采样","自动化与环境","location","sensors");
         add("launchers","应用与系统入口","网页、应用、分享、撰写消息、相机、闹钟与设置","自动化与环境","intents");
-        add("control","设备控制","Root / Shizuku 下的屏幕、应用与系统操作","自动化与环境","control");
+        add("control","设备控制","Root / Shizuku 下的点击、滑动、键入文字、屏幕与应用操作","自动化与环境","control");
     }
     static void set(Context c,Module module,boolean enabled){
         if(!enabled)ToolSessionAuthorization.revokeAll();

@@ -22,8 +22,15 @@ module.exports.run=async(page,out)=>{
  const before=await avatars();assert(before.every(value=>value.startsWith('url(')));
  await page.locator('#wallpaper').click();await page.waitForFunction(()=>document.documentElement.hasAttribute('data-shell-wallpaper'));
  assert.deepEqual(await avatars(),before,'wallpaper must not erase either avatar');
+ const legacyTransparent={light:{user:{background:'#eef2ff',text:'#202124',opacity:0}},dark:{user:{background:'#eef2ff',text:'#202124',opacity:0}}};
+ await page.evaluate(value=>__shellAppearance({backgroundEnabled:true,bubbleColors:value}),legacyTransparent);
+ await page.waitForTimeout(400);
+ const userBubble=page.locator('[data-shell-beauty-bubble="user"]');
+ assert.equal(await userBubble.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(149, 236, 105)','legacy transparent user palette must not erase the WeChat bubble');
+ assert.equal(await userBubble.evaluate(el=>getComputedStyle(el).color),'rgb(24, 24, 24)');
  await page.locator('#theme').click();await page.waitForFunction(()=>document.documentElement.hasAttribute('data-shell-dark'));
  assert.deepEqual(await avatars(),before);assert.equal(await page.locator('textarea').inputValue(),'保留草稿');
+ assert.equal(await userBubble.evaluate(el=>getComputedStyle(el).backgroundColor),'rgb(149, 236, 105)','dark theme must preserve the user bubble');
  await page.waitForTimeout(300);
  await page.screenshot({path:path.join(out,'avatars-wallpaper-dark.png'),scale:'css'});
  await page.locator('#beauty').click();await page.waitForTimeout(300);

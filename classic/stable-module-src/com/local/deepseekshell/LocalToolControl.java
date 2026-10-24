@@ -32,7 +32,6 @@ final class LocalToolControl {
             case "device_ui_hierarchy":return "uiautomator dump /data/local/tmp/shell-tools-ui.xml >/dev/null && cat /data/local/tmp/shell-tools-ui.xml";
             case "device_tap":return "input tap "+range(a,"x",0,16384)+" "+range(a,"y",0,16384);
             case "device_swipe":return "input swipe "+range(a,"x1",0,16384)+" "+range(a,"y1",0,16384)+" "+range(a,"x2",0,16384)+" "+range(a,"y2",0,16384)+" "+(a.has("duration_ms")?range(a,"duration_ms",50,5000):300);
-            case "device_input_text":return "input text "+quote(a.getString("text").replace(" ","%s"));
             case "device_keyevent":return "input keyevent "+range(a,"code",0,400);
             case "device_shell":if(a.getString("command").trim().isEmpty()||a.getString("command").length()>8192)throw new Exception("shell 命令为空或过长");return a.getString("command");
             case "device_force_stop":if(c.getPackageName().equals(a.getString("package")))throw new Exception("请勿通过工具停止 Shell 自身");return "am force-stop "+pkg(a.getString("package"));
@@ -48,6 +47,7 @@ final class LocalToolControl {
     }
     static JSONObject execute(Context c,String name,JSONObject a) throws Exception {
         if(name.equals("device_control_status"))return status(c);
+        if(name.equals("device_input_text"))return ShellTextInputService.type(c,a.getString("text")).put("backend",LocalToolBridge.controlBackend(c));
         boolean screen=name.equals("device_screen_snapshot");
         JSONObject result=screen?(LocalToolBridge.controlBackend(c).equals("root")?ShellControlService.capture(new String[]{"su","-c","screencap -p"}):remote(c,"",2)):run(c,command(c,name,a));
         if(!result.optBoolean("ok"))throw new Exception(result.optBoolean("timed_out")?"控制命令超时，部分操作可能已发生；未重试":"系统返回失败，exit="+result.optInt("exit_code",-1)+"："+result.optString("output").substring(0,Math.min(1000,result.optString("output").length())));

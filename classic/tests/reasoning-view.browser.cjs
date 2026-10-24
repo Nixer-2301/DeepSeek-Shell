@@ -115,6 +115,14 @@ async function scrollColor(page){
   await page.locator('.ds-markdown').evaluate(el=>{const p=document.createElement('p');p.textContent='回到底部后恢复跟随';el.append(p);});
   await page.waitForFunction(()=>{const el=document.querySelector('._74c0879');return el.scrollHeight-el.clientHeight-el.scrollTop<2;});
  }
+ for(const dark of [false,true]){
+  await stage(page,{dark});await page.evaluate(()=>__shellAppearance({backgroundEnabled:true}));
+  for(const expanded of [false,true]){
+   if(expanded)await page.locator('._245c867').click();
+   const style=await page.locator('._245c867').evaluate(el=>({radius:getComputedStyle(el).borderRadius,background:getComputedStyle(el).backgroundColor}));
+   assert.equal(style.radius,'18px');assert.equal(style.background,dark?'rgba(24, 25, 29, 0.88)':'rgba(255, 255, 255, 0.84)');
+  }
+ }
  return report;
 }
 module.exports={stage,snapshot,run,scrollColor,inventory};

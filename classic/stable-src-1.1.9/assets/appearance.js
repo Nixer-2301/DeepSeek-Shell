@@ -10,7 +10,7 @@
   function clean(value){const result={};for(const theme of ['light','dark']){const group={};for(const key of Object.keys(categories)){const v=value?.[theme]?.[key];if(v&&/^#[0-9a-f]{6}$/i.test(v.background)&&/^#[0-9a-f]{6}$/i.test(v.text)&&Number.isInteger(v.opacity)&&v.opacity>=0&&v.opacity<=100)group[key]={background:v.background,text:v.text,opacity:v.opacity};}result[theme]=group;}return result;}
   function rgba(hex,opacity){return `rgba(${[1,3,5].map(i=>parseInt(hex.slice(i,i+2),16)).join(',')},${opacity/100})`;}
   function palette(dark){const values=colors[dark?'dark':'light']||{};for(const[key,mark]of Object.entries(categories)){root.toggleAttribute('data-shell-custom-'+mark,!!values[key]);}return Object.entries(values).map(([key,v])=>{
-    const selector=`html[data-shell-custom-${categories[key]}][data-shell-custom-${categories[key]}] [data-shell-${categories[key]}]`;
+    const selector=`html[data-shell-custom-${categories[key]}][data-shell-custom-${categories[key]}] [data-shell-${categories[key]}]${key==='user'?':not([data-shell-beauty-bubble="user"])':''}`;
     return `${selector}{background:${rgba(v.background,v.opacity)}!important;color:${v.text}!important;background-image:none!important;--dsw-alias-label-primary:${v.text};--dsw-alias-label-secondary:${v.text};--dsw-alias-label-tertiary:${v.text}}
     ${selector} .ds-markdown,${selector} textarea{color:${v.text}!important}
     ${selector} textarea::placeholder{color:${v.text}!important;opacity:.55}`;
@@ -144,6 +144,8 @@
   [data-shell-reasoning-state=collapsed]{max-height:none!important;overflow:visible!important}
   [data-shell-reasoning-state=preview]{max-height:var(--shell-reasoning-height)!important;overflow-y:auto!important;overflow-x:hidden!important;overscroll-behavior-y:contain;scrollbar-width:thin;overflow-anchor:none}
   html [data-shell-reasoning-state=preview] > ._245c867{position:sticky;top:0;z-index:2;background:var(--dsw-alias-bg-base,Canvas)!important}
+  html[data-shell-wallpaper] [data-shell-reasoning-state] > ._245c867{background:var(--shell-reading)!important;border-radius:18px!important;padding:8px 12px!important}
+  html[data-shell-wallpaper] [data-shell-reasoning-state] .ds-think-content{border-radius:14px!important}
   [data-shell-reasoning-state=expanded]{max-height:none!important;overflow:visible!important}
   [data-shell-reasoning-state] .ds-think-content{min-width:0;max-width:100%;box-sizing:border-box}
   [data-shell-reasoning-state] .ds-think-content pre{min-width:0;max-width:100%;overflow-x:auto}

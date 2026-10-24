@@ -110,7 +110,7 @@ public final class LocalToolCatalog {
         add("control","device_ui_hierarchy","读取当前屏幕 UI 树，可能包含隐私；不自动发送截图",true);
         add("control","device_tap","点击屏幕坐标，必须先读取当前UI树或查看屏幕",true,"x:integer","y:integer");
         add("control","device_swipe","滑动屏幕坐标",true,"x1:integer","y1:integer","x2:integer","y2:integer","?duration_ms:integer");
-        add("control","device_input_text","通过系统 input 输入文字，受系统输入法/字符支持限制",true,"text:string");
+        add("control","device_input_text","向当前已聚焦的输入框键入文字，支持中文、英文、换行和符号；先点击输入框，再调用本工具。通过 Root / Shizuku 临时启用文字输入服务，结束后恢复原输入法；不自动发送或点击提交",true,"text:string");
         add("control","device_keyevent","发送 Android 按键码",true,"code:integer");
         add("control","device_shell","通过用户选择的 Root/Shizuku 后端执行明确 shell 命令，具有破坏风险，15秒超时，无自动重试",true,"command:string");
         add("control","device_force_stop","强制停止指定应用",true,"package:string");

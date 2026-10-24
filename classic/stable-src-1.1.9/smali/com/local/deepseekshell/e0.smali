@@ -212,6 +212,22 @@
     .line 69
     invoke-virtual {p4, p1}, Landroid/view/View;->setBackgroundColor(I)V
 
+    invoke-virtual {p4, p1}, Lorg/mozilla/geckoview/GeckoView;->coverUntilFirstPaint(I)V
+
+    invoke-virtual {p4, p1}, Landroid/view/ViewGroup;->getChildAt(I)Landroid/view/View;
+
+    move-result-object v0
+
+    instance-of v1, v0, Landroid/view/TextureView;
+
+    if-eqz v1, :wallpaper_texture_ready
+
+    check-cast v0, Landroid/view/TextureView;
+
+    invoke-virtual {v0, p1}, Landroid/view/TextureView;->setOpaque(Z)V
+
+    :wallpaper_texture_ready
+
     .line 70
     .line 71
     .line 72
@@ -1451,6 +1467,10 @@
     .line 13
     .line 14
     invoke-direct {v1}, Lorg/mozilla/geckoview/GeckoRuntimeSettings$Builder;-><init>()V
+
+    const/4 v2, 0x1
+
+    invoke-virtual {v1, v2}, Lorg/mozilla/geckoview/GeckoRuntimeSettings$Builder;->useMaxScreenDepth(Z)Lorg/mozilla/geckoview/GeckoRuntimeSettings$Builder;
 
     .line 15
     .line 16

@@ -187,6 +187,9 @@ try {
     Push-Location $repack
     & jar xf "$moduleBuild\base.apk"
     if ($LASTEXITCODE -ne 0) { throw "APK staging extraction failed" }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\prepare-gecko-wallpaper.ps1" `
+        -SourceArchive "$SourceDir\assets\omni.ja" -OutputArchive (Join-Path $repack "assets\omni.ja")
+    if ($LASTEXITCODE -ne 0) { throw "Gecko wallpaper canvas preparation failed" }
     Repair-DexChecksum (Join-Path $repack "classes.dex")
     if (Test-Path -LiteralPath (Join-Path $repack "classes2.dex")) { Repair-DexChecksum (Join-Path $repack "classes2.dex") }
     # R8 removed these PQC algorithms but left their lookup tables. Refuse to

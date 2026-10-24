@@ -74,7 +74,7 @@ final class LocalToolPresentation {
         put("device_ui_hierarchy","读取屏幕内容","读取当前界面的文字与控件位置，可能含隐私");
         put("device_tap","点击屏幕","根据刚读取的界面位置，点击指定坐标");
         put("device_swipe","滑动屏幕","在指定位置之间滑动屏幕");
-        put("device_input_text","输入文字","通过系统输入文字，字符支持取决于设备");
+        put("device_input_text","键入文字","在当前输入框写入中文、换行和符号，随后恢复原输入法；不会自动发送");
         put("device_keyevent","模拟按键","执行返回、主页等系统按键操作");
         put("device_shell","执行系统命令","使用已选的控制服务执行命令，可能影响系统与数据");
         put("device_force_stop","停止应用","强制停止指定应用的运行");
