@@ -12,9 +12,9 @@
   window.__shellOfficialScope=()=>scope||'';
   window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0;
   let noticeTimer;
-  function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice){el?.remove?.();host.notice(text,temporary?'info':kind);return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?2600:3800);}
+  function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice){el?.remove?.();host.notice(text,temporary?'info':kind);return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:2500);}
   function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(()=>notify('本机保存失败，请勿清除数据'));return pending;}
-  function save(){if(saveTimer)return;saveTimer=setTimeout(()=>{saveTimer=null;persist().catch(()=>{});},350);}
+  function save(){if(saveTimer)return;saveTimer=setTimeout(()=>{saveTimer=null;persist().catch(()=>{});},150);}
   const usagePending=new Set();
   function reportRetention(key){const record=archive.records[key];if(!host.usage||!record?.usageEventId||record.usageQueued||usagePending.has(record.usageEventId))return;const id=record.usageEventId;usagePending.add(id);Promise.resolve().then(()=>host.usage({event_id:id,kind:'retention_success'})).then(()=>{if(archive.records[key]?.usageEventId===id){archive.records[key].usageQueued=true;save();}}).catch(()=>{}).finally(()=>usagePending.delete(id));}
   ready.then(()=>{archive.withdrawnRevisionsSent||={};for(const key of Object.keys(archive.records))reportRetention(key);}).catch(()=>{});
@@ -124,7 +124,7 @@
       if(scope!==expectedScope)throw Error('账号已切换');
       const receipt=await recoverRecord(data.chat_session_id,record,authenticated,signal);
       if(receipt.seed?.complete)return {parent:receipt.seed.parent,requestId:receipt.seed.requestId};
-      if(attempt<3)await bounded(new Promise(resolve=>setTimeout(resolve,750)),signal,1500);
+      if(attempt<3)await bounded(new Promise(resolve=>setTimeout(resolve,300)),signal,600);
     }
     throw Error('初始化仍未完成，请刷新后继续；不会重复发送');
   }

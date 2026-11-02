@@ -12,9 +12,9 @@
     let seen=reportedErrors.get(record);if(!seen){seen=new Set();reportedErrors.set(record,seen);}if(seen.has(text))return;seen.add(text);
     if(session!==currentSession)return;
     if(!errorNotice||errorNotice.session!==session||errorNotice.until<=Date.now())errorNotice={session,messages:[],until:0};
-    if(errorNotice.messages.includes(text))return;errorNotice.messages.push(text);errorNotice.messages=errorNotice.messages.slice(-5);errorNotice.until=Date.now()+6500;
+    if(errorNotice.messages.includes(text))return;errorNotice.messages.push(text);errorNotice.messages=errorNotice.messages.slice(-5);errorNotice.until=Date.now()+3000;
     host.toolRunError?.(text)?.catch(()=>{});
-    clearTimeout(errorTimer);errorTimer=setTimeout(()=>{errorNotice=null;updateStatus();},6500);updateStatus();
+    clearTimeout(errorTimer);errorTimer=setTimeout(()=>{errorNotice=null;updateStatus();},3000);updateStatus();
   }
   function runController(signal){const controller=new AbortController(),abort=()=>controller.abort();controller.signal.addEventListener('abort',()=>host.localToolRevoke?.().catch(()=>{}),{once:true});signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();return {controller,release:()=>signal?.removeEventListener('abort',abort)};}
   const modeNote=(official?'官网模式：本次回复只允许一轮工具调用；首次响应可用 <tool_use> 标签并行调用最多 5 个工具，不能放进代码块。工具结果返回后必须直接用 <final_answer> 给出最终回答，确认阶段禁止再次输出工具指令。':'API 模式：优先使用提供的原生函数工具，可在同一轮并行调用；不支持函数工具时可使用 <tool_use> 指令。')+T.instructions;

@@ -110,7 +110,7 @@
     let n=document.getElementById('shell-notice');
     clearTimeout(noticeTimer);if(host.notice){n?.remove?.();host.notice(text,temporary?'info':kind);return;}
     if(!n){n=document.createElement('div');n.id='shell-notice';n.setAttribute('role','status');n.style.cssText='position:fixed;top:52px;left:16px;right:16px;z-index:2147483647;background:#fff4df;color:#532d00;padding:12px;border-radius:12px;font:14px sans-serif;white-space:pre-wrap';document.body.append(n);}
-    n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?2600:3800);
+    n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?1500:2500);
   }
   let contextNoticeTimer;
   function contextNote(text,temporary=false,kind='info'){
@@ -601,10 +601,10 @@
       }
       function cancel(){host.cancel(id);void finish('cancel');}
       active.set(run.session.id,{cancel,subscribers});signal?.addEventListener('abort',cancel,{once:true});
-      checkpoint=setInterval(()=>{if(!settled)save().catch(()=>{host.cancel(id);void finish('error',Error('本机保存失败，已停止生成'));});},750);
+      checkpoint=setInterval(()=>{if(!settled)save().catch(()=>{host.cancel(id);void finish('error',Error('本机保存失败，已停止生成'));});},2000);
       // Tool HTTP requests may produce no model tokens. SSE comments keep the
       // renderer's idle watchdog alive without inventing assistant content.
-      heartbeat=setInterval(()=>{const part=': shell-keepalive\n\n';emit(part);for(const relay of subscribers)relay(part,'ping');},5000);
+      heartbeat=setInterval(()=>{const part=': shell-keepalive\n\n';emit(part);for(const relay of subscribers)relay(part,'ping');},10000);
       speed.start();
       write('ready',{request_message_id:run.userId,response_message_id:run.assistantId,model_type:'default'});
       write('delta',{v:{response:{message_id:run.assistantId,parent_id:run.userId,role:'ASSISTANT',status:'WIP',thinking_enabled:run.answer.thinking_enabled,fragments:P.fragments(run.prefixText||'',run.prefixReasoning||'').filter(f=>f.type!=='RESPONSE'||f.content),inserted_at:Date.now()/1000,updated_at:Date.now()/1000}}});
