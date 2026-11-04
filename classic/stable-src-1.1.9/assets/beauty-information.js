@@ -2,7 +2,7 @@
 (()=>{
   'use strict';
   if(window.__shellBeautyInformation||!window.__shellBeauty?.api)return;window.__shellBeautyInformation=true;
-  const api=window.__shellBeauty.api,modes=['douyin','wechat','qq','post','dark_sms','ios_sms'];
+  const api=window.__shellBeauty.api,modes=['douyin','wechat','qq','post','dark_sms','ios_sms','claude','chatgpt'];
   const fallback=role=>'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="28" fill="'+(role==='user'?'#e9efff':'#edf1f6')+'"/><g fill="none" stroke="'+(role==='user'?'#5977bf':'#627187')+'" stroke-width="5" stroke-linecap="round"><circle cx="48" cy="34" r="13"/><path d="M24 75c0-14 10-23 24-23s24 9 24 23"/></g></svg>');
   let last='',busy=false,stopped=false;
   function officialAvatar(){
@@ -13,10 +13,10 @@
   async function refresh(){
     if(busy||stopped||document.hidden||typeof window.ShellHost?.informationState!=='function')return;busy=true;
     try{const state=await window.ShellHost.informationState(),avatar=officialAvatar(),signature=JSON.stringify(state)+avatar;
-      const runtime=window.__dscCompanionRuntime;if(!runtime)return;runtime.beautyAvatarUrls||={};
+      const runtime=window.__dscCompanionRuntime;if(!runtime)return;runtime.beautyAvatarUrls||={};const profiles=api.getState().beautyProfiles||{},configuredModes=modes.filter(mode=>profiles[mode]);
       const userAvatar=state.userAvatar||avatar||fallback('user'),assistantAvatar=state.assistantAvatar||fallback('assistant');
-      if(signature===last&&modes.every(mode=>runtime.beautyAvatarUrls[mode+':user']===userAvatar&&runtime.beautyAvatarUrls[mode+':assistant']===assistantAvatar))return;
-      for(const mode of modes){const profile=api.getState().beautyProfiles?.[mode];if(!profile)continue;const value={name:state.assistantName||'DeepSeek',assistantName:state.assistantName||'DeepSeek',userName:state.userName||'我',authorName:state.assistantName||'DeepSeek'};
+      if(signature===last&&configuredModes.every(mode=>runtime.beautyAvatarUrls[mode+':user']===userAvatar&&runtime.beautyAvatarUrls[mode+':assistant']===assistantAvatar))return;
+      for(const mode of configuredModes){const value={name:state.assistantName||'DeepSeek',assistantName:state.assistantName||'DeepSeek',userName:state.userName||'我',authorName:state.assistantName||'DeepSeek'};
         runtime.beautyAvatarUrls[mode+':user']=userAvatar;runtime.beautyAvatarUrls[mode+':assistant']=assistantAvatar;api.setBeautyProfile(mode,value);
       }last=signature;
     }catch{}finally{busy=false;}

@@ -22,12 +22,23 @@ assert.equal(main.split('Lcom/local/deepseekshell/BeautyAssets;->script').length
 assert(main.includes('Lcom/local/deepseekshell/BeautyAssets;->attach'),'appearance panel must expose a reachable beauty entry');
 const native=fs.readFileSync(path.join(__dirname,'../stable-module-src/com/local/deepseekshell/BeautyAssets.java'),'utf8');
 assert(native.includes('JSONObject.quote(css)'));assert(native.includes('catch (Exception ignored)'));
+assert(native.includes('fonts/ShellChatSC.woff2')&&native.includes('Base64.NO_WRAP'));
+const font=fs.readFileSync(path.join(base,'assets/fonts/ShellChatSC.woff2'));
+assert.equal(font.toString('ascii',0,4),'wOF2');assert(font.length<8000000);
+assert(asset('fonts/OFL.txt').includes('SIL OPEN FONT LICENSE'));
 const channel=asset('gecko-extension/feature-bootstrap.js');
 assert(channel.includes('value.code.length > 1048576'));assert(channel.includes('shell_bootstrap'));
 assert(channel.includes("value.origin !== 'https://chat.deepseek.com'"));
 assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4029','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
 const scripts=['gecko-extension/page.js','bridge.js','protocol.js','skill-runtime.js','adapter.js','oneshot-prompt.js','readaloud.js','appearance.js','beauty-bootstrap.js'];
-const maxBundle=scripts.reduce((n,name)=>n+asset(name).length+5,code.length+asset('beauty-information.js').length);
+const fontLimit=Number(native.match(/output\.size\(\)\+count>(\d+)\)throw/)?.[1]);
+assert(fontLimit>0,'the optional font must have a bounded native read');
+const fontCss=font.length<=fontLimit?"@font-face{font-family:'ShellChatSC';src:url(data:font/woff2;base64,"+font.toString('base64')+") format('woff2');font-style:normal;font-weight:100 900;font-display:swap;}":'';
+const bundledCode=entry.replace('/*SHELL_BEAUTY_CSS*/null',JSON.stringify(css.replace('/*SHELL_BUILTIN_FONT*/',fontCss)));
+const maxBundle=scripts.reduce((n,name)=>n+asset(name).length+5,bundledCode.length+asset('beauty-information.js').length);
 assert(maxBundle<1048576,'native-only Gecko bundle stays below the bounded transport limit');
-for(const mode of ['wechat','douyin'])assert(css.includes('[data-shell-beauty="'+mode+'"]'));
+for(const mode of ['wechat','douyin','claude','chatgpt'])assert(css.includes('[data-shell-beauty="'+mode+'"]'));
+const bootstrap=asset('beauty-bootstrap.js'),information=asset('beauty-information.js');
+for(const mode of ['claude','chatgpt']){assert(bootstrap.includes("'"+mode+"'"));assert(information.includes("'"+mode+"'"));}
+assert(css.includes('font-family:"ShellChatSC",Inter,"Segoe UI",sans-serif'),'Claude and ChatGPT message styles use the bundled font without changing the composer');
 console.log('Dev4 beauty: both native entry points, bundled latest CSS, idempotence, no capture defaults, bounded privileged transport passed; bundle chars='+maxBundle);
