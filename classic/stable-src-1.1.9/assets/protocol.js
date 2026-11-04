@@ -6,6 +6,13 @@
   'use strict';
   const copy = value => JSON.parse(JSON.stringify(value));
   const now = () => Date.now() / 1000;
+  const MAX_MESSAGE_ATTACHMENTS = 1500;
+  function assertAttachmentCapacity(ids,additional=0,label='附件'){
+    if(ids!=null&&!Array.isArray(ids))throw Error('附件引用无效');
+    const count=ids?.length||0;
+    if(!Number.isSafeInteger(additional)||additional<0||count+additional>MAX_MESSAGE_ATTACHMENTS)throw Error(label+'无法附加：单条消息最多 1500 个附件');
+    return count+additional;
+  }
   const envelope = value => ({code: 0, msg: '', data: {biz_code: 0, biz_msg: '', biz_data: value}});
   // Official wire deltas have NO event field; "event: delta" is rejected by
   // the current frontend even though its internal normalized event is delta.
@@ -285,7 +292,8 @@
     async prepare(key,original,deps,signal){
       if(this.busy.has(key))throw Error('预注入正在进行，请勿重复发送');
       if(this.failedWrites.has(key))throw Error('待发送消息保存失败，请重启后核对历史');
-      if(typeof original.prompt!=='string'||original.prompt.length>200000||!Array.isArray(original.ref_file_ids||[])||(original.ref_file_ids||[]).length>5||JSON.stringify(original).length>300000)throw Error('首轮消息或附件引用不受支持，未发送');
+      if(typeof original.prompt!=='string'||original.prompt.length>200000||!Array.isArray(original.ref_file_ids||[])||JSON.stringify(original).length>300000)throw Error('首轮消息或附件引用不受支持，未发送');
+      assertAttachmentCapacity(original.ref_file_ids||[],0,'首轮消息');
       const check=()=>{if(signal?.aborted)throw Error('已停止预注入，原消息未继续发送');};
       this.busy.add(key);
       try{
@@ -410,7 +418,8 @@
       const s = this.get(id, connection);
       if (s.messages.some(m => m.status === 'WIP')) throw Error('上一条消息还在生成');
       if (typeof text !== 'string' || !text.trim() && !attachments.length) throw Error('请输入消息或添加附件');
-      if(!Array.isArray(attachments)||attachments.length>5||new Set(attachments).size!==attachments.length||attachments.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)))throw Error('附件引用无效');
+      if(!Array.isArray(attachments)||new Set(attachments).size!==attachments.length||attachments.some(id=>typeof id!=='string'||!/^[a-f0-9-]{36}$/.test(id)))throw Error('附件引用无效');
+      assertAttachmentCapacity(attachments);
       if (text.length > 200_000) throw Error('消息过长');
       if (parentId != null && !s.messages.some(m => m.message_id === parentId && m.role === 'ASSISTANT')) throw Error('父消息不存在');
       if (!s.messages.length) s.prompt = prompt;
@@ -563,5 +572,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, completedMessage, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, completedMessage, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });

@@ -23,7 +23,14 @@ public final class BeautyAssets {
         try {
             String bootstrap = read(context, "beauty-bootstrap.js", 600000);
             String css = read(context, "beauty.css", 160000);
-            String fontCss="";try{fontCss=fontRule(context);}catch(Exception ignored){}
+            String fontCss="";
+            for(String[] font:new String[][]{
+                {"ShellChatSC.woff2","ShellChatSC","100 900","woff2"},
+                {"ClaudeSans-Regular.otf","ShellClaudeSans","400","opentype"},
+                {"ClaudeSans-Semibold.otf","ShellClaudeSans","600","opentype"},
+                {"ClaudeSerif-Regular.otf","ShellClaudeSerif","400","opentype"},
+                {"ClaudeSerif-Semibold.otf","ShellClaudeSerif","600","opentype"}
+            })try{fontCss+=fontRule(context,font);}catch(Exception ignored){}
             css=css.replace("/*SHELL_BUILTIN_FONT*/",fontCss);
             String entry = read(context, "beauty-shell.js", 16000);
             entry += "\n;"+read(context,"beauty-information.js",24000);
@@ -38,12 +45,12 @@ public final class BeautyAssets {
         return "\n;" + bootstrap + "\n;" + entry.replace(
             "/*SHELL_BEAUTY_CSS*/null", JSONObject.quote(css)) + "\n;";
     }
-    private static String fontRule(Context context) throws Exception {
+    private static String fontRule(Context context,String[] font) throws Exception {
         // Large optional fonts fall back to system fonts within the injection budget.
-        try(InputStream input=context.getAssets().open("fonts/ShellChatSC.woff2");ByteArrayOutputStream output=new ByteArrayOutputStream()){
+        try(InputStream input=context.getAssets().open("fonts/"+font[0]);ByteArrayOutputStream output=new ByteArrayOutputStream()){
             byte[] buffer=new byte[8192];int count;
             while((count=input.read(buffer))!=-1){if(output.size()+count>524288)throw new IllegalArgumentException("Beauty font too large");output.write(buffer,0,count);}
-            return "@font-face{font-family:'ShellChatSC';src:url(data:font/woff2;base64,"+Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP)+") format('woff2');font-style:normal;font-weight:100 900;font-display:swap;}";
+            return "@font-face{font-family:'"+font[1]+"';src:url(data:font/"+(font[3].equals("woff2")?"woff2":"otf")+";base64,"+Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP)+") format('"+font[3]+"');font-style:normal;font-weight:"+font[2]+";font-display:swap;}";
         }
     }
     private static String read(Context context, String name, int limit) throws Exception {

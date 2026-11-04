@@ -49,9 +49,27 @@ function testSseBoundaries() {
   assert.strictEqual(events[0].data, '{"delta":"a"}\n{"delta":"b"}');
 }
 
+function testSingleReplyPreservesBody(){
+  for(const text of ['文章第一段。\n\n文章第二段。','第一段\n\n---\n\n第二段','```html\n<reply>literal</reply>\n```','<reply>你好。</reply>\n<reply>再见。</reply>','<reply>未闭合的普通文本']){
+    assert.strictEqual(P.ToolProtocol.display(text),text);
+    assert.strictEqual(P.ToolProtocol.visible(text),text);
+  }
+  assert.strictEqual(P.ToolProtocol.display('<tool_step>查询</tool_step><final_answer>完成\n\n第二段</final_answer>'),'完成\n\n第二段');
+  assert.strictEqual(P.ReplyProtocol,undefined);
+  assert(!P.ToolProtocol.instructions.includes('<reply>'));
+}
+
 function testSessionsAndSnapshots() {
   const sessions = new P.Sessions({schema: 1, counter: 0, sessions: {}});
   const session = sessions.create('api');
+  const manyAttachments=Array.from({length:P.MAX_MESSAGE_ATTACHMENTS},(_,i)=>`${String(i).padStart(8,'0')}-0000-4000-8000-${String(i).padStart(12,'0')}`);
+  assert.equal(P.assertAttachmentCapacity(manyAttachments),1500);
+  assert.equal(P.assertAttachmentCapacity(manyAttachments.slice(0,-1),1),1500);
+  assert.throws(()=>P.assertAttachmentCapacity(manyAttachments,1,'提示词'),/1500 个附件/);
+  const attached=sessions.begin(session.id,'api','attachment boundary',null,'',manyAttachments);
+  assert.strictEqual(attached.session.messages.at(-2).ref_file_ids.length,1500);
+  attached.answer.status='FINISHED';
+  assert.throws(()=>sessions.begin(session.id,'api','too many attachments',attached.assistantId,'',manyAttachments.concat('00001500-0000-4000-8000-000000001500')),/1500 个附件/);
   const first = sessions.begin(session.id, 'api', 'first', null, 'system', []);
   first.answer.status = 'FINISHED';
   const second = sessions.begin(session.id, 'api', 'second', first.assistantId, '', []);
@@ -104,10 +122,22 @@ async function testThreeFileInitialization() {
     uploadExtra: async () => ({id: 'unexpected'}),
     seed: async () => { throw Error('incomplete settings must never be sent'); },
   }), /SKILL 命令说明或记忆文件未就绪/);
+
+  const many=Array.from({length:P.MAX_MESSAGE_ATTACHMENTS},(_,i)=>`${String(i).padStart(8,'0')}-0000-4000-8000-${String(i).padStart(12,'0')}`),sent=[];
+  const large=await new P.Preinjection({},async()=>{}).prepare('s3',{...original,chat_session_id:'s3',ref_file_ids:many},{
+    resolve:async()=>({content:'提示词'}),upload:async()=>({id:'prompt'}),extraFiles:()=>[],
+    seed:async(file,template,signal,headers,onReady,files)=>{sent.push(...files);await onReady({requestId:1,parent:2});return {requestId:1,parent:2};},
+  });
+  assert.equal(large.request.ref_file_ids.length,1500);
+  assert.equal(sent.length,1,'existing message attachments remain references and are not duplicated into the seed upload');
+  await assert.rejects(()=>new P.Preinjection({},async()=>{}).prepare('s4',{...original,chat_session_id:'s4',ref_file_ids:many.concat('00001500-0000-4000-8000-000000001500')},{
+    resolve:async()=>{throw Error('over-limit input must be rejected before resolving prompts');},
+  }),/最多 1500 个附件/);
 }
 
 testApiFormats();
 testSseBoundaries();
+testSingleReplyPreservesBody();
 testSessionsAndSnapshots();
 testThreeFileInitialization().then(() =>
   console.log('protocol: API formats, sessions, and three-file initialization passed')

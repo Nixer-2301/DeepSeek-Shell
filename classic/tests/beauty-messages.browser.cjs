@@ -3,7 +3,12 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
 const assets=path.resolve(__dirname,'../stable-src-1.1.9/assets');
 const inventory=['five light message styles + default','same original textarea and send controls','second turn and intentional identical user messages','reload and renderer remount','narrow viewport, long code and enlarged font','settings open/close, colour reset','thinking/tool controls preserved'];
 async function install(page){
- const css=await fs.readFile(path.join(assets,'beauty.css'),'utf8');
+ let css=await fs.readFile(path.join(assets,'beauty.css'),'utf8');
+ let fonts='';for(const [file,family,weight]of [['ClaudeSans-Regular.otf','ShellClaudeSans',400],['ClaudeSans-Semibold.otf','ShellClaudeSans',600],['ClaudeSerif-Regular.otf','ShellClaudeSerif',400],['ClaudeSerif-Semibold.otf','ShellClaudeSerif',600]]){
+  const bytes=await fs.readFile(path.join(assets,'fonts',file));
+  fonts+=`@font-face{font-family:'${family}';src:url(data:font/otf;base64,${bytes.toString('base64')}) format('opentype');font-weight:${weight};font-display:swap;}`;
+ }
+ css=css.replace('/*SHELL_BUILTIN_FONT*/',fonts);
  await page.addScriptTag({content:await fs.readFile(path.join(assets,'beauty-bootstrap.js'),'utf8')});
  await page.evaluate(css=>{window.beauty=window.__dscCompanionInstall({cssText:css});},css);
 }

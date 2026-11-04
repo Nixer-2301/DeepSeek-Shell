@@ -22,7 +22,7 @@ assert.equal(main.split('Lcom/local/deepseekshell/BeautyAssets;->script').length
 assert(main.includes('Lcom/local/deepseekshell/BeautyAssets;->attach'),'appearance panel must expose a reachable beauty entry');
 const native=fs.readFileSync(path.join(__dirname,'../stable-module-src/com/local/deepseekshell/BeautyAssets.java'),'utf8');
 assert(native.includes('JSONObject.quote(css)'));assert(native.includes('catch (Exception ignored)'));
-assert(native.includes('fonts/ShellChatSC.woff2')&&native.includes('Base64.NO_WRAP'));
+assert(native.includes('ShellChatSC.woff2')&&native.includes('Base64.NO_WRAP'));
 const font=fs.readFileSync(path.join(base,'assets/fonts/ShellChatSC.woff2'));
 assert.equal(font.toString('ascii',0,4),'wOF2');assert(font.length<8000000);
 assert(asset('fonts/OFL.txt').includes('SIL OPEN FONT LICENSE'));
@@ -33,12 +33,18 @@ assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.536
 const scripts=['gecko-extension/page.js','bridge.js','protocol.js','skill-runtime.js','adapter.js','oneshot-prompt.js','readaloud.js','appearance.js','beauty-bootstrap.js'];
 const fontLimit=Number(native.match(/output\.size\(\)\+count>(\d+)\)throw/)?.[1]);
 assert(fontLimit>0,'the optional font must have a bounded native read');
-const fontCss=font.length<=fontLimit?"@font-face{font-family:'ShellChatSC';src:url(data:font/woff2;base64,"+font.toString('base64')+") format('woff2');font-style:normal;font-weight:100 900;font-display:swap;}":'';
+let fontCss=font.length<=fontLimit?"@font-face{font-family:'ShellChatSC';src:url(data:font/woff2;base64,"+font.toString('base64')+") format('woff2');font-style:normal;font-weight:100 900;font-display:swap;}":'';
+for(const [file,family,weight]of [['ClaudeSans-Regular.otf','ShellClaudeSans',400],['ClaudeSans-Semibold.otf','ShellClaudeSans',600],['ClaudeSerif-Regular.otf','ShellClaudeSerif',400],['ClaudeSerif-Semibold.otf','ShellClaudeSerif',600]]){
+ const bytes=fs.readFileSync(path.join(base,'assets/fonts',file));assert.equal(bytes.toString('ascii',0,4),'OTTO');assert(bytes.length<=fontLimit);
+ assert(native.includes(file)&&native.includes(family));
+ fontCss+=`@font-face{font-family:'${family}';src:url(data:font/otf;base64,${bytes.toString('base64')}) format('opentype');font-style:normal;font-weight:${weight};font-display:swap;}`;
+}
 const bundledCode=entry.replace('/*SHELL_BEAUTY_CSS*/null',JSON.stringify(css.replace('/*SHELL_BUILTIN_FONT*/',fontCss)));
 const maxBundle=scripts.reduce((n,name)=>n+asset(name).length+5,bundledCode.length+asset('beauty-information.js').length);
 assert(maxBundle<1048576,'native-only Gecko bundle stays below the bounded transport limit');
 for(const mode of ['wechat','douyin','claude','chatgpt'])assert(css.includes('[data-shell-beauty="'+mode+'"]'));
 const bootstrap=asset('beauty-bootstrap.js'),information=asset('beauty-information.js');
 for(const mode of ['claude','chatgpt']){assert(bootstrap.includes("'"+mode+"'"));assert(information.includes("'"+mode+"'"));}
-assert(css.includes('font-family:"ShellChatSC",Inter,"Segoe UI",sans-serif'),'Claude and ChatGPT message styles use the bundled font without changing the composer');
+assert(css.includes('font-family:"ShellChatSC",Inter,"Segoe UI",sans-serif'));
+assert(css.includes('font-family:"ShellClaudeSerif"')&&css.includes('"ShellClaudeSans"'),'Claude uses the supplied Serif and Sans families');
 console.log('Dev4 beauty: both native entry points, bundled latest CSS, idempotence, no capture defaults, bounded privileged transport passed; bundle chars='+maxBundle);

@@ -13,8 +13,47 @@
     let mode=saved.beautyMode==='dark_sms'?'ios_sms':modes.includes(saved.beautyMode)?saved.beautyMode:saved.linkedMode?'douyin':saved.iosSmsMode?'ios_sms':'';
     let colors={assistant:saved.bubbleColors?.assistant||'',user:saved.bubbleColors?.user||''};
     if(!saved.messageBeautyVersion){if(colors.assistant==='#f1f6ff')colors.assistant='';if(colors.user==='#dce8ff')colors.user='';}
-    let frame=0,panel,observer,active=true;
+    let frame=0,panel,observer,active=true,composer=null,editing=false,keyboardOpen=false;
+    let viewportHeight=window.visualViewport?.height||innerHeight,viewportWidth=innerWidth;
     const marked=new Map(),icons=new Set(),toolbars=new Set();
+    function clearComposer(){
+      if(!composer)return;
+      composer.box.removeAttribute('data-shell-claude-composer');composer.box.removeAttribute('data-shell-claude-expanded');
+      composer.card.removeAttribute('data-shell-claude-card');composer.input.placeholder=composer.placeholder;
+      for(const [button,attrs]of composer.tools)for(const [name,value]of attrs)value==null?button.removeAttribute(name):button.setAttribute(name,value);
+      composer=null;editing=false;
+    }
+    function decorateComposer(){
+      const input=mode==='claude'?document.querySelector('._020ab5b > ._24fad49 > textarea'):null;
+      if(composer&&composer.input!==input)clearComposer();
+      if(!input)return;
+      const box=input.parentElement.parentElement,card=box.parentElement;
+      if(!card.matches('._77cefa5')||box.querySelectorAll('.ec4f5d61 .ds-toggle-button').length!==2)return;
+      if(!composer){composer={box,card,input,placeholder:input.placeholder,tools:new Map()};editing=document.activeElement===input;}
+      box.setAttribute('data-shell-claude-composer','');card.setAttribute('data-shell-claude-card','');
+      box.toggleAttribute('data-shell-claude-expanded',editing);
+      input.placeholder='回复 '+(profiles.claude.assistantName||'DeepSeek')+'…';
+      for(const button of box.querySelectorAll('.ds-toggle-button')){
+        if(!composer.tools.has(button))composer.tools.set(button,['role','aria-label','title'].map(name=>[name,button.getAttribute(name)]));
+        if(!button.hasAttribute('role'))button.setAttribute('role','button');
+        if(!button.hasAttribute('aria-label'))button.setAttribute('aria-label',button.textContent.trim());
+        if(!button.title)button.title=button.textContent.trim();
+      }
+    }
+    function focusComposer(event){
+      if(event.target===composer?.input){editing=true;schedule();}
+    }
+    function blurComposer(){
+      requestAnimationFrame(()=>{if(composer&&!composer.box.contains(document.activeElement)){editing=false;schedule();}});
+    }
+    function resizeComposer(){
+      const viewport=window.visualViewport;if(viewport&&Math.abs(viewport.scale-1)>.05)return;
+      const height=viewport?.height||innerHeight;
+      if(viewportWidth!==innerWidth){viewportWidth=innerWidth;viewportHeight=height;keyboardOpen=false;}
+      else if(viewportHeight-height>100)keyboardOpen=true;
+      else if(keyboardOpen){keyboardOpen=false;editing=false;}
+      viewportHeight=Math.max(viewportHeight,height);schedule();
+    }
     const svg=body=>'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>')+'")';
     const actionIcons=[
       ['M6.14929 4.02032','copy',svg('<rect x="8" y="8" width="12" height="12" rx="3"/><path d="M16 8V6a3 3 0 0 0-3-3H6a3 3 0 0 0-3 3v7a3 3 0 0 0 3 3h2"/>')],
@@ -63,7 +102,7 @@
         const url=avatar(role);if(/^(data:image\/(?:jpeg|png|webp|svg\+xml)[;,]|https:\/\/)/i.test(url))row.style.setProperty('--shell-beauty-avatar','url('+JSON.stringify(url)+')');
       }
       for(const [row,record] of marked)if(!seen.has(row)||!row.isConnected)forget(row,record);
-      decorateActions();
+      decorateActions();decorateComposer();
     }
     function schedule(){if(!frame&&active)frame=requestAnimationFrame(decorate);}
     function setMode(value){mode=modes.includes(value)?value:'';persist();schedule();if(panel)renderPanel();}
@@ -74,7 +113,7 @@
       const sheet=document.createElement('section');sheet.className='shell-beauty-sheet';sheet.setAttribute('role','dialog');sheet.setAttribute('aria-modal','true');sheet.setAttribute('aria-label','聊天样式');
       const header=document.createElement('header');const back=button('',close,'shell-beauty-back');back.setAttribute('aria-label','返回聊天');
       back.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 5-7 7 7 7"/></svg>';header.append(back);const title=document.createElement('h2');title.textContent='聊天样式';header.append(title);sheet.append(header);
-      const note=document.createElement('p');note.textContent='仅更换消息气泡与头像，保留当前发送框。';sheet.append(note);
+      const note=document.createElement('p');note.textContent='更换消息样式；Claude 风格同时调整输入区布局，保留原有工具。';sheet.append(note);
       const choices=document.createElement('div');choices.className='shell-beauty-choices';
       for(const m of ['',...modes]){const b=button(labels[m]||'默认',()=>setMode(m),'shell-beauty-choice');b.setAttribute('aria-pressed',String(mode===m));
         const preview=document.createElement('span');preview.className='shell-beauty-sample';preview.dataset.mode=m||'native';preview.setAttribute('aria-hidden','true');preview.innerHTML='<i></i><i></i>';b.prepend(preview);choices.append(b);}
@@ -87,12 +126,13 @@
     const api={version:'shell-messages-3',getState:()=>({beautyMode:mode,beautyProfiles:profiles,bubbleColors:colors}),setBeautyMode:setMode,
       openSettings:open,closeSettings:close,setBeautyProfile:(m,p)=>{if(modes.includes(m)){profiles[m]={...profiles[m],...p};schedule();}},
       setConfig:value=>{if(Object.prototype.hasOwnProperty.call(value,'beautyMode'))setMode(value.beautyMode);},
-      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();for(const [row,record] of marked)forget(row,record);mode='';decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
+      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();clearComposer();document.removeEventListener('focusin',focusComposer);document.removeEventListener('focusout',blurComposer);document.removeEventListener('pointerdown',focusComposer);window.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('resize',resizeComposer);for(const [row,record] of marked)forget(row,record);mode='';decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
     };
     window.__shellMessageBeautyApi=api;
     function start(){observer=new MutationObserver(schedule);observer.observe(document.body,{childList:true,subtree:true});schedule();}
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel){e.preventDefault();close();}});
-    window.addEventListener('resize',schedule);window.addEventListener('popstate',schedule);
+    document.addEventListener('focusin',focusComposer);document.addEventListener('focusout',blurComposer);document.addEventListener('pointerdown',focusComposer);
+    window.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('resize',resizeComposer);window.addEventListener('popstate',schedule);
     if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
     return api;
   };
