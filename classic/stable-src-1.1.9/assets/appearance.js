@@ -18,6 +18,7 @@
   const css=`html[data-shell-wallpaper]{--shell-reading:rgba(255,255,255,.84);--shell-panel:rgba(255,255,255,.94);--shell-ink:#202124;--shell-muted:#50545c}
   html .ds-markdown,html .ds-think-content,html [data-shell-assistant],html [data-shell-thought-body]{-webkit-user-select:text!important;user-select:text!important;-webkit-tap-highlight-color:transparent!important}
   html .ds-markdown::selection,html .ds-think-content::selection,html [data-shell-assistant]::selection,html [data-shell-thought-body]::selection{background:rgba(49,95,239,.28)!important;color:inherit!important}
+  html .the-header .c03d486a > .a1ac5b47,html .the-header .c03d486a:has(> ._46a12ab:empty){display:none!important}
   html[data-shell-wallpaper][data-shell-dark]{--shell-reading:rgba(24,25,29,.88);--shell-panel:rgba(28,29,33,.95);--shell-ink:#f0f1f3;--shell-muted:#c3c6ce}
   html[data-shell-wallpaper],html[data-shell-wallpaper] body,html[data-shell-wallpaper] #root,
   html[data-shell-wallpaper] [data-shell-background],html[data-shell-wallpaper] [data-shell-header],html[data-shell-wallpaper] [data-shell-thinking],html[data-shell-wallpaper] [data-shell-footer]{background:transparent!important;background-image:none!important;box-shadow:none!important}
@@ -164,6 +165,7 @@
     const {root,header,label}=s;
     if(!label.isConnected)header.append(label);
     if(root.getAttribute('data-shell-reasoning-state')!==s.mode)root.setAttribute('data-shell-reasoning-state',s.mode);
+    root.toggleAttribute('data-shell-reasoning-active',s.active);
     const time=s.seconds==null?'':` ${s.seconds} s`;
     const text=s.active?'正在思考'+time:(s.stopped?'思考已停止':'思考完成')+time;
     if(label.textContent!==text)label.textContent=text;
@@ -192,15 +194,16 @@
       const done=stopped||/已.*思考|思考完成|thought|finished|completed/i.test(text);
       const active=!done&&/正在思考|思考中|thinking|reasoning/i.test(text);
       if(!active&&!done)continue;
+      const compact=['claude','chatgpt'].includes(document.documentElement.getAttribute('data-shell-beauty'));
       let s=states.get(root);
       if(!s||s.header!==header){
-        s={root,header,label:header.querySelector('[data-shell-reasoning-label]')||document.createElement('span'),active,stopped,mode:active?'preview':'collapsed',started:active?performance.now():null,seconds:null,follow:true,inputUntil:0,touchY:null};
+        s={root,header,label:header.querySelector('[data-shell-reasoning-label]')||document.createElement('span'),active,stopped,compact,mode:active&&!compact?'preview':'collapsed',started:active?performance.now():null,seconds:null,follow:true,inputUntil:0,touchY:null};
         s.label.setAttribute('data-shell-reasoning-label','');states.set(root,s);
         const toggle=event=>{
           if(event.type==='keydown'&&event.key!=='Enter'&&event.key!==' ')return;
           if(selectionInside(root))return;
           event.preventDefault();event.stopImmediatePropagation();
-          s.mode=s.mode==='expanded'?(s.active?'preview':'collapsed'):'expanded';s.follow=true;
+          s.mode=s.mode==='expanded'?(s.active&&!s.compact?'preview':'collapsed'):'expanded';s.follow=true;
           root.scrollTop=0;paint(s);
         };
         header.addEventListener('click',toggle,true);header.addEventListener('keydown',toggle,true);
@@ -215,7 +218,8 @@
         root.addEventListener('scroll',()=>{if(s.mode==='preview'&&performance.now()<s.inputUntil)s.follow=root.scrollHeight-root.clientHeight-root.scrollTop<16;},{passive:true});
       }
       if(s.active&&!active){s.mode='collapsed';root.scrollTop=0;}
-      if(!s.active&&active){s.mode='preview';s.started=performance.now();s.follow=true;s.seconds=null;}
+      if(!s.active&&active){s.mode=compact?'collapsed':'preview';s.started=performance.now();s.follow=true;s.seconds=null;}
+      if(s.compact!==compact){s.compact=compact;if(active&&s.mode!=='expanded')s.mode=compact?'collapsed':'preview';}
       s.active=active;s.stopped=stopped;
       const duration=text.match(/(\d+(?:\.\d+)?)\s*(?:秒|seconds?\b|s\b)/i);
       if(duration)s.seconds=Number(duration[1]);
@@ -228,6 +232,7 @@
   function start(){
     const style=document.createElement('style');style.id='shell-reasoning-view-style';style.textContent=css;(document.head||document.documentElement).append(style);
     new MutationObserver(schedule).observe(document.body,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['class']});
+    new MutationObserver(schedule).observe(document.documentElement,{attributes:true,attributeFilter:['data-shell-beauty']});
     window.addEventListener('resize',schedule);document.addEventListener('selectionchange',schedule);
     schedule();
   }
