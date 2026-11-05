@@ -28685,7 +28685,7 @@
 
     .line 804
     .line 805
-    move v15, v8
+    const/4 v15, -0x1
 
     .line 806
     move-wide/from16 v7, v26

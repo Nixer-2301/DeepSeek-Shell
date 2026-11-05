@@ -71,6 +71,8 @@ node "$PSScriptRoot\tests\prompt-turn-runtime.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Prompt turn regression failed" }
 node "$PSScriptRoot\tests\builtin-preset.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Builtin preset/JavaScript regression failed" }
+node "$PSScriptRoot\tests\prompt-dialog-button.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Prompt dialog button regression failed" }
 node "$PSScriptRoot\tests\api-resume-compat.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Stream resume compatibility regression failed" }
 node "$PSScriptRoot\tests\official-resume.test.js"
