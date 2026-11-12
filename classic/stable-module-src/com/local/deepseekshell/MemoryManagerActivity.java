@@ -2,6 +2,7 @@ package com.local.deepseekshell;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.graphics.Color;
@@ -225,18 +226,68 @@ public final class MemoryManagerActivity extends Activity {
     private void configureRetrieval(){
         LinearLayout options=new LinearLayout(this);options.setOrientation(LinearLayout.VERTICAL);options.setPadding(dp(20),dp(8),dp(20),dp(16));
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选择向量来源").setView(options).setNegativeButton("返回",null).create();
-        Button server=button("云端服务器 · 免密",false);server.setOnClickListener(v->{dialog.dismiss();confirmProvider(false);});options.addView(server,new LinearLayout.LayoutParams(-1,dp(48)));
+        Button local=button("本地模型 · Qwen3 Embedding 0.6B",false);local.setOnClickListener(v->{dialog.dismiss();configureLocalModel();});options.addView(local,new LinearLayout.LayoutParams(-1,dp(48)));
         Button custom=button("自配云端 API · OpenAI 兼容",false);custom.setOnClickListener(v->{dialog.dismiss();customProvider();});options.addView(custom,new LinearLayout.LayoutParams(-1,dp(48)));
-        TextView local=text("本地附属包 · 尚未开放",14,Color.GRAY);local.setPadding(dp(12),dp(16),dp(12),dp(16));local.setEnabled(false);local.setAlpha(.5f);options.addView(local);
-        if(MemoryRecall.enabled(this)){Button off=button("关闭云端向量，仅本地关键词与实体",false);off.setOnClickListener(v->{MemoryRecall.setEnabled(this,false);dialog.dismiss();refresh();});options.addView(off,new LinearLayout.LayoutParams(-1,dp(48)));}
+        if(MemoryRecall.enabled(this)){Button off=button("关闭语义向量检索，仅本地关键词与实体",false);off.setOnClickListener(v->{MemoryRecall.setEnabled(this,false);dialog.dismiss();refresh();});options.addView(off,new LinearLayout.LayoutParams(-1,dp(48)));}
         dialog.show();MiuiStyle.applyDialog(dialog);
     }
 
+    private void configureLocalModel(){
+        boolean installed=LocalEmbeddingModel.installed(this);String message="模型："+LocalEmbeddingModel.ID+"\n约 379 MiB；Q4 量化的检索效果可能低于高精度版本。模型来自 Hugging Face 社区仓库，下载固定版本并校验 SHA-256。仅在 arm64 设备本机运行，记忆文本不会发送到模型服务；需要至少 900 MiB 可用内存。\n当前下载源："+LocalEmbeddingModel.sourceLabel(LocalEmbeddingModel.source(this));
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("本地向量模型").setMessage(message)
+            .setNegativeButton("取消",null).setNeutralButton("选择下载源",null).setPositiveButton(installed?"启用":"下载并校验",null).create();
+        dialog.setOnShowListener(ignored->{
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{dialog.dismiss();if(installed)confirmLocalProvider();else downloadLocalModel();});
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v->{dialog.dismiss();chooseLocalModelSource();});
+        });dialog.show();MiuiStyle.applyDialog(dialog);
+    }
+
+    private void chooseLocalModelSource(){
+        String current=LocalEmbeddingModel.source(this);String[] sources={"Hugging Face 官方源","hf-mirror.com 镜像（中国大陆）"};
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("选择模型下载源")
+            .setSingleChoiceItems(sources,LocalEmbeddingModel.SOURCE_MIRROR.equals(current)?1:0,(d,which)->{
+                try{LocalEmbeddingModel.setSource(this,which==1?LocalEmbeddingModel.SOURCE_MIRROR:LocalEmbeddingModel.SOURCE_OFFICIAL);d.dismiss();configureLocalModel();}
+                catch(Exception error){toast(error.getMessage());}
+            }).setNegativeButton("取消",null).show();MiuiStyle.applyDialog(dialog);
+    }
+
+    private void downloadLocalModel(){
+        LocalEmbeddingModel.DownloadJob job=new LocalEmbeddingModel.DownloadJob();ProgressDialog progress=new ProgressDialog(this);
+        String sourceLabel=LocalEmbeddingModel.sourceLabel(LocalEmbeddingModel.source(this));progress.setTitle("下载本地向量模型");progress.setMessage("正在连接"+sourceLabel+"…");progress.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);progress.setMax(1000);progress.setProgress(0);progress.setCancelable(true);
+        progress.setButton(DialogInterface.BUTTON_NEGATIVE,"取消",(dialog,which)->job.cancel());progress.setOnCancelListener(dialog->job.cancel());progress.show();progress.getButton(DialogInterface.BUTTON_NEGATIVE).setOnClickListener(v->{job.cancel();progress.setMessage("正在取消下载…");progress.getButton(DialogInterface.BUTTON_NEGATIVE).setEnabled(false);});
+        Thread worker=new Thread(()->{
+            try{
+                LocalEmbeddingModel.download(getApplicationContext(),job,(received,total)->runOnUiThread(()->{
+                    if(!progress.isShowing())return;progress.setProgress((int)Math.min(1000,received*1000/total));progress.setMessage("已下载 "+(received/1024/1024)+" / "+(total/1024/1024)+" MiB");
+                }));
+                runOnUiThread(()->{if(progress.isShowing())progress.dismiss();toast("本地模型已下载并通过 SHA-256 校验");configureLocalModel();});
+            }catch(Exception error){
+                String detail=error.getMessage();if(detail==null||detail.trim().isEmpty())detail=error.getClass().getSimpleName();
+                detail=detail.replaceAll("(https?://[^\\s?]+)\\?[^\\s]+","$1");
+                final String failure=detail;
+                runOnUiThread(()->{
+                    if(progress.isShowing())progress.dismiss();if(isFinishing()||isDestroyed())return;
+                    new AlertDialog.Builder(MemoryManagerActivity.this).setTitle("模型下载失败")
+                        .setMessage(failure).setPositiveButton("关闭",null).show();
+                });
+            }
+        },"shell-local-embedding-download");worker.setDaemon(true);worker.start();
+    }
+
+    private void confirmLocalProvider(){
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("启用本地语义检索")
+            .setMessage("本地模型仅在需要向量计算时载入，并在本次任务结束后释放。设备内存不足或不支持 arm64 时，检索会退回本地关键词与实体；模型不会自动下载或联网推理。")
+            .setNegativeButton("取消",null).setPositiveButton("本机运行并开启",(d,w)->{
+                try{MemoryVectorSettings.saveLocal(this);MemoryRecall.setEnabled(this,true);MemoryRecall.scheduleIndex(this);refresh();}
+                catch(Exception error){toast(error.getMessage());}
+            }).show();MiuiStyle.applyDialog(dialog);
+    }
+
     private void confirmProvider(boolean custom){
-        String destination="shell.nixer.top";try{if(custom)destination=MemoryVectorSettings.current(this).endpoint;}catch(Exception ignored){}
+        String destination="你填写的向量服务";try{if(custom)destination=MemoryVectorSettings.current(this).endpoint;}catch(Exception ignored){}
         AlertDialog dialog=new AlertDialog.Builder(this).setTitle("启用云端语义检索")
-            .setMessage("调用记忆检索工具时，会把问题与当前允许范围内的必要记忆片段发送到 "+destination+" 生成向量。自配服务可能收费；仅使用你在此填写的密钥，不读取聊天密钥或账号 Cookie。\n\n最多等待 250 秒，可停止取消；429/503 或失败回退本地，不自动重试。每轮最多补建 8 条索引，每个 HTTP 最多 2 条。长记忆仅使用有界片段，不代表全文索引。模型、地址与前缀不同的缓存隔离。")
-            .setNegativeButton("取消",null).setPositiveButton("同意并开启",(d,w)->{try{if(!custom){MemoryRecall.setEnabled(this,false);if(!getSharedPreferences(MemoryVectorSettings.PREFS,0).edit().putString("source","server").commit())throw new IllegalStateException("保存失败");}MemoryRecall.setEnabled(this,true);refresh();}catch(Exception e){toast(e.getMessage());}}).show();MiuiStyle.applyDialog(dialog);
+            .setMessage("记忆更新时会主动把已保存的记忆片段发送到 "+destination+" 建立索引；检索时复用索引并与本地关键词、实体关系混合排序。仅使用你填写的密钥，不读取聊天密钥或账号 Cookie。\n\n最多等待 250 秒，可停止取消；失败时回退本地检索。")
+            .setNegativeButton("取消",null).setPositiveButton("同意并开启",(d,w)->{try{MemoryRecall.setEnabled(this,true);MemoryRecall.scheduleIndex(this);refresh();}catch(Exception e){toast(e.getMessage());}}).show();MiuiStyle.applyDialog(dialog);
     }
     private EditText field(LinearLayout form,String title,String value,boolean secret){TextView label=text(title,12,Color.GRAY);form.addView(label);EditText input=new EditText(this);input.setText(value);input.setTextSize(14);input.setSingleLine(true);input.setInputType(secret?InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD:InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);form.addView(input,new LinearLayout.LayoutParams(-1,dp(48)));return input;}
     private void customProvider(){

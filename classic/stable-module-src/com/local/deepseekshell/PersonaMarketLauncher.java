@@ -16,8 +16,8 @@ public final class PersonaMarketLauncher {
         MarketUi.clickable(parent.getChildAt(i),android.graphics.Color.WHITE,14);
         ((android.widget.Button)parent.getChildAt(i)).setTextColor(MarketUi.TEXT);
         if(String.valueOf(parent.getChildAt(i).getContentDescription()).startsWith("提示词与增强")){
-          ((android.widget.Button)parent.getChildAt(i)).setText(android.text.Html.fromHtml("<b>提示词与增强　›</b><br><small>预注入与下一次回答</small>"));
-          parent.getChildAt(i).setContentDescription("提示词与增强\n预注入与下一次回答");
+          ((android.widget.Button)parent.getChildAt(i)).setText(android.text.Html.fromHtml("<b>提示词与增强　›</b><br><small>预注入与人设选择</small>"));
+          parent.getChildAt(i).setContentDescription("提示词与增强\n预注入与人设选择");
         }
       }
     LinearLayout button =

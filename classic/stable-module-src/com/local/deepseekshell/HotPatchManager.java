@@ -5,7 +5,6 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageInfo;
 import android.os.Build;
-import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import android.util.Base64;
 
@@ -45,7 +44,6 @@ public final class HotPatchManager {
     private HotPatchManager() {}
 
     public static void install(Activity activity, WebView webView) {
-        webView.addJavascriptInterface(new Bridge(activity), "ShellPatch");
         scheduleInjection(activity, webView, 0);
     }
 
@@ -259,10 +257,4 @@ public final class HotPatchManager {
     private static String sha256(File file) throws Exception { MessageDigest digest = MessageDigest.getInstance("SHA-256"); try (InputStream in = new FileInputStream(file)) { byte[] buffer = new byte[8192]; int count; while ((count = in.read(buffer)) != -1) digest.update(buffer, 0, count); } StringBuilder text = new StringBuilder(); for (byte value : digest.digest()) text.append(String.format(Locale.US, "%02x", value & 255)); return text.toString(); }
     private static void delete(File file) { if (!file.exists()) return; if (file.isDirectory()) { File[] children = file.listFiles(); if (children != null) for (File child : children) delete(child); } file.delete(); }
 
-    private static final class Bridge {
-        private final Activity activity;
-        Bridge(Activity activity) { this.activity = activity; }
-        @JavascriptInterface public String status() { return HotPatchManager.status(activity).toString(); }
-        @JavascriptInterface public void restart() { activity.runOnUiThread(activity::recreate); }
-    }
 }

@@ -3,6 +3,7 @@ package com.local.deepseekshell;
 import android.content.Context;
 import org.json.JSONObject;
 import java.net.URI;
+import java.io.File;
 
 /** An explicit embedding provider, separate from the chat model and its credentials. */
 final class MemoryVectorSettings {
@@ -10,15 +11,19 @@ final class MemoryVectorSettings {
     static final class Provider {
         final String source,endpoint,model,key,queryPrefix,documentPrefix;
         final int dimensions;
-        Provider(String s,String e,String m,String k,int d,String q,String p){source=s;endpoint=e;model=m;key=k;dimensions=d;queryPrefix=q;documentPrefix=p;}
+        final File localFile;
+        Provider(String s,String e,String m,String k,int d,String q,String p){this(s,e,m,k,d,q,p,null);}
+        Provider(String s,String e,String m,String k,int d,String q,String p,File f){source=s;endpoint=e;model=m;key=k;dimensions=d;queryPrefix=q;documentPrefix=p;localFile=f;}
         String identity(){return source+"\n"+endpoint+"\n"+model+"\n"+dimensions+"\n"+queryPrefix+"\n"+documentPrefix;}
     }
     static Provider current(Context c) throws Exception {
         android.content.SharedPreferences p=c.getSharedPreferences(PREFS,0);
-        if(!"custom".equals(p.getString("source","server")))return server();
-        return custom(p.getString("endpoint",""),p.getString("model",""),p.getString("key",""),p.getInt("dimensions",768),p.getString("query_prefix",""),p.getString("document_prefix",""));
+        String source=p.getString("source","");
+        if("custom".equals(source))return custom(p.getString("endpoint",""),p.getString("model",""),p.getString("key",""),p.getInt("dimensions",768),p.getString("query_prefix",""),p.getString("document_prefix",""));
+        if("local".equals(source)&&LocalEmbeddingModel.installed(c))return local(c);
+        return null;
     }
-    static Provider server(){return new Provider("server",MemoryEmbeddingClient.ENDPOINT,MemoryEmbeddingClient.MODEL,"",768,"task: search result | query: ","title: {topic} | text: ");}
+    static Provider local(Context c){return new Provider("local","local://memory-embedding",LocalEmbeddingModel.ID+"@"+LocalEmbeddingModel.REVISION,"",LocalEmbeddingModel.DIMENSIONS,LocalEmbeddingModel.QUERY_PREFIX,LocalEmbeddingModel.DOCUMENT_PREFIX,LocalEmbeddingModel.requireInstalled(c));}
     static Provider custom(String endpoint,String model,String key,int dimensions,String queryPrefix,String documentPrefix) throws Exception {
         endpoint=endpoint.trim();model=model.trim();key=key.trim();URI uri=new URI(endpoint);
         if(!"https".equalsIgnoreCase(uri.getScheme())||uri.getHost()==null||uri.getRawUserInfo()!=null||uri.getRawQuery()!=null||uri.getRawFragment()!=null||endpoint.length()>2048)throw new IllegalArgumentException("请填写完整的 HTTPS embeddings 接口地址，不包含账号、查询参数或片段");
@@ -33,5 +38,14 @@ final class MemoryVectorSettings {
             .putString("endpoint",provider.endpoint).putString("model",provider.model).putString("key",provider.key)
             .putInt("dimensions",provider.dimensions).putString("query_prefix",provider.queryPrefix).putString("document_prefix",provider.documentPrefix).commit())throw new IllegalStateException("向量配置未保存");
     }
-    static JSONObject publicState(Context c) throws Exception {Provider p=current(c);return new JSONObject().put("source",p.source).put("endpoint",p.endpoint).put("model",p.model).put("dimensions",p.dimensions).put("has_key",!p.key.isEmpty()).put("local_available",false);}
+    static void saveLocal(Context c) throws Exception {
+        Provider provider=local(c);MemoryRecall.setEnabled(c,false);
+        if(!c.getSharedPreferences(PREFS,0).edit().putString("source",provider.source).putString("endpoint",provider.endpoint)
+            .putString("model",provider.model).putString("key","").putInt("dimensions",provider.dimensions)
+            .putString("query_prefix",provider.queryPrefix).putString("document_prefix",provider.documentPrefix).commit())throw new IllegalStateException("本地向量设置未保存");
+    }
+    static JSONObject publicState(Context c) throws Exception {
+        android.content.SharedPreferences preferences=c.getSharedPreferences(PREFS,0);String source=preferences.getString("source","none");Provider p=current(c);
+        return new JSONObject().put("source",p==null?source:p.source).put("endpoint",p==null?"":p.endpoint).put("model",p==null?("local".equals(source)?LocalEmbeddingModel.ID+"@"+LocalEmbeddingModel.REVISION:""):p.model).put("dimensions",p==null?("local".equals(source)?LocalEmbeddingModel.DIMENSIONS:0):p.dimensions).put("has_key",p!=null&&!p.key.isEmpty()).put("configured",p!=null);
+    }
 }

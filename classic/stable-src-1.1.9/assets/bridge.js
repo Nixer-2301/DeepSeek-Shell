@@ -32,6 +32,7 @@
   resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call})),settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
   window.ShellHost.toolImage=async image_id=>JSON.parse(await local('local-tool-image',{image_id})||'{}');
+  window.ShellHost.stickerImage=async sticker_id=>JSON.parse(await local('local-tool-sticker-image',{sticker_id})||'{}');
   const toolRuns=new Map();
   window.ShellHost.toolRunStart=onStop=>{let ended=false;const run=send('tool-run-start',{},event=>{if(event.type==='cancel')onStop?.();if(['cancel','end','error'].includes(event.type)){ended=true;toolRuns.delete(run);}});const finish=()=>{toolRuns.delete(run);if(ended)return Promise.resolve();ended=true;pending.delete(run);return local('tool-run-finish',{run}).catch(()=>{});};toolRuns.set(run,()=>{onStop?.();finish();});return {update:(phase,tools=[])=>ended?Promise.resolve():local('tool-run-update',{run,phase,tools}).catch(()=>{}),finish};};
   window.ShellHost.toolRunError=text=>{const run=[...toolRuns.keys()].pop(),message=String(text||'').replace(/\s+/g,' ').trim().slice(0,300);return run&&message?local('tool-run-error',{run,message}).catch(()=>{}):Promise.resolve();};
@@ -69,9 +70,10 @@
   window.ShellHost.localToolCatalog=async()=>JSON.parse(await local('local-tool-catalog')||'{}');
   window.ShellHost.personaState=async()=>JSON.parse(await local('persona-state')||'{}');
   window.ShellHost.informationState=async()=>JSON.parse(await local('information-state')||'{}');
+  window.ShellHost.getBeautyMode=async()=>JSON.parse(await local('beauty-mode')||'{}');
+  window.ShellHost.setBeautyMode=async state=>JSON.parse(await local('beauty-mode-set',{mode:state.mode,bubbleColors:state.bubbleColors})||'{}');
   window.ShellHost.promptTurnState=async()=>JSON.parse(await local('prompt-turn-state')||'{}');
   window.ShellHost.promptTurnComplete=async token=>JSON.parse(await local('prompt-turn-complete',{token})||'{}');
-  window.ShellHost.promptClarity=async()=>JSON.parse(await local('prompt-clarity')||'{}');
   window.ShellSkills={
     prompt:()=>local('skill-prompt'),
     list:()=>local('skill-list'),

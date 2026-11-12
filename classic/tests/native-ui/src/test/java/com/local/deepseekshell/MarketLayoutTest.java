@@ -137,6 +137,33 @@ public class MarketLayoutTest {
     static Object get(Object object,String name) throws Exception {
         Field field=object.getClass().getDeclaredField(name); field.setAccessible(true); return field.get(object);
     }
+    @Test public void onlyPersonaCardActionsAreCompactAndFollowFontScale() throws Exception {
+        ActivityController<PersonaMarketActivity> controller=attached();
+        PersonaMarketActivity activity=controller.get();
+        try {
+            PersonaStore.savePersona(activity,new org.json.JSONObject().put("id","ABCD25").put("title","测试人设").put("prompt","fixture"));
+            org.json.JSONObject item=PersonaStore.list(activity).getJSONObject(0);
+            for(float scale:new float[]{1f,1.5f,2f}) {
+                RuntimeEnvironment.setFontScale(scale);
+                TextView general=(TextView)call(activity,"action",new Class<?>[]{String.class,boolean.class},"登录",true);
+                assertEquals(MarketUi.dp(activity,48),general.getMinHeight());
+                for(int width:new int[]{280,360,560}) {
+                    LinearLayout card=(LinearLayout)call(activity,"card",new Class<?>[]{org.json.JSONObject.class,boolean.class},item,true);
+                    card.measure(View.MeasureSpec.makeMeasureSpec(MarketUi.dp(activity,width),View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(MarketUi.dp(activity,900),View.MeasureSpec.AT_MOST));
+                    card.layout(0,0,card.getMeasuredWidth(),card.getMeasuredHeight());
+                    LinearLayout actions=(LinearLayout)card.getChildAt(card.getChildCount()-1);
+                    for(int index:new int[]{0,2}) {
+                        TextView button=(TextView)actions.getChildAt(index);
+                        assertEquals(MarketUi.dp(activity,40),button.getMinHeight());
+                        assertEquals(13*activity.getResources().getDisplayMetrics().scaledDensity,button.getTextSize(),.5f);
+                        assertTrue(button.getLayout().getHeight()<=button.getHeight()-button.getPaddingTop()-button.getPaddingBottom());
+                        assertTrue(button.getLeft()>=0&&button.getRight()<=actions.getWidth());
+                    }
+                    assertTrue(actions.getChildAt(0).getRight()<actions.getChildAt(2).getLeft());
+                }
+            }
+        } finally { activity.onDestroy();RuntimeEnvironment.setFontScale(1f); }
+    }
     static ActivityController<PersonaMarketActivity> attached() throws Exception {
         ActivityController<PersonaMarketActivity> controller=Robolectric.buildActivity(PersonaMarketActivity.class);
         PersonaMarketActivity activity=controller.get();

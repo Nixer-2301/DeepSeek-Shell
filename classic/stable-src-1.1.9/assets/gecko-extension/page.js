@@ -21,7 +21,6 @@
     if (value.command === 'busy') result = Boolean(window.__shellAdapter?.status().active || window.__shellOfficialBusy?.());
     else if (value.command === 'appearance') window.__shellAppearance?.(value.value);
     else if (value.command === 'beauty-open') window.__shellOpenBeauty?.();
-    else if (value.command === 'one-shot-arm') result = Boolean(window.__shellArmOneShot?.());
     else if (value.command === 'context-compress-arm') result = Boolean(window.__shellArmContextCompact?.());
     else if (value.command === 'status') {
       const rect = node => { if (!node) return null; const r = node.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; };

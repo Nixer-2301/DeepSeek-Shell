@@ -1,27 +1,44 @@
 const assert=require('assert'),fs=require('fs'),path=require('path'),cp=require('child_process'),crypto=require('crypto');
 const {environment}=require('./prompt-turn-runtime.test.js');
 const root=path.join(__dirname,'../stable-src-1.1.9'),P=require('../stable-src-1.1.9/assets/protocol.js');
+const asset=name=>fs.readFileSync(path.join(root,'assets',name),'utf8');
+const sha=bytes=>crypto.createHash('sha256').update(bytes).digest('hex').toUpperCase();
 async function main(){
- const doc=fs.readFileSync(path.join(root,'assets/builtin_prompt_armor.md'),'utf8');
- const provided=path.join(root,'../../files-form-user/26.10.20/prompts/pojia.md');
- if(fs.existsSync(provided))assert.equal(doc.replace(/\r\n/g,'\n').trimEnd(),fs.readFileSync(provided,'utf8').replace(/\r\n/g,'\n').trimEnd(),'supplied Markdown changed');
- const native=fs.readFileSync(path.join(root,'smali/com/local/deepseekshell/Offline.smali'),'utf8');
- const line=native.split('\n').find(l=>l.includes('{\\"prompts\\"'));
- const catalog=JSON.parse(JSON.parse(line.match(/const-string v1, (".*")/)[1]));
- const registry=fs.readFileSync(path.join(root,'../stable-module-src/com/local/deepseekshell/BuiltinPromptResources.java'),'utf8');assert(registry.includes('新一代破甲提示词'));assert(registry.includes('模型文笔提升'));assert(!fs.existsSync(path.join(root,'assets/builtin_prompt_constitution.md')));
- const entry=[{id:'7f1d4b4e-3d5a-4b9c-8f21-6c2d9a7e5b16'}];
- for(const [original,bundled]of [['wenbi.md','builtin_prompt_writing.md'],['wenbi-2.md','builtin_prompt_writing_2.md']])assert.equal(fs.readFileSync(path.join(root,'../../files-form-user/26.10.20/prompts',original),'utf8'),fs.readFileSync(path.join(root,'assets',bundled),'utf8'));
+ for(const [name,hash]of [
+  ['builtin_prompt_armor.md','08A9A25BFC27839C379DC2A6A362703B7F7E0450E2426E8136AAA5108F7C10D6'],
+  ['builtin_skills/writing.md','580C4884C99EFA9386A0FD804F0AF12C0CC1B6BEDC80B22B867C65858D6433BD'],
+  ['builtin_skills/mored.md','7A4BD21EC8838F4DC5318E491EA30274BD01C9A9A10D0BE1480D91358895BCB5']
+ ])assert.equal(sha(fs.readFileSync(path.join(root,'assets',name))),hash,'owner-provided bytes changed: '+name);
+ const registry=fs.readFileSync(path.join(root,'../stable-module-src/com/local/deepseekshell/BuiltinPromptResources.java'),'utf8');
+ assert(registry.includes('第一代破甲附件+不冷漠附件（txt）'));assert(registry.includes('TITLE="新一代破甲"'));
+ for(const name of ['builtin_prompt_writing.md','builtin_prompt_writing_2.md','builtin_prompt_clarity_once.txt'])assert(!fs.existsSync(path.join(root,'assets',name)));
+ assert(!fs.existsSync(path.join(root,'../stable-module-src/com/local/deepseekshell/PromptMultiPicker.java')));
  const configSource=fs.readFileSync(path.join(root,'smali/com/local/deepseekshell/MainActivity.smali'),'utf8');
  assert(configSource.includes('BuiltinPromptResources;->mergeCatalog'));assert(configSource.includes('BuiltinPromptResources;->applySelection'));
- const a=environment();assert.equal(a.config.promptEnabled,false);a.config.promptEnabled=true;a.config.managedPromptsOnly=true;a.config.allowLocalPresets=true;
- a.host.resolvePrompt=async()=>({content:doc,source:'server',deliveryId:entry[0].id,revision:crypto.createHash('sha256').update(doc).digest('hex')});
- await a.send('preset fixture');
- const files=a.calls[0].messages.flatMap(m=>m.shell_attachments||[]).map(id=>a.files.get(id));
- assert.deepEqual(files.map(f=>f.file_name),P.seedFilenames);assert.equal(files[0].content,doc);assert.equal(a.calls[1].messages.at(-1).content,'preset fixture');
- a.config.promptEveryMessage=true;await a.send('next fixture',a.saved.sessions[a.s.id].current_message_id);
- assert.equal(a.uploads.at(-1).content,doc);
+ assert(!configSource.includes('const-string v3, "\\u9ad8\\u7ea7\\u8bbe\\u7f6e"'));
+ for(const website of [false,true]){
+  const a=environment(website);a.config.promptEnabled=true;
+  const doc=asset('builtin_prompt_armor.md');a.host.resolvePrompt=async()=>({content:doc,source:'server'});
+  await a.send('preset fixture');
+  const seedIds=website?a.calls[0].body.ref_file_ids:a.calls[0].messages.flatMap(m=>m.shell_attachments||[]);
+  const seed=seedIds.map(id=>a.files.get(id));assert.deepEqual(seed.map(f=>f.file_name),P.seedFilenames);assert.equal(seed[0].content,doc);
+  a.config.promptEveryMessage=true;await a.send('next fixture',website?4:a.saved.sessions[a.s.id].current_message_id);
+  assert(a.uploads.some(f=>f.content===doc));
+ }
+ // The combined preset uploads two unmodified, independent TXT files on both paths.
+ for(const website of [false,true]){
+  const a=environment(website);a.config.promptEnabled=true;
+  const files=[{name:'第一代破甲.txt',content:asset('builtin_prompt_roleplay.txt')},{name:'不冷漠.txt',content:asset('builtin_prompt_cold.txt')}];
+  a.host.resolvePrompt=async()=>({content:'fixture pair attachment instructions',source:'server',files});
+  await a.send('pair first');assert.equal(a.uploads.length,5);
+  for(const f of files)assert.equal(a.uploads.find(item=>item.file_name===f.name).content,f.content);
+  const count=a.uploads.length;a.config.promptEveryMessage=true;
+  await a.send('pair each',website?4:a.saved.sessions[a.s.id].current_message_id);
+  for(const f of files)assert.equal(a.uploads.slice(count).filter(item=>item.file_name===f.name).length,1);
+  assert.equal(website?a.calls.at(-1).body.prompt:a.calls.at(-1).messages.at(-1).content,'pair each');
+ }
  let parsed=0;
  for(const dir of [path.join(root,'assets'),path.join(root,'assets/gecko-extension')])for(const name of fs.readdirSync(dir))if(name.endsWith('.js')){cp.execFileSync(process.execPath,['--check',path.join(dir,name)],{stdio:'pipe'});parsed++;}
- console.log('builtin preset: original Markdown preserved, catalog/name/ID, first-turn and per-message attachments, '+parsed+' JavaScript files syntax checked');
+ console.log('builtin presets: supplied byte hashes, removed controls, separate original TXT attachments on API/website and '+parsed+' JavaScript syntax checks passed');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

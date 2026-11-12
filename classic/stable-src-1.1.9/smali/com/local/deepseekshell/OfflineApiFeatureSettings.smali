@@ -46,5 +46,6 @@
     invoke-virtual {p0, p1, v0}, Lcom/local/deepseekshell/MainActivity;->B4(Landroid/widget/LinearLayout;Ljava/lang/String;)V
     const-string v0, "聊天页“联网搜索”按钮会改用当前 API 地址的 /responses 并携带 web_search。默认为 DeepSeek；其官方文档当前标明会忽略 web_search，其他兼容供应商按自身能力执行。"
     invoke-virtual {p0, p1, v0}, Lcom/local/deepseekshell/MainActivity;->A4(Landroid/widget/LinearLayout;Ljava/lang/String;)Landroid/widget/TextView;
+    invoke-static {p0, p1, p2}, Lcom/local/deepseekshell/ApiModelSelector;->add(Landroid/app/Activity;Landroid/widget/LinearLayout;Lorg/json/JSONObject;)V
     return-void
 .end method

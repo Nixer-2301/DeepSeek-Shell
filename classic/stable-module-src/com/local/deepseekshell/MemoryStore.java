@@ -100,6 +100,7 @@ final class MemoryStore {
         if(details!=null)for(java.util.Iterator<String> keys=details.keys();keys.hasNext();){String key=keys.next();item.put(key,details.get(key));}
         if (found < 0) items.put(item); else items.put(found, item);
         write(context, items);
+        MemoryRecall.scheduleIndex(context);
         return item;
     }
 
@@ -127,6 +128,7 @@ final class MemoryStore {
         profile.put("summary",summary).put("signature",signature).put("revision",profile.optLong("revision")+1).put("updatedAt",now);all.put(conversation,profile);
         String text=items.toString(),workspaces=all.toString();if(text.getBytes(StandardCharsets.UTF_8).length>MAX_TOTAL_BYTES||workspaces.getBytes(StandardCharsets.UTF_8).length>2*1024*1024)throw new IllegalArgumentException("记忆空间已满，未移出原文");
         if(!prefs(c).edit().putString(ITEMS,text).putString(WORKSPACES,workspaces).putLong(REVISION,revision(c)+1).commit())throw new IllegalStateException("整理结果未保存，保留原文");
+        MemoryRecall.scheduleIndex(c);
         return new JSONObject().put("ok",true).put("summary",summary).put("profile",profile).put("items",added);
     }
 
@@ -139,7 +141,7 @@ final class MemoryStore {
             if (item.optString("id").equals(id)) removed = true;
             else next.put(item);
         }
-        if (removed) write(context, next);
+        if (removed) { write(context, next); MemoryRecall.scheduleIndex(context); }
         return removed;
     }
 
@@ -172,7 +174,7 @@ final class MemoryStore {
             merged.put(copy);
             added++;
         }
-        if (added > 0) write(context, merged);
+        if (added > 0) { write(context, merged); MemoryRecall.scheduleIndex(context); }
         return added;
     }
 

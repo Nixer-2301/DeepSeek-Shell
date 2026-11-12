@@ -1,7 +1,7 @@
 package com.local.deepseekshell;
 
 import android.app.Activity;
-import android.webkit.JavascriptInterface;
+import android.content.SharedPreferences;
 import android.webkit.WebView;
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -15,8 +15,6 @@ public final class SkillBridge {
     private SkillBridge(Activity activity) { this.activity = activity; }
 
     public static void install(Activity activity, WebView webView) {
-        webView.addJavascriptInterface(new SkillBridge(activity), "ShellSkills");
-        webView.addJavascriptInterface(new MemoryBridge(activity), "ShellMemory");
         HotPatchManager.install(activity, webView);
     }
 
@@ -31,7 +29,7 @@ public final class SkillBridge {
                 !action.equals("skill-read") && !action.equals("memory-snapshot") &&
                 !action.equals("memory-add") && !action.equals("memory-tool-add") && !action.equals("memory-workspace") && !action.equals("memory-search") && !action.equals("memory-read") && !action.equals("persona-state") &&
                 !action.equals("prompt-turn-state") && !action.equals("prompt-turn-complete") &&
-                !action.equals("information-state") && !action.equals("prompt-clarity")) return false;
+                !action.equals("information-state") && !action.equals("beauty-mode") && !action.equals("beauty-mode-set")) return false;
         JSONObject reply = new JSONObject();
         try {
             reply.put("id", request.optString("id"));
@@ -51,9 +49,10 @@ public final class SkillBridge {
                 case "memory-read": result = memory.read(request.optString("json")); break;
                 case "persona-state": result = PersonaStore.state(activity).toString(); break;
                 case "information-state": result = InformationStore.state(activity).toString(); break;
+                case "beauty-mode": result = beautyState(activity).toString(); break;
+                case "beauty-mode-set": result = setBeautyState(activity, request).toString(); break;
                 case "prompt-turn-state": result = PromptTurnState.state(activity).toString(); break;
                 case "prompt-turn-complete": result = PromptTurnState.complete(activity, request.optString("token")).toString(); break;
-                case "prompt-clarity": result = PromptTurnState.clarity(activity).toString(); break;
                 default: throw new IllegalArgumentException("unsupported action");
             }
             reply.put("result", result);
@@ -71,21 +70,46 @@ public final class SkillBridge {
         return true;
     }
 
-    @JavascriptInterface public String prompt() {
+    private static JSONObject beautyState(Activity activity) throws Exception {
+        SharedPreferences preferences=activity.getSharedPreferences("shell_beauty_settings",0);
+        JSONObject saved=preferences.contains("state")?new JSONObject(preferences.getString("state","{}")):new JSONObject();
+        return new JSONObject().put("configured",preferences.contains("state"))
+                .put("mode",saved.optString("mode",""))
+                .put("bubbleColors",saved.optJSONObject("bubbleColors")==null?new JSONObject():saved.optJSONObject("bubbleColors"));
+    }
+
+    private static JSONObject setBeautyState(Activity activity,JSONObject request) throws Exception {
+        String mode=request.optString("mode","");
+        if(!mode.isEmpty()&&!mode.matches("douyin|wechat|qq|post|ios_sms|claude|chatgpt"))throw new IllegalArgumentException("聊天样式无效");
+        SharedPreferences preferences=activity.getSharedPreferences("shell_beauty_settings",0);
+        JSONObject old=preferences.contains("state")?new JSONObject(preferences.getString("state","{}")):new JSONObject();
+        JSONObject input=request.optJSONObject("bubbleColors");if(input==null)input=old.optJSONObject("bubbleColors");if(input==null)input=new JSONObject();
+        JSONObject colors=new JSONObject();
+        for(String role:new String[]{"user","assistant"}){
+            String color=input.optString(role,"");
+            if(!color.isEmpty()&&!color.matches("#[0-9a-fA-F]{6}"))throw new IllegalArgumentException("气泡颜色无效");
+            if(!color.isEmpty())colors.put(role,color.toLowerCase(java.util.Locale.ROOT));
+        }
+        JSONObject state=new JSONObject().put("mode",mode).put("bubbleColors",colors);
+        if(!preferences.edit().putString("state",state.toString()).commit())throw new IllegalStateException("聊天样式未保存");
+        return beautyState(activity);
+    }
+
+    public String prompt() {
         String builtin;
         try (InputStream input = activity.getAssets().open("builtin_skill_system.txt")) {
             builtin = SkillStore.readUtf8(input, 16384);
         } catch (Exception error) { builtin = ""; }
-        try { return builtin + LocalToolCatalog.prompt(activity); }
+        try { return builtin + LocalToolCatalog.prompt(activity) + StickerLibraryStore.prompt(activity); }
         catch (Exception error) { return builtin; }
     }
 
-    @JavascriptInterface public String list() {
+    public String list() {
         try { return SkillStore.list(activity).toString(); }
         catch (Exception error) { return new JSONArray().toString(); }
     }
 
-    @JavascriptInterface public String read(String id, int likes) {
+    public String read(String id, int likes) {
         JSONObject result = new JSONObject();
         try {
             int limit = likes == 2 ? SkillStore.MAX_BYTES : 4096;

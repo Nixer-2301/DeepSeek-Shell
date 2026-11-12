@@ -50,7 +50,9 @@ public final class LegacyBackupMigration {
     }catch(Exception ignored){/* No store reset or repeated permission prompting on failure. */}
   }
   static boolean hasLocalData(Context context,Object vault,String scope) throws Exception {
-    if(MemoryStore.list(context).length()>0||SkillStore.list(context).length()>0)return true;
+    if(MemoryStore.list(context).length()>0)return true;
+    JSONArray skills=SkillStore.list(context);
+    for(int i=0;i<skills.length();i++)if(!"builtin".equals(skills.getJSONObject(i).optString("source")))return true;
     for(String kind:new String[]{"api-sessions","official-retention"}){
       String raw=readText(vault,kind+"-"+scope);
       if(raw==null||raw.trim().isEmpty())continue;

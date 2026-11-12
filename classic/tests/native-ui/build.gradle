@@ -45,7 +45,7 @@ tasks.register('promptProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'com.local.deepseekshell.PromptTurnTest', 'com.local.deepseekshell.BuiltinPromptTest', 'com.local.deepseekshell.AgentMemoryTest', 'com.local.deepseekshell.ApiHttpErrorsTest', 'com.local.deepseekshell.DeepSeekSearchTest', 'com.local.deepseekshell.MemoryRecallTest', 'com.local.deepseekshell.MemoryWorkspaceTest'
+    args 'com.local.deepseekshell.PromptTurnTest', 'com.local.deepseekshell.BuiltinPromptTest', 'com.local.deepseekshell.PersonaPresetMigrationTest', 'com.local.deepseekshell.AgentMemoryTest', 'com.local.deepseekshell.ApiHttpErrorsTest', 'com.local.deepseekshell.AgentApiRequestTest', 'com.local.deepseekshell.DeepSeekSearchTest', 'com.local.deepseekshell.MemoryRecallTest', 'com.local.deepseekshell.MemoryWorkspaceTest', 'com.local.deepseekshell.LocalEmbeddingModelTest'
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     systemProperty 'shell.debug.session', 'shell-prompts-transient-stream-567612'
     systemProperty 'shell.debug.trace.enabled', project.findProperty('debugTrace') ?: 'false'

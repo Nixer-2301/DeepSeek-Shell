@@ -40,7 +40,7 @@ async function apiMessage(){
   let sent,saved,attachment;
   const host={
     load:async()=>({connection:'api',data:sessions.data,promptEnabled:false,promptSource:'none',promptEveryMessage:true,managedPromptsOnly:true,allowLocalPresets:true}),
-    personaState:async()=>({enabled:true,id:'TVVKYX'}),resolvePrompt:async()=>({content:'Persona background'}),save:async value=>{saved=value;},
+    promptTurnState:async()=>({baseEnabled:false,baseEveryMessage:false,assistantPersona:{token:'persona-v1',file:{name:'shell-AI人设.md',content:'Persona background'}}}),save:async value=>{saved=value;},
     importAttachment:async file=>{attachment={id:'11111111-1111-4111-8111-111111111111',file_name:file.name,status:'SUCCESS',content:await file.text()};return attachment;},
     attachmentInfo:async()=>[attachment],
     stream:(id,messages,emit)=>{sent=messages;queueMicrotask(()=>{emit({type:'data',text:'data: {"choices":[{"delta":{"content":"Answer"},"finish_reason":"stop"}]}\n\n'});emit({type:'end'});});},cancel(){},notice(){},
@@ -48,11 +48,13 @@ async function apiMessage(){
   const location=new URL('http://localhost/api.html');
   const window={ShellProtocol:P,ShellHost:host,ShellNative:{},fetch:async()=>{throw Error('unexpected network');}};
   window.window=window;window.self=window;
-  const context={window,self:window,navigator:{sendBeacon:()=>false},document:{readyState:'loading',addEventListener(){}},location,URL,Response,File:require('node:buffer').File,ReadableStream,TextEncoder,AbortController,EventTarget,Event,setTimeout,clearTimeout,setInterval,clearInterval,performance,crypto:require('node:crypto').webcrypto};
+  const storage=new Map(),localStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,String(value)),removeItem:key=>storage.delete(key)};
+  const context={window,self:window,localStorage,navigator:{sendBeacon:()=>false},document:{readyState:'loading',addEventListener(){}},location,URL,Response,File:require('node:buffer').File,ReadableStream,TextEncoder,AbortController,EventTarget,Event,setTimeout,clearTimeout,setInterval,clearInterval,performance,crypto:require('node:crypto').webcrypto};
+  vm.runInNewContext(fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/oneshot-prompt.js'),'utf8'),context);
   vm.runInNewContext(fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/adapter.js'),'utf8'),context);
   const response=await window.fetch('/api/v0/chat/completion',{method:'POST',body:JSON.stringify({chat_session_id:chat.id,parent_message_id:prior.assistantId,prompt:'Keep user text',ref_file_ids:[]})});
   await response.text();
-  assert.equal(attachment.content,'Persona background');assert.equal(attachment.file_name,P.seedFilename);
+  assert.equal(attachment.content,'Persona background');assert.equal(attachment.file_name,'shell-AI人设.md');
   assert.equal(sent.some(m=>m.role==='system'&&m.content==='Persona background'),false);
   assert.deepEqual(Array.from(sent.at(-1).shell_attachments),[attachment.id]);
   assert.equal(sent.at(-1).role,'user');assert.equal(sent.at(-1).content,'Keep user text');

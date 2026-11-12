@@ -52,10 +52,10 @@ async function webFailure(name){
 async function websiteFailure(finalFails=false){
  let sent=0;const a=install(environment(true,{fetch:async(input,init)=>{
   const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init);if(new URL(req.url).pathname!=='/api/v0/chat/completion')return null;
-  sent++;if(finalFails&&sent===2)return new Response('fixture offline',{status:503});const id=sent*2+2,text=sent===1?'<tool_use>\n{"tool":"skill_read","arguments":{"id":"fixture"}}\n</tool_use>':'<final_answer>已说明失败。</final_answer>';
+  sent++;if(finalFails&&sent===2)return new Response('fixture offline',{status:503});const id=sent*2+2,text=sent===1?'<tool_use>\n{"tool":"calculate","arguments":{"expression":"1+1"}}\n</tool_use>':'<final_answer>已说明失败。</final_answer>';
   return new Response(P.frame('ready',{request_message_id:id-1,response_message_id:id})+P.frame('delta',{v:{response:{message_id:id,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments(text)}}})+P.frame('close',{}),{headers:{'Content-Type':'text/event-stream'}});
- }}));a.config.data={schema:1,records:{},prompts:{},preinjections:{}};
- await a.send('读取技能',2);await a.advance();await trace('H4-website-'+(finalFails?'final':'tool')+'-failed',a.status());
+ }}));a.config.data={schema:1,records:{},prompts:{},preinjections:{}};a.host.localTool=async()=>{throw Error('fixture 工具权限不足');};
+ await a.send('计算 1+1',2);await a.advance();await trace('H4-website-'+(finalFails?'final':'tool')+'-failed',a.status());
  assert.equal(sent,2);assert(a.status().includes(finalFails?'工具确认请求未成功':'fixture 工具权限不足'),'website failure must show directly');
 }
 async function cancellation(){

@@ -30,6 +30,21 @@ public class InformationSettingsTest {
   personaRow(panel.getWindow().getDecorView(),"编辑自定义用户人设").performClick();assertEquals(InformationSettingsActivity.class.getName(),LocalToolsTest.shadowActivity(a).getNextStartedActivity().getComponent().getClassName());assertEquals("",PersonaStore.selectedId(a));assertEquals("",InformationStore.userPersonaId(a));panel.dismiss();a.finish();
  }
  public static class FocusedToolActivity extends Activity {public long epoch=1;public boolean accountReady=true;@Override public boolean hasWindowFocus(){return true;}}
+ /** Mirrors MainActivity's real "foreground" field; hasWindowFocus() can flicker false
+  * while the activity is still frontmost (IME, a system dialog, or the WebView itself). */
+ public static class ForegroundNoFocusActivity extends Activity {public long epoch=1;public boolean accountReady=true;public boolean foreground=true;@Override public boolean hasWindowFocus(){return false;}}
+ @Test public void dangerousConfirmShowsDialogWhenForegroundEvenIfWindowFocusFlickers()throws Exception{
+  ForegroundNoFocusActivity a=Robolectric.buildActivity(ForegroundNoFocusActivity.class).setup().get();
+  a.getSharedPreferences(LocalToolCatalog.PREFS,0).edit().putBoolean("enabled.sms_send",true).commit();
+  org.robolectric.shadows.ShadowSettings.setCanDrawOverlays(false);
+  LocalToolBridge.Job job=new LocalToolBridge.Job(a,"sms_send");
+  java.util.concurrent.CompletableFuture<Void> pending=java.util.concurrent.CompletableFuture.runAsync(()->{try{LocalToolBridge.confirm(job,new JSONObject(),"fixture request");}catch(Exception e){throw new RuntimeException(e);}});
+  long until=System.currentTimeMillis()+4000;while(org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog()==null&&!pending.isDone()&&System.currentTimeMillis()<until){org.robolectric.shadows.ShadowLooper.idleMainLooper();Thread.sleep(10);}
+  AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+  assertNotNull("losing only window focus while still frontmost must still show the confirm dialog, not fall back to the overlay permission path",dialog);
+  dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();org.robolectric.shadows.ShadowLooper.idleMainLooper();pending.get(3,java.util.concurrent.TimeUnit.SECONDS);
+  a.finish();
+ }
  @Test public void userCanChooseSessionGrantAndNextConfirmationNeedsNoDialog()throws Exception{
   FocusedToolActivity a=Robolectric.buildActivity(FocusedToolActivity.class).setup().get();a.getSharedPreferences(LocalToolCatalog.PREFS,0).edit().putBoolean("enabled.clipboard_write",true).putBoolean("enabled.sms_send",true).commit();ToolSessionAuthorization.context(a,"account|confirmation");
   LocalToolBridge.Job first=new LocalToolBridge.Job(a,"clipboard_write");java.util.concurrent.CompletableFuture<Void> pending=java.util.concurrent.CompletableFuture.runAsync(()->{try{LocalToolBridge.confirm(first,new JSONObject(),"fixture user request");}catch(Exception e){throw new RuntimeException(e);}});
@@ -80,7 +95,7 @@ public class InformationSettingsTest {
  @Test public void personaDraftShowsCountAndActiveSourceWithoutSaving()throws Exception{
   InformationSettingsActivity a=Robolectric.buildActivity(InformationSettingsActivity.class).setup().get();java.util.List<EditText> edits=LocalToolsTest.views(a.getWindow().getDecorView(),EditText.class);assertEquals(android.view.Gravity.TOP,edits.get(2).getGravity()&android.view.Gravity.VERTICAL_GRAVITY_MASK);edits.get(2).setText("draft fixture");
   assertTrue(LocalToolsTest.views(a.getWindow().getDecorView(),TextView.class).stream().anyMatch(v->v.getText().toString().equals("13 / 200000 字")));assertTrue(LocalToolsTest.views(a.getWindow().getDecorView(),TextView.class).stream().anyMatch(v->v.getText().toString().equals("自定义用户人设")));assertEquals("",InformationStore.value(a,"user_persona_text",""));
-  PersonaStore.savePersona(a,new JSONObject().put("id","ABCD25").put("name","市场角色").put("prompt","fixture"),false);InformationStore.select(a,"ABCD25");a.onResume();assertTrue(LocalToolsTest.views(a.getWindow().getDecorView(),TextView.class).stream().anyMatch(v->v.getText().toString().startsWith("正在使用市场人设")));assertEquals("draft fixture",edits.get(2).getText().toString());a.finish();
+   PersonaStore.savePersona(a,new JSONObject().put("id","ABCD25").put("name","市场角色").put("prompt","fixture"),false);InformationStore.select(a,"ABCD25");a.onResume();assertTrue(LocalToolsTest.views(a.getWindow().getDecorView(),TextView.class).stream().anyMatch(v->v.getText().toString().startsWith("正在使用已保存的人设")));assertEquals("draft fixture",edits.get(2).getText().toString());a.finish();
  }
  @Test public void editorRecreationRetainsUnsavedDraftsAndAvatarRole()throws Exception{
   org.robolectric.android.controller.ActivityController<InformationSettingsActivity> controller=Robolectric.buildActivity(InformationSettingsActivity.class).setup();InformationSettingsActivity a=controller.get();java.util.List<EditText> edits=LocalToolsTest.views(a.getWindow().getDecorView(),EditText.class);edits.get(0).setText("draft user");edits.get(1).setText("draft assistant");edits.get(2).setText("draft persona");java.lang.reflect.Field role=InformationSettingsActivity.class.getDeclaredField("avatarRole");role.setAccessible(true);role.set(a,"assistant");

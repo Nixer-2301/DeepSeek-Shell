@@ -3,7 +3,7 @@ package com.local.deepseekshell;
 import android.content.Context;
 import java.util.*;
 
-/** UI master switches. The 78 execution names and per-operation confirmation gates stay intact. */
+/** UI master switches. Every execution name retains its own per-operation confirmation gate. */
 final class LocalToolModules {
     static final class Module {
         final String id,title,description,section;final List<LocalToolCatalog.Entry> tools=new ArrayList<>();
@@ -27,6 +27,7 @@ final class LocalToolModules {
         add("clipboard","剪贴板","读取或复制文字","内容与计算","clipboard");
         add("compute","计算与脚本","时间、数学、文字编解码、摘要校验与隔离脚本","内容与计算","basic","javascript");
         add("interaction","朗读与提问","朗读或停止朗读，以及向你提问","内容与计算","tts","ask");
+        add("stickers","表情包","发送已导入的本地表情包","内容与计算","stickers");
         add("environment","位置与传感器","最近位置、传感器列表与短时采样","自动化与环境","location","sensors");
         add("launchers","应用与系统入口","网页、应用、分享、撰写消息、相机、闹钟与设置","自动化与环境","intents");
         add("control","设备控制","Root / Shizuku 下的点击、滑动、键入文字、屏幕与应用操作","自动化与环境","control");

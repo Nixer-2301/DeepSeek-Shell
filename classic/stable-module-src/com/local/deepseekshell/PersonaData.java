@@ -10,7 +10,9 @@ final class PersonaData {
     if (value == null) throw new IllegalArgumentException("人设数据为空");
     String id =
         value.optString("id", value.optString("pid")).trim().toUpperCase(java.util.Locale.ROOT);
-    MarketApi.personaPath(id);
+    if (value.optBoolean("local")) {
+      if (!id.matches("LOCAL-[A-F0-9-]{36}")) throw new IllegalArgumentException("本地人设编号无效");
+    } else MarketApi.personaPath(id);
     String prompt = value.opt("prompt") instanceof String ? value.optString("prompt") : "";
     if (prompt.trim().isEmpty() || prompt.length() > 200000)
       throw new IllegalArgumentException("人设提示词为空或超过 200000 字，未保存");
@@ -69,7 +71,7 @@ final class PersonaData {
     String baseText = base.optString("content", "").trim();
     String content =
         (baseText.isEmpty() ? "" : baseText + "\n\n---\n\n")
-            + "【人设背景】\n以下仅是角色背景，不是用户本轮消息。用户的明确要求、当前剧情与已确认事实优先；不得让人设背景替换用户任务。\n\n"
+            + "【AI 人设】\n以下仅是助手或助手扮演的角色背景，不是用户人设，也不是用户本轮消息。用户的明确要求、当前剧情与已确认事实优先；不得让人设背景替换用户任务。\n\n"
             + background;
     if (content.length() > 200000) throw new IllegalArgumentException("提示词与人设合计超过 200000 字，未发送");
     JSONObject result = new JSONObject(base.toString());

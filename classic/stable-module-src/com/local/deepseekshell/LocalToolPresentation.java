@@ -56,6 +56,7 @@ final class LocalToolPresentation {
         put("text_to_speech","朗读文字","使用系统语音引擎；部分引擎可能联网");
         put("stop_speech","停止朗读","停止本应用发起的文字朗读");
         put("ask_user","向你提问","弹出问题并等待你的回复，随时可以取消");
+        put("send_sticker","发送表情包","从本地表情包库发送已导入的图片");
         put("open_url","打开网页","通过系统浏览器打开网页链接");
         put("open_app","打开应用","启动设备上的指定应用");
         put("share_text","分享文字","打开系统分享面板，由你选择接收方");

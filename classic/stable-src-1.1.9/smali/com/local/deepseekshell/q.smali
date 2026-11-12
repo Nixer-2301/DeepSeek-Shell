@@ -150,11 +150,6 @@
 # virtual methods
 .method public performClick()Z
     .locals 5
-    invoke-static {p0}, Lcom/local/deepseekshell/PromptMultiPicker;->show(Landroid/widget/Spinner;)Z
-    move-result v0
-    if-eqz v0, :default_prompt_picker
-    return v0
-    :default_prompt_picker
 
     .line 1
     invoke-virtual {p0}, Landroid/view/View;->isEnabled()Z

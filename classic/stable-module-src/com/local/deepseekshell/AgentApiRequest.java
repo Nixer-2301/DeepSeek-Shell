@@ -34,10 +34,12 @@ public final class AgentApiRequest {
         String requestedMode=config.optString("apiRequestMode","chat_completions");if(!"responses".equals(requestedMode)&&!"anthropic_messages".equals(requestedMode)){messages=new JSONArray(messages.toString());for(int i=0;i<messages.length();i++)messages.getJSONObject(i).remove("shell_provider_reasoning");}
         JSONObject base=(JSONObject)Class.forName("com.local.deepseekshell.OfflineApiRequest").getMethod("body",JSONObject.class,JSONArray.class,String.class).invoke(null,config,messages,call);
         String mode=config.optString("apiRequestMode","chat_completions");
+        base.put("model",ApiModelEndpoint.model(config.optString("endpoint"),base.optString("model")));
         // The regular API turn also needs provider-native message items. Returning the
         // Chat Completions-shaped messages here made Responses/Messages requests fail
         // with HTTP 422 before an Agent tool call was even started.
-        convertMessages(base,mode,messages);
+        if("responses".equals(mode))base.put("input",responses(messages,DeepSeekWebSearch.official(config)));
+        else convertMessages(base,mode,messages);
         deepSeekThinking(base,config,mode,call);
         if(call==null||!call.startsWith("api-agent-"))return base;
         boolean confirmation=call.contains("-confirm-");
@@ -57,8 +59,23 @@ public final class AgentApiRequest {
     }
     static JSONObject convertMessages(JSONObject base,String mode,JSONArray messages) throws Exception {
         if("responses".equals(mode))base.put("input",responses(messages));
-        else if("anthropic_messages".equals(mode))base.put("messages",anthropic(messages));
+        else if("anthropic_messages".equals(mode)){
+            base.put("messages",anthropic(messages));
+            String system=anthropicSystem(messages);
+            if(system.isEmpty())base.remove("system");else base.put("system",system);
+        }
         return base;
+    }
+    private static String anthropicSystem(JSONArray messages) throws Exception {
+        StringBuilder out=new StringBuilder();
+        for(int i=0;i<messages.length();i++){
+            JSONObject message=messages.getJSONObject(i);
+            if(!"system".equals(message.optString("role")))continue;
+            Object content=message.opt("content");if(!(content instanceof String))continue;
+            String value=((String)content).trim();if(value.isEmpty())continue;
+            if(out.length()>0)out.append("\n\n");out.append(value);
+        }
+        return out.toString();
     }
     private static void deepSeekThinking(JSONObject body,JSONObject config,String mode,String call) throws Exception {
         if(!DeepSeekWebSearch.official(config))return;
@@ -80,15 +97,30 @@ public final class AgentApiRequest {
         return body(config,LocalToolImages.materialize(activity,messages,mode),call);
     }
     static JSONArray responses(JSONArray messages) throws Exception {
+        return responses(messages,false);
+    }
+    static JSONArray responses(JSONArray messages,boolean deepSeekOfficial) throws Exception {
         JSONArray out=new JSONArray();
         for(int i=0;i<messages.length();i++){
             JSONObject message=messages.getJSONObject(i);String role=message.optString("role");
             if("tool".equals(role)){out.put(new JSONObject().put("type","function_call_output").put("call_id",message.getString("tool_call_id")).put("output",message.optString("content")));continue;}
-            JSONArray reasoning=message.optJSONArray("shell_provider_reasoning");if("assistant".equals(role)&&reasoning!=null)for(int j=0;j<reasoning.length();j++){JSONObject item=reasoning.optJSONObject(j);if(item!=null&&"reasoning".equals(item.optString("type")))out.put(new JSONObject(item.toString()));}
+            JSONArray reasoning=message.optJSONArray("shell_provider_reasoning");if("assistant".equals(role)&&reasoning!=null)for(int j=0;j<reasoning.length();j++){JSONObject item=reasoning.optJSONObject(j);if(item==null||!"reasoning".equals(item.optString("type")))continue;JSONObject replay=deepSeekOfficial?deepSeekReasoning(item):new JSONObject(item.toString());if(replay!=null)out.put(replay);}
             Object content=message.opt("content");
             if(content!=null&&content!=JSONObject.NULL&&(!(content instanceof String)||!((String)content).isEmpty()))out.put(new JSONObject().put("role",role).put("content",content));
             JSONArray calls=message.optJSONArray("tool_calls");if(calls!=null)for(int j=0;j<calls.length();j++){JSONObject tool=calls.getJSONObject(j),function=tool.getJSONObject("function");out.put(new JSONObject().put("type","function_call").put("call_id",tool.getString("id")).put("name",function.getString("name")).put("arguments",function.getString("arguments")));}
         }return out;
+    }
+    private static JSONObject deepSeekReasoning(JSONObject source) throws Exception {
+        JSONArray content=source.optJSONArray("content");if(content==null||content.length()==0)return null;
+        JSONArray safe=new JSONArray();
+        for(int i=0;i<content.length();i++){
+            JSONObject item=content.optJSONObject(i);if(item==null||!"reasoning_text".equals(item.optString("type")))continue;
+            Object text=item.opt("text");if(text instanceof String)safe.put(new JSONObject().put("type","reasoning_text").put("text",text));
+        }
+        if(safe.length()==0)return null;
+        JSONObject result=new JSONObject().put("type","reasoning");
+        String id=source.optString("id","");if(!id.isEmpty())result.put("id",id);
+        return result.put("content",safe);
     }
     static JSONArray anthropic(JSONArray messages) throws Exception {
         JSONArray out=new JSONArray();

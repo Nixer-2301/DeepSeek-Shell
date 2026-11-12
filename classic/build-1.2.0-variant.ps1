@@ -3,7 +3,8 @@ param(
     [string]$Channel = 'dev',
     [string]$OutputApk,
     [int]$VersionCode,
-    [string]$VersionName
+    [string]$VersionName,
+    [string]$LocalEmbeddingDir
 )
 
 $ErrorActionPreference = 'Stop'
@@ -15,11 +16,11 @@ $original = [IO.File]::ReadAllText($manifestPath)
 
 if ($Channel -eq 'dev') {
     if (-not $OutputApk) {
-        $OutputApk = Join-Path $root '..\build\.temp\DeepSeek-Shell-Free-v1.2.0-dev-4-v146.apk'
+        $OutputApk = Join-Path $root '..\build\.temp\DeepSeek-Shell-Free-v1.2.0-dev-5-v151.apk'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputApk) | Out-Null
     }
-    if (-not $VersionCode) { $VersionCode = 146 }
-    if (-not $VersionName) { $VersionName = '1.2.0-dev-4' }
+    if (-not $VersionCode) { $VersionCode = 151 }
+    if (-not $VersionName) { $VersionName = '1.2.0-dev-5' }
     $package = 'com.nixer.deepseekshell.dev'
     $label = 'DeepSeek Shell Free Dev'
 } else {
@@ -39,9 +40,10 @@ try {
     $manifest = [regex]::Replace($manifest, 'android:versionName="[^"]+"', 'android:versionName="' + $VersionName + '"', 1)
     $manifest = [regex]::Replace($manifest, 'android:label="[^"]+"', 'android:label="' + $label + '"', 1)
     [IO.File]::WriteAllText($manifestPath, $manifest, (New-Object Text.UTF8Encoding($false)))
-    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build-stable.ps1') `
-        -SourceDir $source -OutputApk $OutputApk -VersionCode $VersionCode `
-        -VersionName $VersionName -AppLabel $label
+    $buildArgs = @('-SourceDir', $source, '-OutputApk', $OutputApk, '-VersionCode', "$VersionCode", '-VersionName', $VersionName, '-AppLabel', $label)
+    if ($Channel -eq 'dev') { $buildArgs += '-IncludeLocalEmbedding' }
+    if ($LocalEmbeddingDir) { $buildArgs += @('-LocalEmbeddingDir', $LocalEmbeddingDir) }
+    & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build-stable.ps1') @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "variant build failed" }
 } finally {
     [IO.File]::WriteAllBytes($manifestPath, $originalBytes)

@@ -60,11 +60,29 @@ async function finalFailure(){
   return new Response(P.frame('ready',{request_message_id:3,response_message_id:4})+P.frame('delta',{v:{response:{message_id:4,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments('<tool_use>\n[skill:list]\n</tool_use>')}}})+P.frame('close',{}),{headers:{'Content-Type':'text/event-stream'}});
  }});
  a.config.data={schema:1,records:{},prompts:{},preinjections:{}};
- a.window.ShellSkills={prompt:async()=>'',list:async()=>{tools++;return '[]';}};
+ a.window.ShellSkills={prompt:async()=>'',list:async()=>{if(requests)tools++;return '[]';}};
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),a.context);
  const wire=await a.send('failure fixture');assert(!wire.includes('<tool_use>'));assert(wire.includes('工具处理未完成'));assert(wire.includes('INCOMPLETE'));
  const record=Object.values(a.saved.toolTraces)[0];assert.equal(record.phase,'failed');assert(!record.final);assert.equal(requests,2);assert.equal(tools,1);
  console.log('official agent: failed final answer leaves explicit incomplete reply, hides protocol and never retries tools');
+}
+async function singleOfficialReply(){
+ const backend=[{message_id:1,parent_id:null,role:'USER',status:'FINISHED',fragments:P.fragments('旧问题')},{message_id:2,parent_id:1,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments('旧回答')}],raw='<reply>你好。</reply><reply>再见。</reply>';
+ const a=environment(true,{fetch:async(input,init)=>{
+  const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init),url=new URL(req.url);
+  if(url.pathname==='/api/v0/chat/history_messages')return new Response(JSON.stringify(P.envelope({chat_session:{id:'fixture',current_message_id:backend.at(-1)?.message_id||null},chat_messages:backend})),{headers:{'Content-Type':'application/json'}});
+  if(url.pathname!=='/api/v0/chat/completion')return null;
+  const body=await req.json(),requestId=3,responseId=4;
+  backend.push({message_id:requestId,parent_id:body.parent_message_id,role:'USER',status:'FINISHED',fragments:P.fragments(body.prompt)},{message_id:responseId,parent_id:requestId,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments(raw)});
+  return new Response(P.frame('ready',{request_message_id:requestId,response_message_id:responseId})+P.frame('delta',{v:{response:{message_id:responseId,parent_id:requestId,role:'ASSISTANT',status:'WIP',fragments:P.fragments(raw)}}})+P.frame('delta',{p:'response/status',o:'SET',v:'FINISHED'})+P.frame('finish',{})+P.frame('close',{}),{headers:{'Content-Type':'text/event-stream'}});
+ }});
+ a.config.data={schema:1,records:{},prompts:{},preinjections:{}};a.window.ShellSkills={prompt:async()=>'',list:async()=>'[]'};
+ vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),a.context);
+ const wire=await a.send('轻松聊两句',2),projected=new P.OfficialReducer();new P.SseReader(e=>{const value=JSON.parse(e.data);if(Object.hasOwn(value,'v'))projected.apply(value);}).feed(wire);
+ assert.equal(P.messageText(projected.root.response),raw);assert.equal(projected.root.response.status,'FINISHED');
+ const history=await a.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}}));const messages=(await history.json()).data.biz_data.chat_messages;
+ assert.equal(P.messageText(messages.at(-1)),raw);assert.equal(messages.at(-1).shell_replies,undefined);
+ console.log('official reply projection: legacy reply tags remain one unchanged response live and after history reload');
 }
 async function unavailableRuntime(){
  let requests=0,tools=0;const raw='<tool_step>先核对设备状态。</tool_step>\n<tool_use>\n[skill:list]\n</tool_use>';
@@ -79,4 +97,4 @@ async function unavailableRuntime(){
  const projected=new P.OfficialReducer();new P.SseReader(e=>{const v=JSON.parse(e.data);if(Object.hasOwn(v,'v'))projected.apply(v);}).feed(wire);assert.equal(P.messageText(projected.root.response),'工具指令未执行：本机工具通道未就绪，指令已隐藏。');assert.equal(projected.root.response.status,'INCOMPLETE');
  console.log('official agent: missing runtime hides protocol, does not execute and returns explicit incomplete status');
 }
-main().then(()=>main(true)).then(incomplete).then(unreadableArchive).then(finalFailure).then(unavailableRuntime).catch(error=>{console.error(error);process.exitCode=1;});
+main().then(()=>main(true)).then(incomplete).then(unreadableArchive).then(finalFailure).then(singleOfficialReply).then(unavailableRuntime).catch(error=>{console.error(error);process.exitCode=1;});

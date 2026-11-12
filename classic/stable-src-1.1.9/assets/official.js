@@ -5,7 +5,8 @@
   window.__shellOfficial=true;
   const P=window.ShellProtocol,host=window.ShellHost,NativeXHR=window.XMLHttpRequest,nativeFetch=window.fetch.bind(window);
   let config,scope=null,archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}},writes=Promise.resolve(),saveTimer,preinjection,officialRuntime,persistenceError=false;
-  const running=new Map(),toolRuns=new Map(),toolControllers=new Map();let resumeHeaders=null,identityHeader=null,identityEpoch=0,identityPending=null;
+  const running=new Map(),toolRuns=new Map(),toolControllers=new Map();let resumeHeaders=null,identityHeader=null,identityEpoch=0,identityPending=null,skillDispatch=null;
+  const KEEPALIVE=': shell-keepalive\n\n',KEEPALIVE_MS=10000;
   // Observe the original runtime; never replace its auth or PoW modules.
   (window.rspackChunk_deepseek_chat ||= []).push([['shell-preinjection-runtime'],{},runtime=>{officialRuntime=runtime;}]);
   const ready=host.load().then(c=>{config=c&&typeof c==='object'?c:{};if(config.serverPromptsOnly||config.managedPromptsOnly){config.prompt='';config.promptDelivery='file-first';}if(!P.emptyLocalData(config.data)){if(config.data.schema!==1||!config.data.records||typeof config.data.records!=='object'||Array.isArray(config.data.records))throw Error('保留数据格式不兼容');archive=config.data;archive.prompts ||= {};}archive.preinjections||={};archive.memoryRevisions||={};archive.withdrawnRevisionsSent||={};preinjection=new P.Preinjection(archive.preinjections,persist,host.usage?event=>host.usage(event):null);return config;}).catch(error=>{persistenceError=true;config={};archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}};preinjection=new P.Preinjection(archive.preinjections,persist,null);host.notice?.('本机保留数据暂时无法读取，原数据未被覆盖；请重启应用后重试','warning');return config;});
@@ -29,7 +30,7 @@
   });}
   function privateHeaders(source){const h=new Headers();for(const [k,v]of new Headers(source||{}))if(k==='authorization'||k.startsWith('x-client-'))h.set(k,v);return h;}
   function clearPending(){document.getElementById('shell-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
-  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();resumeHeaders=null;clearPending();}scope=next;}
+  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();resumeHeaders=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;}
   async function ensureScope(headers,signal){
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader))return scope;
@@ -66,8 +67,43 @@
     const [name,answer]=module.Bx(solved.challengeResponse,path,text=>btoa(text));
     const result=privateHeaders(source);result.set(name,answer);return result;
   }
+  // Stable attachments (preset template, command instructions) are uploaded while idle and each
+  // upload is consumed at most once, so a send is identical to uploading at that moment.
+  const warmed=new Map(),WARM_TTL=1800000;let warming=null;
+  async function warmKey(name,text){const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(name+'|'+text));return scope+'|'+Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');}
+  async function takeWarm(name,text,headers,signal){
+    if(!scope)return null;const owner=scope,key=await warmKey(name,text),entry=warmed.get(key);if(!entry)return null;warmed.delete(key);
+    try{
+      const file=await bounded(entry.promise,signal,30000);if(owner!==scope||Date.now()-entry.at>WARM_TTL)return null;
+      if(Date.now()-entry.at>300000){const result=await business('/api/v0/file/fetch_files?file_ids='+encodeURIComponent(file.id),privateHeaders(headers),signal,undefined,'GET');if(result?.files?.find(f=>f.id===file.id)?.status!=='SUCCESS')return null;}
+      return file;
+    }catch{check(signal);return null;}
+  }
+  function prewarm(files){
+    if(!scope||!resumeHeaders||resumeHeaders.scope!==scope||!officialRuntime)return;
+    const owner=scope,headers=new Headers(resumeHeaders.headers);
+    for(const file of files){
+      if(!file?.name||typeof file.content!=='string'||!file.content.trim()||file.content.length>200000)continue;
+      warmKey(file.name,file.content).then(key=>{
+        if(owner!==scope||warmed.has(key)||warmed.size>=8)return;
+        const controller=new AbortController(),promise=uploadToolFile(new File([file.content],file.name,{type:'text/plain'}),headers,controller.signal);
+        warmed.set(key,{promise,controller,at:Date.now()});promise.catch(()=>{if(warmed.get(key)?.promise===promise)warmed.delete(key);});
+      }).catch(()=>{});
+    }
+  }
+  function warmNext(session){
+    if(warming)return;
+    warming=(async()=>{
+      const c=await ready;if(!scope||persistenceError||c.serverPromptsOnly||c.managedPromptsOnly)return;
+      const plan=await window.__shellOneShotPrompt?.state(c),files=[];
+      if((plan?.baseEnabled??c.promptEnabled??!!c.prompt)&&host.resolvePrompt){const resolved=await host.resolvePrompt();if(typeof resolved?.content==='string')files.push({name:P.seedFilename,content:resolved.content},...(Array.isArray(resolved.files)?resolved.files:[]));}
+      if(session&&typeof window.__shellSeedFiles==='function')files.push(...await window.__shellSeedFiles(scope+'|'+session));
+      else if(typeof window.__shellOfficialSkillPrompt==='function')files.push({name:'Shell-命令说明.txt',content:String(await window.__shellOfficialSkillPrompt()||'')});
+      prewarm(files);
+    })().catch(()=>{}).finally(()=>{warming=null;});
+  }
   async function uploadSeed(text,headers,signal,name=P.seedFilename){
-    return uploadToolFile(new File([text],name,{type:'text/plain'}),headers,signal);
+    return await takeWarm(name,text,headers,signal)||uploadToolFile(new File([text],name,{type:'text/plain'}),headers,signal);
   }
   async function uploadToolFile(blob,headers,signal){
     const name=blob.name;
@@ -75,19 +111,73 @@
     const form=new FormData();form.append('file',blob);
     const file=await business(path,authenticated,signal,form);
     if(typeof file?.id!=='string'||!file.id)throw Error('官网文件上传未确认，原消息未发送');
-    const deadline=Date.now()+180000;
+    const deadline=Date.now()+180000;let wait=120;
     for(;;){
       const result=await business('/api/v0/file/fetch_files?file_ids='+encodeURIComponent(file.id),privateHeaders(headers),signal,undefined,'GET');
       const found=result?.files?.find(f=>f.id===file.id);
       if(found?.status==='SUCCESS')return {id:file.id,file_name:name,status:'SUCCESS'};
       if(!found||!['PENDING','PARSING'].includes(found.status)||Date.now()>deadline)throw Error('官网预注入文件解析未成功，原消息未发送');
-      await bounded(new Promise(resolve=>setTimeout(resolve,500)),signal,1000);
+      await bounded(new Promise(resolve=>setTimeout(resolve,wait)),signal,1000);wait=Math.min(500,Math.round(wait*1.6));
     }
   }
   async function readHistory(sessionId,headers,signal){
     const data=await bounded(business('/api/v0/chat/history_messages?chat_session_id='+encodeURIComponent(sessionId),privateHeaders(headers),signal,undefined,'GET'),signal,20000);
     if(data?.chat_session?.id!==sessionId||!Array.isArray(data.chat_messages))throw Error('会话记录未确认，请刷新后重试');return data;
   }
+  window.__shellSkillSending=(key,id)=>skillDispatch?.record.key===key&&skillDispatch.item.id===id?'发送中…':'';
+  window.__shellSendSkillAttachment=async(key,id)=>{
+    await ready;
+    const r=Object.values(archive.toolTraces||{}).find(record=>record.key===key&&record.account===scope),item=r?.skillRequests?.find(item=>item.id===id);
+    if(!item){notify('Skill 请求已失效，请回到原对话');throw Error('Skill 请求已失效，请回到原对话');}
+    if(item.sent||skillDispatch)return;
+    const pending={record:r,item,controller:new AbortController(),queued:false,claimed:false};skillDispatch=pending;window.ShellToolsAgent?.register(r);
+    let editor,inserted=false;
+    const current=()=>{
+      check(pending.controller.signal);
+      if(scope!==r.account)throw Error('账号已切换');
+      if(decodeURIComponent(location.pathname.split('/a/chat/s/')[1]||'').replace(/\/$/,'')!==r.session)throw Error('请回到请求该 Skill 的对话再发送');
+      if(running.size||toolRuns.size)throw Error('请等待当前回复完成再发送 Skill');
+    };
+    const visible=el=>!!el?.isConnected&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0;
+    const setText=text=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,text);editor.dispatchEvent(new Event('input',{bubbles:true}));};
+    try{
+      current();if(!resumeHeaders||resumeHeaders.scope!==scope)throw Error('请先刷新页面，再发送 Skill');
+      editor=[...document.querySelectorAll('textarea')].reverse().find(el=>visible(el)&&!el.disabled&&!el.closest('[role="dialog"]'));
+      if(!editor)throw Error('未找到官网输入框，请刷新后重试');
+      if(editor.value!=='')throw Error('请先发送或清空输入框中的草稿，再发送 Skill');
+      const headers=new Headers(resumeHeaders.headers),catalog=JSON.parse(await window.ShellSkills.list()||'[]');current();
+      if(!catalog.some(skill=>skill.id===id))throw Error('该 Skill 已删除，请选择其他 Skill');
+      if(item.pending&&item.file){
+        const history=await readHistory(r.session,headers,pending.controller.signal);current();
+        if(history.chat_messages.some(message=>message.role==='USER'&&message.ref_file_ids?.includes(item.file.id))){item.sent=true;delete item.pending;await persist();return;}
+        delete item.pending;
+      }
+      if(!item.file){
+        const skill=JSON.parse(await window.ShellSkills.read(id,2)||'{}');current();
+        if(skill.ok!==true||typeof skill.content!=='string'||skill.truncated===true)throw Error(skill.error||'Skill 完整内容读取失败，未发送');
+        const name=String(skill.name||item.name||'Skill').replace(/[\\/:*?"<>|\x00-\x1f]/g,'_').slice(0,80).replace(/\.(?:txt|md)$/i,'')+'.md';
+        item.file=await bounded(uploadSeed(skill.content,headers,pending.controller.signal,name),pending.controller.signal,210000);current();await persist();
+      }
+      current();if(!visible(editor)||editor.value!=='')throw Error('输入框已改变，Skill 未发送；请保留草稿后重试');
+      const receipt=new Promise((resolve,reject)=>{pending.resolve=resolve;pending.reject=reject;});receipt.catch(()=>{});
+      setText('请参阅附件内容');inserted=true;
+      let button;
+      for(let attempt=0;attempt<30;attempt++){
+        await new Promise(resolve=>setTimeout(resolve,50));current();
+        if(editor.value!=='请参阅附件内容')throw Error('输入内容已改变，Skill 未发送');
+        for(let owner=editor,depth=0;owner&&depth<12;owner=owner.parentElement,depth++){
+          button=[...owner.querySelectorAll('button[type="submit"],[data-testid*="send" i],[aria-label*="发送"],[aria-label*="send" i],[role="button"].ds-button--primary.ds-button--circle')].find(el=>visible(el)&&!el.disabled&&el.getAttribute('aria-disabled')!=='true'&&!el.classList.contains('ds-button--disabled'));
+          if(button)break;
+        }
+        if(button)break;
+      }
+      if(!button)throw Error('官网发送按钮尚未就绪，请稍后重试');
+      pending.queued=true;button.click();await bounded(receipt,pending.controller.signal,30000);await persist();
+    }catch(error){
+      if(inserted&&!pending.claimed&&editor?.value==='请参阅附件内容')setText('');
+      notify(error.message||'Skill 附件发送失败，请重试');throw error;
+    }finally{if(skillDispatch===pending)skillDispatch=null;pending.controller.abort();window.ShellToolsAgent?.register(r);}
+  };
   async function recoverRecord(sessionId,record,headers,signal){
     const expectedScope=scope;await host.authorize?.();check(signal);if(scope!==expectedScope)throw Error('账号已切换');
     const history=await readHistory(sessionId,headers,signal);check(signal);if(scope!==expectedScope)throw Error('账号已切换');
@@ -130,17 +220,15 @@
   }
   function stop(body){try{const data=JSON.parse(body);for(const value of running.values())if(value.session===data.chat_session_id)value.controller.abort();toolControllers.get(scope+'|'+data.chat_session_id)?.abort();}catch{}}
   async function attachChangedCommands(data,binding,transport){
-    if(!scope||!host.localToolCatalog||!window.ShellSkills?.prompt)return;
-    const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具目录暂不可用，原消息未发送');
-    // No new attachment traffic when the user has not enabled local tools.
-    if(!catalog.tools?.some(tool=>tool.enabled))return;
-    const content=String(await window.ShellSkills.prompt()||'');if(!content.trim())throw Error('本地工具说明为空，原消息未发送');
+    if(!scope||!window.ShellSkills?.prompt)return;
+    if(!window.__shellOfficialSkillPrompt){if(!host.localToolCatalog)return;const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具目录暂不可用，原消息未发送');if(!catalog.tools?.some(tool=>tool.enabled))return;}
+    const content=String(await (window.__shellOfficialSkillPrompt?window.__shellOfficialSkillPrompt():window.ShellSkills.prompt())||'');if(!content.trim())throw Error('工具说明为空，原消息未发送');
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)),signature=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
     const key=scope+'|'+data.chat_session_id;archive.commandRevisions||={};
     if(archive.commandRevisions[key]===signature)return;
     // First-turn seed already contains the current commands; never upload them twice.
     if(!binding.seedKey){
-      if((data.ref_file_ids||[]).length>=5)throw Error('本地工具说明无法附加：本轮附件已达上限');
+      P.assertAttachmentCapacity(data.ref_file_ids||[],1,'本地工具说明');
       const file=await uploadSeed(content,transport.headers,transport.signal,'Shell-本地工具说明.txt');
       check(transport.signal);if(scope!==binding.scope)throw Error('账号已切换，原消息未发送');
       data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];binding.body=JSON.stringify(data);
@@ -152,7 +240,7 @@
     const key=scope+'|'+data.chat_session_id,snapshot=await window.__shellMemorySnapshot(key);
     const last=archive.memoryRevisions[key]??archive.preinjections[key]?.memoryRevision??0;
     if(snapshot.revision===last)return;
-    if((data.ref_file_ids||[]).length>=5)throw Error('记忆文件无法附加：本轮附件已达上限');
+    P.assertAttachmentCapacity(data.ref_file_ids||[],1,'记忆文件');
     const file=await uploadSeed(snapshot.content,transport.headers,transport.signal,snapshot.name);
     data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];
     binding.memoryRevision={key,revision:snapshot.revision};
@@ -170,24 +258,31 @@
     let hash=0x811c9dc5;for(let i=0;i<content.length;i++){hash^=content.charCodeAt(i);hash=Math.imul(hash,0x01000193);}
     const signature=(hash>>>0).toString(16)+':'+content.length,last=archive.withdrawnRevisionsSent[prefix]||'';
     if(signature===last)return;
-    if((data.ref_file_ids||[]).length>=5)throw Error('撤回原文无法附加：本轮附件已达上限');
+    P.assertAttachmentCapacity(data.ref_file_ids||[],1,'撤回原文');
     const file=await uploadSeed(content,transport.headers,transport.signal,'Shell-撤回原文.txt');
     data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];binding.withdrawnRevision={key:prefix,signature};binding.body=JSON.stringify(data);
   }
   async function prepare(url,body,transport={}){
+    const pendingSkill=skillDispatch?.queued?skillDispatch:null;
     const c=await ready;
     if(!isChat(url)||typeof body!=='string')return {body};
     if(host.authorize)await host.authorize();
     let data;try{data=body?JSON.parse(body):{};}catch{return {body};}
+    P.assertAttachmentCapacity(data.ref_file_ids||[],0,'本条消息');
     if(url.pathname==='/api/v0/chat/resume_stream'&&!data.chat_session_id)
       data.chat_session_id=url.searchParams.get('chat_session_id');
     if(typeof data.chat_session_id!=='string')return {body};
-    const persona=typeof host.personaState==='function'?await host.personaState():null;
     const turnPlan=await window.__shellOneShotPrompt?.state(c);
-    const promptEnabled=(turnPlan?.baseEnabled??c.promptEnabled??!!c.prompt)||persona?.enabled===true;
+    const promptEnabled=turnPlan?.baseEnabled??c.promptEnabled??!!c.prompt;
     if(new Headers(transport.headers||{}).has('authorization'))await ensureScope(transport.headers,transport.signal);
+    if(scope&&new Headers(transport.headers||{}).has('authorization'))resumeHeaders={scope,headers:privateHeaders(transport.headers)};
     if(scope)await window.ShellConversationMemory?.register(scope+'|'+data.chat_session_id,undefined,'official');
     const binding={body,session:data.chat_session_id,scope,operation:url.pathname};
+    if(pendingSkill&&data.prompt==='请参阅附件内容'){
+      check(pendingSkill.controller.signal);
+      if(pendingSkill.record.account!==scope||pendingSkill.record.session!==binding.session)throw Error('账号或对话已改变，Skill 未发送');
+      binding.skillCandidate=pendingSkill;
+    }
     if(window.ShellToolsAgent&&scope){
       const pending=toolRuns.get(scope+'|'+data.chat_session_id);if(pending)await bounded(pending,transport.signal,60000);
       if(scope!==binding.scope)throw Error('账号状态已改变，未发送');
@@ -206,10 +301,11 @@
       // that made the prompt appear in the official DeepSeek transcript even
       // though Shell hides it locally.  Deliver it as a normal text
       // attachment instead, matching the first-turn file-first path.
-      if((data.ref_file_ids||[]).length>=5)throw Error('持久化提示词无法附加：本轮附件已达上限');
-      const promptFile=await uploadSeed(resolved.content,transport.headers,transport.signal,P.seedFilename);
+      P.assertAttachmentCapacity(data.ref_file_ids||[],1,'持久化提示词');
+      for(const extra of resolved.files||[])if(!extra?.name||typeof extra.content!=='string'||!extra.content.trim())throw Error('预注入附件读取失败，原消息未发送');
+      const [promptFile,...extraFiles]=await Promise.all([{name:P.seedFilename,content:resolved.content},...(resolved.files||[])].map(file=>uploadSeed(file.content,transport.headers,transport.signal,file.name)));
       if(!promptFile?.id)throw Error('持久化提示词附件未准备好，未发送');
-      data.ref_file_ids=[...(data.ref_file_ids||[]),promptFile.id];
+      data.ref_file_ids=[...(data.ref_file_ids||[]),promptFile.id,...extraFiles.map(file=>file.id)];
       binding.body=JSON.stringify(data);
       return finishPrepare(data,binding,transport,turnPlan);
     }
@@ -256,20 +352,25 @@
   }
   async function finishPrepare(data,binding,transport,plan){
     if(binding.operation!=='/api/v0/chat/completion'||typeof data.prompt!=='string')return binding;
+    if(binding.skillCandidate){
+      if(data.ref_file_ids?.length)throw Error('请先发送或移除输入框中的其他附件，再发送 Skill');
+      const pending=binding.skillCandidate;check(pending.controller.signal);if(pending.claimed)throw Error('Skill 正在发送，请勿重复发送');pending.claimed=true;
+      data.ref_file_ids=[pending.item.file.id];pending.item.pending=true;binding.skillDelivery=pending;
+      await persist();
+    }
     const turns=window.__shellOneShotPrompt;
     try{
       binding.turn=await turns?.begin(plan||{},scope+'|'+binding.session);
-      for(const extra of binding.turn?.files||[]){
-        if((data.ref_file_ids||[]).length>=5)throw Error('本次提示词无法附加：本轮附件已达上限');
-        const file=await uploadSeed(extra.content,transport.headers,transport.signal,extra.name);
-        data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];
-      }
+      const turnFiles=binding.turn?.files||[];P.assertAttachmentCapacity(data.ref_file_ids||[],turnFiles.length,'本次提示词');
+      // Each attach step appends its own ID synchronously after its upload, so running them together loses nothing.
+      const steps=await Promise.allSettled([Promise.all(turnFiles.map(extra=>uploadSeed(extra.content,transport.headers,transport.signal,extra.name))),attachChangedCommands(data,binding,transport),attachChangedMemory(data,binding,transport),attachWithdrawn(data,binding,transport)]);
+      const failed=steps.find(step=>step.status==='rejected');if(failed)throw failed.reason;
+      data.ref_file_ids=[...(data.ref_file_ids||[]),...steps[0].value.map(file=>file.id)];P.assertAttachmentCapacity(data.ref_file_ids,0,'本条消息');
       binding.body=JSON.stringify(data);
-      await attachChangedCommands(data,binding,transport);await attachChangedMemory(data,binding,transport);await attachWithdrawn(data,binding,transport);
       if(binding.seedKey){archive.preinjections[binding.seedKey].userFiles=[...(data.ref_file_ids||[])];await persist();}
       const release=binding.release;
       binding.release=()=>{release?.();turns?.release(binding.turn);};
-    }catch(error){turns?.release(binding.turn);binding.release?.();throw error;}
+    }catch(error){binding.skillDelivery?.reject(error);turns?.release(binding.turn);binding.release?.();throw error;}
     return binding;
   }
   const projectedPath=url=>url&&/^\/api\/v0\/(chat\/history_messages|chat_session\/(fetch_page|get|create|update|update_title))$/.test(url.pathname);
@@ -277,11 +378,13 @@
   function refreshToolView(session){window.ShellToolsAgent?.setView(session,Object.values(archive.toolTraces||{}).filter(r=>r.account===scope&&r.session===session).map(r=>({message_id:r.messageId,shell_tools:r})),scope+'|'+session);}
   function toolProjection(session,messages,meta){
     const agent=window.ShellToolsAgent,hidden=new Set(),parents=new Map(),finals=new Map(),handled=new Set();
-    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session){handled.add(r.messageId);if(agent&&(r.final||r.phase==='failed'))finals.set(r.messageId,agent.displayText(r));for(const id of r.hiddenIds||[]){hidden.add(id);parents.set(id,r.messageId);}}
+    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session){handled.add(r.messageId);if(agent&&(r.final||r.phase==='failed'||r.skillRequests))finals.set(r.messageId,agent.displayText(r));for(const id of r.hiddenIds||[]){hidden.add(id);parents.set(id,r.messageId);}}
     if(meta&&hidden.has(meta.current_message_id))meta.current_message_id=parents.get(meta.current_message_id);
     const shown=messages.filter(m=>!hidden.has(m.message_id)).map(m=>{
       const copy=P.copy(m);if(parents.has(copy.parent_id))copy.parent_id=parents.get(copy.parent_id);
-      if(copy.role==='ASSISTANT')for(const f of copy.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!agent&&handled.has(copy.message_id));
+      if(copy.role==='ASSISTANT'&&!finals.has(copy.message_id)){
+        for(const f of copy.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!agent&&handled.has(copy.message_id));
+      }
       if(finals.has(copy.message_id))copy.fragments=[...(copy.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(finals.get(copy.message_id)).filter(f=>f.type==='RESPONSE')];
       return copy;
     });refreshToolView(session);return shown;
@@ -294,8 +397,9 @@
     if(toolRuns.has(runKey))return Promise.resolve(null);
     const parsed=P.ToolProtocol.parse(raw),r=agent.record(binding.session,messageId,raw,parsed.calls);r.account=scope;r.hiddenIds=[];archive.toolTraces[key]=r;refreshToolView(binding.session);
     const controller=new AbortController();toolControllers.set(runKey,controller);
-    const abort=()=>controller.abort();binding.toolSignal?.addEventListener('abort',abort,{once:true});if(binding.toolSignal?.aborted)abort();
-    const progress=host.toolRunStart?.(()=>controller.abort());
+    // Only stop_stream, account/scope changes and pagehide cancel tools. The renderer may drop or
+    // resume its transport (watchdog, background, visibility) while tools are legitimately running.
+    const progress=parsed.calls.some(call=>call.function.name==='skill_read')?null:host.toolRunStart?.(()=>controller.abort());
     const work=(async()=>{
       let reader;
       try{
@@ -310,30 +414,37 @@
           origin.message_id=user.message_id;origin.content=P.messageText(user);origin.attachment_ids=[...(user.ref_file_ids||[])];
         }
         P.ToolProtocol.continuation(origin);r.origin=origin;await persist();
-        let currentRaw=raw,parent=messageId,finalOnly=false,stepOnly=0;const ids=new Set();
+        let currentRaw=raw,parent=messageId,finalOnly=false,stepOnly=0,rounds=0,overLimit=0;const ids=new Set(),limit=P.ToolProtocol.maxRounds;
         r.calls=[];
         for(let round=0;;round++){
         check(controller.signal);const part=P.ToolProtocol.parse(currentRaw);if(part.error||part.pending)throw Error(part.error||'协议标签未闭合，未执行');agent.addSteps(r,part,round);
-        // The website transport supports one tool batch only.  A response after
-        // that batch is the final confirmation turn: accept a clean final answer
-        // (including <final_answer>), but never execute a second tool batch.
-        if(round>0&&part.calls.length)throw Error('官网模式只支持一轮工具调用，最终确认阶段未给出最终回答');
-        if(round>0&&part.hasProtocol&&!part.hasFinal)throw Error('官网模式最终确认阶段未给出最终回答');
         if(part.hasFinal){if(!part.final)throw Error('工具后的最终回答为空');r.ack=part.final;r.final=part.final;r.head=parent;r.phase='done';break;}
         let calls=P.copy(part.calls);if(calls.length>5)throw Error('单轮最多调用 5 个工具');if(calls.length&&finalOnly)throw Error('操作失败或被拒绝后未继续执行工具');
+        // A user-confirmed Skill request is still a tool round and must obey the same cap.
+        if(calls.some(call=>call.function.name==='skill_read')&&rounds<limit){
+          if(calls.some(call=>call.function.name!=='skill_read'))throw Error('请单独请求 Skill 附件，不与其他工具混用');
+          const catalog=JSON.parse(await window.ShellSkills.list()||'[]');check(controller.signal);if(scope!==r.account)throw Error('账号已切换');
+          const requested=[];
+          for(const call of calls){const args=JSON.parse(call.function.arguments||'{}'),item=catalog.find(item=>item.id===args.id);if(!item)throw Error('请求的 Skill 已删除或编号无效');if(!requested.some(value=>value.id===item.id))requested.push({id:item.id,name:item.name,sent:false});}
+          r.calls.push(...calls);r.skillRequests=requested;r.head=parent;r.phase='awaiting-skill';break;
+        }
         if(!calls.length&&!part.hasProtocol){if(!currentRaw.trim())throw Error('工具后的回答为空');r.ack=currentRaw;r.final=currentRaw;r.head=parent;r.phase='done';break;}
         if(!calls.length&&++stepOnly>1)throw Error('模型连续只返回步骤，未给出工具或最终回答');if(calls.length)stepOnly=0;
         for(let i=0;i<calls.length;i++){const call=calls[i];if(call.id?.startsWith('shell-call-'))call.id='official-'+messageId+'-'+round+'-'+i;if(ids.has(call.id)||!call.id)throw Error('工具 ID 无效或重复');ids.add(call.id);}
         const batch=agent.record(binding.session,messageId,currentRaw,calls);batch.origin=origin;r.calls.push(...calls);
-        if(calls.length){await progress?.update('executing',calls.map(c=>c.function.name));await agent.execute(batch,scope+'|'+binding.session,controller.signal,persist,r);}
+        if(calls.length&&rounds>=limit){
+          // The model ignored the round limit: report the calls as not executed and ask once more for the answer.
+          if(++overLimit>1)throw Error('已达本次 '+limit+' 轮工具调用上限，模型仍在调用工具');
+          batch.results=calls.map((call,index)=>({index,name:call.function.name,ok:false,error:'已达本条消息 '+limit+' 轮工具调用上限，本次未执行；请直接回答，未完成的部分请用户下一轮继续'}));batch.phase='results';
+        }else if(calls.length){rounds++;r.round=rounds;await progress?.update('executing',calls.map(c=>c.function.name));await agent.execute(batch,scope+'|'+binding.session,controller.signal,persist,r);}
         check(controller.signal);if(scope!==r.account)throw Error('账号已切换');r.phase='confirming';await persist();agent.register(r);
         const files=[];for(const result of batch.results){const id=result.ok&&result.result?.screenshot?.image_id;if(!id)continue;if(!host.toolImage)throw Error('截图附件通道未就绪');const image=await host.toolImage(id);check(controller.signal);const bytes=Uint8Array.from(atob(image.base64),c=>c.charCodeAt(0));files.push(await uploadToolFile(new File([bytes],image.name||'工具截图.jpg',{type:image.mime||'image/jpeg'}),binding.toolHeaders,controller.signal));}
         await progress?.update('thinking');
         const path='/api/v0/chat/completion',headers=await proof(path,binding.toolHeaders,controller.signal);
         headers.set('content-type','application/json');
-        finalOnly=finalOnly||batch.results.some(v=>!v.ok);
-        const instruction=P.ToolProtocol.continuation(r.origin,batch.results,{finalOnly,repair:!calls.length});
-        const payload={...binding.toolPayload,chat_session_id:binding.session,parent_message_id:parent,prompt:instruction,ref_file_ids:files.map(f=>f.id),search_enabled:false,thinking_enabled:false};delete payload.client_stream_id;
+        finalOnly=finalOnly||P.ToolProtocol.halts(batch.results);
+        const instruction=P.ToolProtocol.continuation(r.origin,batch.results,{finalOnly:finalOnly||overLimit>0,repair:!calls.length,round:rounds});
+        const payload={...binding.toolPayload,chat_session_id:binding.session,parent_message_id:parent,prompt:instruction,ref_file_ids:files.map(f=>f.id),search_enabled:false,thinking_enabled:!!binding.toolPayload.thinking_enabled};delete payload.client_stream_id;
         let nextId=null;
         const reducer=new P.OfficialReducer(),parser=new P.SseReader(event=>{
           const value=JSON.parse(event.data);
@@ -355,7 +466,7 @@
         currentRaw=answer;parent=nextId;r.head=nextId;await persist();
         }
       }catch(error){r.phase='failed';r.error=error.message||'工具结果未确认，未自动重试';}
-      finally{binding.toolSignal?.removeEventListener('abort',abort);if(reader)await reader.cancel().catch(()=>{});await persist().catch(()=>{});agent.register(r);toolControllers.delete(runKey);await progress?.finish();}
+      finally{if(reader)await reader.cancel().catch(()=>{});await persist().catch(()=>{});agent.register(r);toolControllers.delete(runKey);await progress?.finish();}
       return r;
     })();toolRuns.set(runKey,work);work.finally(()=>toolRuns.delete(runKey));return work;
   }
@@ -379,10 +490,10 @@
         // lookup. The same credential is not an account switch.
         if(identityPending&&identityPending.authorization!==currentHeader)return text;
         if(!identityPending&&(scope!==next||identityHeader!==currentHeader))identityEpoch++;
-        identityHeader=currentHeader;setScope(next);
+        const fresh=scope!==next;identityHeader=currentHeader;setScope(next);if(fresh&&next)setTimeout(()=>warmNext(null),1500);
       }
       if(scope&&headers&&new Headers(headers).has('authorization'))resumeHeaders={scope,headers:privateHeaders(headers)};
-      if(scope&&url.pathname==='/api/v0/chat_session/create'&&business?.chat_session?.id)refreshToolView(business.chat_session.id);
+      if(scope&&url.pathname==='/api/v0/chat_session/create'&&business?.chat_session?.id){refreshToolView(business.chat_session.id);warmNext(business.chat_session.id);}
       if(url.pathname==='/api/v0/chat/history_messages'&&scope&&business?.chat_session&&Array.isArray(business.chat_messages)){
         const id=business.chat_session.id;
         window.ShellConversationMemory?.register(scope+'|'+id,business.chat_session.title||'官网对话 '+id.slice(0,8),'official').catch(()=>{});
@@ -459,7 +570,7 @@
     const reader=new P.SseReader(e=>{
       let data;try{data=JSON.parse(e.data);}catch{output+=(e.event==='message'?'':'event: '+e.event+'\n')+'data: '+e.data+'\n\n';return;}
       const ended=!finalized&&(e.event==='finish'||e.event==='close');if(ended)finalized=true;
-      if(e.event==='ready'){messageId=data.response_message_id;binding.toolRequestId=data.request_message_id;if(binding.toolOrigin)binding.toolOrigin.message_id=data.request_message_id;if(binding.seedKey){const record=archive.preinjections[binding.seedKey];record.userRequestId=data.request_message_id;record.userResponseId=data.response_message_id;save();}}
+      if(e.event==='ready'){messageId=data.response_message_id;binding.toolRequestId=data.request_message_id;if(binding.toolOrigin)binding.toolOrigin.message_id=data.request_message_id;if(binding.skillDelivery&&Number.isSafeInteger(data.request_message_id)){const pending=binding.skillDelivery;pending.item.sent=true;delete pending.item.pending;pending.resolve();save();window.ShellToolsAgent?.register(pending.record);}if(binding.seedKey){const record=archive.preinjections[binding.seedKey];record.userRequestId=data.request_message_id;record.userResponseId=data.response_message_id;save();}}
       if(e.event==='title'&&binding.scope===scope&&sessionRecord(binding.session))data.content=P.initializationTitle(sessionRecord(binding.session));
       if(ended){
         if(binding.commandRevision&&binding.scope===scope&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){archive.commandRevisions||={};archive.commandRevisions[binding.commandRevision.key]=binding.commandRevision.signature;persist().catch(()=>notify('工具说明状态保存失败，下轮会重新附加说明'));}
@@ -468,6 +579,7 @@
         if(binding.memoryRevision){archive.memoryRevisions[binding.memoryRevision.key]=binding.memoryRevision.revision;persist().catch(()=>notify('记忆版本保存失败，下轮会重送记忆'));}
         if(binding.withdrawnRevision){archive.withdrawnRevisionsSent[binding.withdrawnRevision.key]=binding.withdrawnRevision.signature;persist().catch(()=>notify('撤回原文状态保存失败，下轮会重送'));}
         if(window.ShellToolsAgent&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'}))toolWork=officialToolTurn(binding,messageId,P.messageText(reducer.root.response))||null;
+        if(binding.scope===scope&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'}))Promise.resolve(toolWork).catch(()=>{}).finally(()=>setTimeout(()=>warmNext(null),0));
         else setTimeout(()=>window.__shellSkillHandle?.(P.messageText(reducer.root.response),'official:'+binding.session+':'+messageId),250);
       }
       if(ended&&binding.seedKey&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){preinjection.complete(binding.seedKey).then(()=>notify('预设已发送',true),()=>notify('保存状态失败，请核对历史'));}
@@ -493,15 +605,17 @@
     return {feed(text){reader.feed(text);const out=output;output='';return out;},get waiting(){return !!toolWork;},complete(){
       return completion||=(async()=>{
         if(!toolWork){
-          const raw=P.messageText(reducer.root.response),parsed=P.ToolProtocol.parse(raw);if(!(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)))return '';
+          const raw=P.messageText(reducer.root.response),parsed=P.ToolProtocol.parse(raw);
+          if(!(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)))return '';
           const shown=P.ToolProtocol.display(raw,false);return P.frame('delta',{p:'response/fragments',o:'SET',v:[...(reducer.root.response?.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(shown).filter(f=>f.type==='RESPONSE')]})+P.frame('toast',{type:'error',content:'工具指令未执行；工具通道未就绪或本次请求未授权'} )+P.frame('delta',{p:'response/status',o:'SET',v:'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
         }
         const r=await toolWork;let out='';
         if(binding.scope!==scope)return P.frame('delta',{p:'response/status',o:'SET',v:'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
         const shown=r?window.ShellToolsAgent.displayText(r):P.ToolProtocol.display(P.messageText(reducer.root.response),false);
         if(shown)out+=P.frame('delta',{p:'response/fragments',o:'SET',v:[...(reducer.root.response?.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(shown).filter(f=>f.type==='RESPONSE')]});
-        if(!r?.final)out+=P.frame('toast',{type:'error',content:'工具处理未完成，请点 > 查看记录；未自动重试'});
-        return out+P.frame('delta',{p:'response/status',o:'SET',v:r?.final?'FINISHED':'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
+        const completed=!!r?.final||r?.phase==='awaiting-skill';
+        if(!completed)out+=P.frame('toast',{type:'error',content:'工具处理未完成，请点 > 查看记录；未自动重试'});
+        return out+P.frame('delta',{p:'response/status',o:'SET',v:completed?'FINISHED':'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
       })();
     }};
   }
@@ -526,11 +640,12 @@
     // GET resume requests carry their identifiers in the URL. Supplying even
     // an empty body makes Request throw before it can reach the official site.
     const options=['GET','HEAD'].includes(request.method)?{headers}:{body:binding.body,headers};
-    let response;try{check(request.signal);response=await nativeFetch(new Request(request,options));}catch(error){binding.release?.();throw error;}
+    let response;try{check(request.signal);response=await nativeFetch(new Request(request,options));}catch(error){binding.skillDelivery?.reject(error);binding.release?.();throw error;}
     if(binding.release&&response.body){const read=response.body.getReader();response=new Response(new ReadableStream({async pull(controller){try{const p=await read.read();if(p.done){binding.release();controller.close();}else controller.enqueue(p.value);}catch(error){binding.release();controller.error(error);}},cancel(){binding.release();return read.cancel();}}),{status:response.status,statusText:response.statusText,headers:response.headers});}else binding.release?.();
-    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))return response;
+    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));return response;}
     const parser=capture(binding),decoder=new TextDecoder(),encoder=new TextEncoder();
-    const stream=response.body.pipeThrough(new TransformStream({transform(chunk,controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode(chunk,{stream:true}))));},async flush(controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode())));controller.enqueue(encoder.encode(await parser.complete()));}}));
+    // Tool rounds produce no model bytes for a while; SSE comments keep the renderer's idle watchdog alive.
+    const stream=response.body.pipeThrough(new TransformStream({transform(chunk,controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode(chunk,{stream:true}))));},async flush(controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode())));const keepalive=parser.waiting?setInterval(()=>{try{controller.enqueue(encoder.encode(KEEPALIVE));}catch{}},KEEPALIVE_MS):null;try{controller.enqueue(encoder.encode(await parser.complete()));}finally{if(keepalive)clearInterval(keepalive);}}}));
     return new Response(stream,{status:response.status,statusText:response.statusText,headers:responseHeaders(response.headers)});
   };
   class EnhancedXHR extends EventTarget{
@@ -540,15 +655,17 @@
         if((type==='readystatechange'||type==='progress'||type==='load')&&this.readyState>=3)this.process();
         if(this.real.readyState===4&&this.parser?.waiting&&['readystatechange','progress','load','loadend'].includes(type)){
           this.readyState=3;
-          if(!this.deferred){this.deferred=true;const epoch=this.epoch;this.parser.complete().then(tail=>{
-            if(epoch!==this.epoch)return;this.output+=tail;
+          if(!this.deferred){this.deferred=true;const epoch=this.epoch;
             const fire=t=>{const e=t==='progress'?new ProgressEvent(t,{loaded:this.output.length,lengthComputable:false}):new Event(t);this.dispatchEvent(e);this['on'+t]?.(e);};
+            clearInterval(this.keepalive);this.keepalive=setInterval(()=>{if(epoch!==this.epoch||!this.deferred){clearInterval(this.keepalive);return;}this.output+=KEEPALIVE;fire('readystatechange');fire('progress');},KEEPALIVE_MS);
+            this.parser.complete().then(tail=>{
+            clearInterval(this.keepalive);if(epoch!==this.epoch)return;this.output+=tail;
             fire('readystatechange');fire('progress');this.readyState=4;fire('readystatechange');fire('load');fire('loadend');this.binding?.release?.();
-          }).catch(()=>{if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;for(const t of ['readystatechange','error','loadend']){const e=new Event(t);this.dispatchEvent(e);this['on'+t]?.(e);}this.binding?.release?.();});}
+          }).catch(()=>{clearInterval(this.keepalive);if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;for(const t of ['readystatechange','error','loadend']){const e=new Event(t);this.dispatchEvent(e);this['on'+t]?.(e);}this.binding?.release?.();});}
           return;
         }
         const event=type==='progress'?new ProgressEvent(type,{loaded:e.loaded,total:e.total,lengthComputable:e.lengthComputable}):new Event(type);
-        if(['loadend','error','abort','timeout'].includes(type))this.binding?.release?.();
+        if(['loadend','error','abort','timeout'].includes(type)){if(!this.binding?.skillDelivery?.item.sent)this.binding?.skillDelivery?.reject(Error('Skill 消息未确认，请核对历史后重试'));this.binding?.release?.();}
         this.dispatchEvent(event);if(typeof this['on'+type]==='function')this['on'+type](event);
       });
     }
@@ -581,6 +698,6 @@
   }
   for(const [k,v] of Object.entries({UNSENT:0,OPENED:1,HEADERS_RECEIVED:2,LOADING:3,DONE:4})){EnhancedXHR[k]=v;EnhancedXHR.prototype[k]=v;}
   window.XMLHttpRequest=EnhancedXHR;
-  window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
+  window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
   ready.catch(()=>notify('增强设置读取失败，未覆盖本机数据；聊天增强暂不可用'));
 })();

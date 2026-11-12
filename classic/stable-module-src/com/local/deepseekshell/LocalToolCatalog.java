@@ -88,6 +88,8 @@ public final class LocalToolCatalog {
         add("tts","stop_speech","停止本应用的朗读",true);
         group("ask","询问用户");
         add("ask","ask_user","弹窗询问用户并等待回答；取消时返回取消，不能替用户作答",false,"question:string");
+        group("stickers","本地表情包");
+        add("stickers","send_sticker","从用户导入的本地表情包库中发送一张图片到当前聊天；只能使用清单中的ID",false,"sticker_id:string");
         group("intents","应用与系统入口");
         add("intents","open_url","用系统浏览器打开 HTTP/HTTPS 地址",true,"url:string");
         add("intents","open_app","启动指定包名应用",true,"package:string");

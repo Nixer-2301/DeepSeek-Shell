@@ -45,6 +45,24 @@ public class DeepSeekThinkingTest {
             assertFalse(body.has("reasoning_effort"));
         }
     }
+    @Test public void deepSeekResponsesDoesNotReplayUnsupportedReasoningFields() throws Exception {
+        JSONObject reasoning=new JSONObject().put("type","reasoning").put("id","reasoning-fixture")
+                .put("summary",new JSONArray().put(new JSONObject().put("type","summary_text").put("text","unsupported")))
+                .put("encrypted_content","opaque-fixture")
+                .put("content",new JSONArray().put(new JSONObject().put("type","reasoning_text").put("text","supported reasoning")));
+        JSONObject empty=new JSONObject().put("type","reasoning").put("id","empty-fixture")
+                .put("summary",new JSONArray()).put("encrypted_content","opaque-empty");
+        JSONArray history=new JSONArray().put(new JSONObject().put("role","assistant").put("content","plan")
+                .put("shell_provider_reasoning",new JSONArray().put(empty).put(reasoning)));
+        JSONObject body=AgentApiRequest.body(config("responses"),history,"api-none-plain-1");
+        JSONArray input=body.getJSONArray("input");
+        assertEquals("reasoning",input.getJSONObject(0).getString("type"));
+        assertEquals("reasoning-fixture",input.getJSONObject(0).getString("id"));
+        assertFalse(input.getJSONObject(0).has("summary"));
+        assertFalse(input.getJSONObject(0).has("encrypted_content"));
+        assertEquals("supported reasoning",input.getJSONObject(0).getJSONArray("content").getJSONObject(0).getString("text"));
+        assertEquals("assistant",input.getJSONObject(1).getString("role"));
+    }
     @Test public void unrelatedProvidersKeepTheirExistingRequestContract() throws Exception {
         JSONObject config=config("chat_completions").put("endpoint","https://example.com/v1");
         JSONObject body=AgentApiRequest.body(config,messages(),"api-agent-none-plain-1");

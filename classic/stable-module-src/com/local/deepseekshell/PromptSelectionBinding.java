@@ -17,7 +17,6 @@ public final class PromptSelectionBinding {
                           RadioButton local, JSONObject draft) {
     watch(builtin, false, enabled, local, draft);
     watch(preset, true, enabled, local, draft);
-    PromptMultiPicker.bind(builtin, enabled, local, draft);
   }
   private static void watch(Spinner spinner, boolean isLocal, Switch enabled,
                              RadioButton local, JSONObject draft) {
