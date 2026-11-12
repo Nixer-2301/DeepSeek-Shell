@@ -11,24 +11,6 @@
 .method public static add(Lcom/local/deepseekshell/MainActivity;Landroid/widget/LinearLayout;Lorg/json/JSONObject;)V
     .locals 6
 
-    new-instance v0, Landroid/widget/Button;
-    invoke-direct {v0, p0}, Landroid/widget/Button;-><init>(Landroid/content/Context;)V
-    const-string v1, "\u4e0b\u4e00\u6b21\u56de\u7b54\uff1a\u7406\u6e05\u601d\u7ef4"
-    invoke-virtual {v0, v1}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
-    const-string v1, "\u53ea\u5bf9\u4e0b\u4e00\u6b21\u6210\u529f\u56de\u7b54\u8fdb\u884c\u540e\u53f0\u601d\u7ef4\u6821\u51c6"
-    invoke-virtual {v0, v1}, Landroid/view/View;->setContentDescription(Ljava/lang/CharSequence;)V
-    new-instance v1, Lcom/local/deepseekshell/OfflineOneShotClick;
-    invoke-direct {v1, p0}, Lcom/local/deepseekshell/OfflineOneShotClick;-><init>(Lcom/local/deepseekshell/MainActivity;)V
-    invoke-virtual {v0, v1}, Landroid/view/View;->setOnClickListener(Landroid/view/View$OnClickListener;)V
-    new-instance v1, Landroid/widget/LinearLayout$LayoutParams;
-    const/4 v2, -0x1
-    const/4 v3, -0x2
-    invoke-direct {v1, v2, v3}, Landroid/widget/LinearLayout$LayoutParams;-><init>(II)V
-    const/4 v4, 0x6
-    invoke-virtual {p0, v4}, Lcom/local/deepseekshell/MainActivity;->P1(I)I
-    move-result v4
-    invoke-virtual {v1, v4, v4, v4, v4}, Landroid/view/ViewGroup$MarginLayoutParams;->setMargins(IIII)V
-    invoke-virtual {p1, v0, v1}, Landroid/view/ViewGroup;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
 
     new-instance v0, Landroid/widget/TextView;
     invoke-direct {v0, p0}, Landroid/widget/TextView;-><init>(Landroid/content/Context;)V

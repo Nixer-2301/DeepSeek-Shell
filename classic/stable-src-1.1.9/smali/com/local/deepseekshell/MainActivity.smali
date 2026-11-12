@@ -22712,27 +22712,6 @@
     return-void
 .end method
 
-.method public U4()V
-    .locals 4
-    iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->embedded:Lcom/local/deepseekshell/e0;
-    const/4 v1, 0x0
-    if-eqz v0, :webview
-    new-instance v2, Lorg/json/JSONObject;
-    invoke-direct {v2}, Lorg/json/JSONObject;-><init>()V
-    const-string v3, "one-shot-arm"
-    invoke-virtual {v0, v3, v2, v1}, Lcom/local/deepseekshell/e0;->O(Ljava/lang/String;Lorg/json/JSONObject;Landroid/webkit/ValueCallback;)V
-    return-void
-    :webview
-    iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->web:Landroid/webkit/WebView;
-    if-eqz v0, :missing
-    const-string v2, "window.__shellArmOneShot?.()"
-    invoke-virtual {v0, v2, v1}, Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
-    return-void
-    :missing
-    const-string v0, "\u9875\u9762\u5c1a\u672a\u5c31\u7eea\uff0c\u8bf7\u7a0d\u540e\u91cd\u8bd5"
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->J4(Ljava/lang/String;)V
-    return-void
-.end method
 
 .method public V4()V
     .locals 4
@@ -23757,7 +23736,7 @@
 
     .line 161
     .line 162
-    invoke-static {p2, p3}, Lcom/local/deepseekshell/AttachmentPicker;->parseResult(ILandroid/content/Intent;)[Landroid/net/Uri;
+    invoke-static {v4, p2, p3}, Lcom/local/deepseekshell/AttachmentPicker;->parseResult(Landroid/app/Activity;ILandroid/content/Intent;)[Landroid/net/Uri;
 
     .line 163
     .line 164
@@ -28485,77 +28464,6 @@
     .line 701
     .line 702
     .line 703
-    new-instance v2, Landroid/widget/Button;
-
-    .line 704
-    .line 705
-    invoke-direct {v2, v1}, Landroid/widget/Button;-><init>(Landroid/content/Context;)V
-
-    .line 706
-    .line 707
-    .line 708
-    const-string v3, "\u9ad8\u7ea7\u8bbe\u7f6e"
-
-    .line 709
-    .line 710
-    invoke-virtual {v2, v3}, Landroid/widget/TextView;->setText(Ljava/lang/CharSequence;)V
-
-    .line 711
-    .line 712
-    .line 713
-    const v3, -0xbfa032
-
-    .line 714
-    .line 715
-    .line 716
-    invoke-virtual {v2, v3}, Landroid/widget/TextView;->setTextColor(I)V
-
-    .line 717
-    .line 718
-    .line 719
-    new-instance v3, Lwa0;
-
-    .line 720
-    .line 721
-    invoke-direct {v3, v1, v0, v9}, Lwa0;-><init>(Lcom/local/deepseekshell/MainActivity;Ljava/lang/Object;I)V
-
-    .line 722
-    .line 723
-    .line 724
-    invoke-virtual {v2, v3}, Landroid/view/View;->setOnClickListener(Landroid/view/View$OnClickListener;)V
-
-    .line 725
-    .line 726
-    .line 727
-    new-instance v3, Landroid/widget/LinearLayout$LayoutParams;
-
-    .line 728
-    .line 729
-    const/16 v5, 0x30
-
-    .line 730
-    .line 731
-    invoke-virtual {v1, v5}, Lcom/local/deepseekshell/MainActivity;->P1(I)I
-
-    .line 732
-    .line 733
-    .line 734
-    move-result v5
-
-    .line 735
-    const/4 v8, -0x1
-
-    .line 736
-    invoke-direct {v3, v8, v5}, Landroid/widget/LinearLayout$LayoutParams;-><init>(II)V
-
-    .line 737
-    .line 738
-    .line 739
-    invoke-virtual {v10, v2, v3}, Landroid/view/ViewGroup;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
-
-    .line 740
-    .line 741
-    .line 742
     new-instance v2, Landroid/widget/ScrollView;
 
     .line 743
@@ -28685,7 +28593,7 @@
 
     .line 804
     .line 805
-    move v15, v8
+    const/4 v15, -0x1
 
     .line 806
     move-wide/from16 v7, v26

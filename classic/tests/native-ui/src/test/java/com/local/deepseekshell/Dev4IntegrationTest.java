@@ -14,6 +14,7 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class) @Config(manifest=Config.NONE,sdk=28)
 public class Dev4IntegrationTest {
  public static class BeautyOwner extends Activity {boolean opened;public void Q4(){opened=true;}}
+ public static class BackgroundOwner extends Activity {public boolean foreground=false;@Override public boolean hasWindowFocus(){return false;}}
  @Test public void beautyEntryIsReachableAndClosesOuterDraftWithoutSaving() throws Exception {
   BeautyOwner a=Robolectric.buildActivity(BeautyOwner.class).setup().get();LinearLayout body=new LinearLayout(a);Button palette=new Button(a);palette.setText("气泡配色");body.addView(palette);AlertDialog dialog=new AlertDialog.Builder(a).setView(body).create();dialog.show();BeautyAssets.attach(a,dialog);assertEquals("No fourth-level beauty entry",1,body.getChildCount());BeautyAssets.open(a);assertTrue(a.opened);dialog.dismiss();a.finish();
  }
@@ -44,13 +45,24 @@ public class Dev4IntegrationTest {
   JSONObject thinking=new JSONObject().put("type","thinking").put("thinking","provider supplied context").put("signature","provider-signature");
   JSONObject m=new JSONObject().put("role","assistant").put("content","plan").put("shell_provider_reasoning",new JSONArray().put(reasoning).put(thinking));JSONArray source=new JSONArray().put(m);
   JSONArray responses=AgentApiRequest.responses(source);assertEquals("opaque-fixture",responses.getJSONObject(0).getString("encrypted_content"));
+  JSONArray deepSeekResponses=AgentApiRequest.responses(source,true);assertEquals("assistant",deepSeekResponses.getJSONObject(0).getString("role"));assertFalse(deepSeekResponses.toString().contains("opaque-fixture"));
   JSONArray blocks=AgentApiRequest.anthropic(source).getJSONObject(0).getJSONArray("content");assertEquals("provider-signature",blocks.getJSONObject(0).getString("signature"));assertEquals("text",blocks.getJSONObject(1).getString("type"));
  }
- @Test public void pickerCancelDoesNotMutateAndWritingOptionHasSeparateMultiSelectBadge() throws Exception {
-  Activity a=Robolectric.buildActivity(Activity.class).setup().get();Spinner spinner=new Spinner(a);spinner.setAdapter(new ArrayAdapter<String>(a,android.R.layout.simple_spinner_item,new String[]{"空","新一代破甲提示词","模型文笔提升"}));Switch enabled=new Switch(a);RadioButton local=new RadioButton(a);JSONObject draft=new JSONObject().put("promptWritingEnabled",false);PromptMultiPicker.bind(spinner,enabled,local,draft);assertTrue(PromptMultiPicker.show(spinner));AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();assertNotNull(dialog);dialog.getButton(AlertDialog.BUTTON_NEGATIVE).performClick();assertEquals(1,draft.length());assertFalse(draft.getBoolean("promptWritingEnabled"));assertFalse(enabled.isChecked());a.finish();
- }
- @Test public void qualityRestoreRetainsOriginalWritingSelection() throws Exception {
-  JSONObject original=new JSONObject().put("promptEnabled",true).put("promptSource","server").put("promptId",BuiltinPromptResources.ID).put("promptWritingEnabled",true).put("promptWritingToken","original-writing");JSONObject next=new JSONObject(original.toString()).put("promptId",PromptTurnState.QUALITY).put("promptWritingEnabled",false);PromptTurnState.prepareSave(original,next);assertTrue(PromptTurnState.restore(next,next.getJSONObject(PromptTurnState.TICKET).getString("token")));assertTrue(next.getBoolean("promptWritingEnabled"));assertEquals("original-writing",next.getString("promptWritingToken"));
+ @Test public void beautyModeIsSharedAcrossRendererOriginsThroughNativeSettings() throws Exception {
+  Activity writer=Robolectric.buildActivity(Activity.class).setup().get(),reader=Robolectric.buildActivity(Activity.class).setup().get();
+  writer.getSharedPreferences("shell_beauty_settings",0).edit().clear().commit();
+  try {
+   LocalToolsTest.Reply saved=new LocalToolsTest.Reply();
+   assertTrue(SkillBridge.handleMessage(writer,new JSONObject().put("id","beauty-set").put("action","beauty-mode-set").put("mode","claude").put("bubbleColors",new JSONObject().put("user","#AABBCD")),saved));
+   assertEquals("claude",saved.result.getString("mode"));
+   LocalToolsTest.Reply loaded=new LocalToolsTest.Reply();
+   assertTrue(SkillBridge.handleMessage(reader,new JSONObject().put("id","beauty-get").put("action","beauty-mode"),loaded));
+   assertEquals("claude",loaded.result.getString("mode"));
+   assertTrue(loaded.result.getBoolean("configured"));assertEquals("#aabbcd",loaded.result.getJSONObject("bubbleColors").getString("user"));
+   LocalToolsTest.Reply cleared=new LocalToolsTest.Reply();
+   assertTrue(SkillBridge.handleMessage(writer,new JSONObject().put("id","beauty-clear").put("action","beauty-mode-set").put("mode","").put("bubbleColors",new JSONObject()),cleared));
+   assertTrue(cleared.result.getBoolean("configured"));assertEquals("",cleared.result.getString("mode"));assertEquals(0,cleared.result.getJSONObject("bubbleColors").length());
+  } finally { writer.getSharedPreferences("shell_beauty_settings",0).edit().clear().commit();writer.finish();reader.finish(); }
  }
  @Test public void screenMutationsRequestObservationButReadOnlyToolsDoNot() {
   for(String name:new String[]{"device_tap","device_swipe","device_input_text","open_app","device_keyevent"})assertTrue(LocalToolBridge.needsScreenshot(name));assertFalse(LocalToolBridge.needsScreenshot("device_info"));assertFalse(LocalToolBridge.needsScreenshot("file_read"));
@@ -68,6 +80,16 @@ public class Dev4IntegrationTest {
    ToolRunService.Run r=toolRuns().get(id);assertEquals("工具调用失败：fixture HTTP 503",r.text);runMessage(a,"tool-run-update",id,null,"thinking");assertEquals("工具调用失败：fixture HTTP 503",r.text);
    org.robolectric.shadows.ShadowService shadow=org.robolectric.shadow.api.Shadow.extract(service.get());assertEquals(r.text,shadow.getLastForegroundNotification().extras.getCharSequence(Notification.EXTRA_TEXT).toString());
    r.background=true;runMessage(a,"tool-run-finish",id,null,null);assertFalse(ToolRunService.active(a));org.robolectric.shadows.ShadowNotificationManager nm=org.robolectric.shadow.api.Shadow.extract(a.getSystemService(NotificationManager.class));Notification completed=nm.getNotification(ToolRunService.NOTICE+1);assertNotNull(completed);assertEquals("工具调用失败：fixture HTTP 503",completed.extras.getCharSequence(Notification.EXTRA_TEXT).toString());
+  } finally {ToolRunService.dispose(a);((org.robolectric.shadows.ShadowLooper)org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper())).idle();service.destroy();a.finish();}
+ }
+ @Test public void successfulBackgroundToolShowsNotificationWithoutStealingForeground() throws Exception {
+  BackgroundOwner a=Robolectric.buildActivity(BackgroundOwner.class).setup().get();launcher(a);org.robolectric.android.controller.ServiceController<ToolRunService> service=Robolectric.buildService(ToolRunService.class).create();String id="tool-run-start-fixture";
+  try {
+   runMessage(a,"tool-run-start",null,null,null);ToolRunService.Run run=toolRuns().get(id);assertNotNull(run);assertTrue(run.background);
+   runMessage(a,"tool-run-finish",id,null,null);assertFalse(ToolRunService.active(a));
+   assertNull(((org.robolectric.shadows.ShadowActivity)org.robolectric.shadow.api.Shadow.extract(a)).getNextStartedActivity());
+   org.robolectric.shadows.ShadowNotificationManager nm=org.robolectric.shadow.api.Shadow.extract(a.getSystemService(NotificationManager.class));
+   Notification completed=nm.getNotification(ToolRunService.NOTICE+1);assertNotNull(completed);assertEquals("点击返回查看回答与执行记录",completed.extras.getCharSequence(Notification.EXTRA_TEXT).toString());
   } finally {ToolRunService.dispose(a);((org.robolectric.shadows.ShadowLooper)org.robolectric.shadow.api.Shadow.extract(Looper.getMainLooper())).idle();service.destroy();a.finish();}
  }
  @Test public void toolRunErrorCannotCrossOwnersOrRecreateFinishedRun() throws Exception {

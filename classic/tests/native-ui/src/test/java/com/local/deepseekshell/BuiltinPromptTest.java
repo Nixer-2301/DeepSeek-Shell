@@ -54,10 +54,9 @@ public class BuiltinPromptTest {
       .put(new JSONObject().put("id",BuiltinPromptResources.ID).put("title",BuiltinPromptResources.TITLE))
       .put(new JSONObject().put("id",removed).put("title","quality")));
     JSONObject merged=BuiltinPromptResources.overlayCatalog(base,patch);
-    assertEquals(3,merged.getJSONArray("prompts").length());
-    assertEquals("changed title",merged.getJSONArray("prompts").getJSONObject(0).getString("title"));
-    assertEquals(BuiltinPromptResources.WRITING,merged.getJSONArray("prompts").getJSONObject(1).getString("id"));
-    assertEquals(added,merged.getJSONArray("prompts").getJSONObject(2).getString("id"));
+    assertEquals(2,merged.getJSONArray("prompts").length());
+    assertEquals(BuiltinPromptResources.TITLE,merged.getJSONArray("prompts").getJSONObject(0).getString("title"));
+    assertEquals(added,merged.getJSONArray("prompts").getJSONObject(1).getString("id"));
     assertEquals(BuiltinPromptResources.TITLE,base.getJSONArray("prompts").getJSONObject(0).getString("title"));
     assertFalse(BuiltinPromptResources.available(patch,removed));assertTrue(BuiltinPromptResources.available(patch,added));
     assertFalse(BuiltinPromptResources.available(null,added));
@@ -75,10 +74,9 @@ public class BuiltinPromptTest {
     c.put("promptEnabled",true).put("promptSource","local-preset");BuiltinPromptResources.applySelection(null,c);assertTrue(c.getBoolean("promptEnabled"));
   }
   @Test public void aboutContainsOnlyRequestedReleaseNotesAndSource() throws Exception {
-    String about=AboutContent.text();assertFalse(about.contains("标准大模型宪法"));assertTrue(about.contains("1.2.0-dev-4"));
-    String notes=about.substring(about.indexOf("v1.2.0更新内容\n"),about.indexOf("使用说明\n")).trim();
+    String about=AboutContent.text();assertFalse(about.contains("标准大模型宪法"));assertTrue(about.contains("1.2.0-dev-5"));assertTrue(about.contains("内部版本 150"));
     String requested=new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("../../../update.txt")),java.nio.charset.StandardCharsets.UTF_8).replace("\r\n","\n").replace("\uFEFF", "").trim();
-    assertEquals(requested,notes);
+    assertTrue("About must preserve the owner-provided release notes",about.contains(requested));
     assertFalse(about.contains("更新记录"));assertFalse(about.contains("1.1.9-fix-6"));
   }
   @Test public void absentOrUnsignedPatchNeverOverridesBundledResource() throws Exception {

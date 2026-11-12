@@ -32,11 +32,16 @@ final class FloatingSettings {
         entry(owner,parent,"外观与背景","背景与颜色",size,()->{if(appearance!=null)appearance.performClick();});
         entry(owner,parent,"API 与内核","连接、模型与上下文",size,()->{if(api!=null)api.performClick();});
         entry(owner,parent,"关于","版本、更新与数据管理",size,()->openAbout(owner));
-        parent.setContentDescription("设置目录，六个入口");update(owner,parent);animate(parent,true);
+        entry(owner,parent,"捐赠名单","感谢支持 DeepSeek Shell 的用户",size,()->openDonors(owner));
+        parent.setContentDescription("设置目录，七个入口");update(owner,parent);animate(parent,true);
     }
     private static void openAbout(Activity owner){
         dismiss(owner);
         ShellPage.show(owner,"关于",AboutContent.view(owner));
+    }
+    private static void openDonors(Activity owner){
+        dismiss(owner);
+        ShellPage.show(owner,"捐赠名单",ContributorContent.view(owner));
     }
     private static void openBeauty(Activity owner,LinearLayout parent,int size){
         List<View> home=new ArrayList<>();for(int i=0;i<parent.getChildCount();i++)home.add(parent.getChildAt(i));parent.removeAllViews();

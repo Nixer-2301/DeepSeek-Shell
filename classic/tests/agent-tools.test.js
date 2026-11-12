@@ -22,10 +22,10 @@ async function integration(){
  a.window.ShellMemory={snapshot:async()=>JSON.stringify({revision:0,text:'# 记忆'}),search:async()=>JSON.stringify({ok:true,items:[{id:'recall-1',text:'已存的当前偏好'}]}),addScoped:async raw=>{const request=JSON.parse(raw),item={...request,text:request.value,id:'memory-1'};memories.push(item);return JSON.stringify({ok:true,item});}};
  a.host.stream=(call,messages,callback)=>{
   requests.push({call,messages:P.copy(messages)});queueMicrotask(()=>{
-   if(call.includes('-local-')||call.includes('-confirm-')){emit(callback,{choices:[{delta:{content:'已保存红茶偏好；本机技能列表如下：Fixture。'}}]});done(callback);return;}
+   if(call.includes('-local-')||call.includes('-confirm-')){emit(callback,{choices:[{delta:{content:'已保存红茶偏好。\n\n---\n\n本机技能列表如下：Fixture。'},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:12,total_tokens:32}});done(callback);return;}
    primary++;
    if(primary===1)emit(callback,{choices:[{delta:{content:'好的。',tool_calls:[{index:0,id:'c1',type:'function',function:{name:'memory_add',arguments:'{"value":"喜欢红茶"}'}},{index:1,id:'c2',type:'function',function:{name:'skill_list',arguments:'{}'}}]},finish_reason:'tool_calls'}]});
-   else emit(callback,{choices:[{delta:{content:'后续正常回答'}}]});
+   else emit(callback,{choices:[{delta:{content:'后续正常回答'},finish_reason:'stop'}],usage:{prompt_tokens:20,completion_tokens:12,total_tokens:32}});
    done(callback);
   });
  };
@@ -34,11 +34,12 @@ async function integration(){
  assert.equal(memories.length,1);assert.equal(memories[0].scope,'conversation');assert.equal(memories[0].conversation,'api|'+a.s.id);
  assert.equal(requests.length,2);assert(requests[1].messages.at(-1).content.includes('完整回答用户'));assert(wire.includes('已保存红茶偏好'));
  const answer=a.saved.sessions[a.s.id].messages.at(-1);assert.equal(answer.shell_tools.phase,'done');assert.equal(answer.shell_tools.results.length,2);assert.equal(answer.tool_exchange.filter(m=>m.role==='tool').length,2);
- assert.equal(P.messageText(answer),answer.shell_tools.final);assert.equal(answer.shell_tools.final,'已保存红茶偏好；本机技能列表如下：Fixture。');
+ assert.equal(P.messageText(answer),answer.shell_tools.final);assert.equal(answer.shell_tools.final,'已保存红茶偏好。\n\n---\n\n本机技能列表如下：Fixture。');assert.equal(answer.shell_replies,undefined);assert.equal(answer.shell_tools.replies,undefined);
+ assert(!requests[1].messages.some(m=>m.role==='system'&&m.content.includes('<reply>')),'the agent prompt must not request multiple replies');
  const history=await a.window.fetch(new Request('http://localhost/api/v0/chat/history_messages?chat_session_id='+a.s.id));
  assert.equal(P.messageText((await history.json()).data.biz_data.chat_messages.at(-1)),answer.shell_tools.final);
  const resume=await a.window.fetch(new Request('http://localhost/api/v0/chat/resume_stream?chat_session_id='+a.s.id+'&response_message_id='+answer.message_id));
- assert((await resume.text()).includes(answer.shell_tools.final));assert.equal(requests.length,2,'history/resume must not repeat tools or final answer calls');
+ const resumeProjection=new P.OfficialReducer();new P.SseReader(e=>{const value=JSON.parse(e.data);if(Object.hasOwn(value,'v'))resumeProjection.apply(value);}).feed(await resume.text());assert.equal(P.messageText(resumeProjection.root.response),answer.shell_tools.final);assert.equal(requests.length,2,'history/resume must not repeat tools or final answer calls');
  await a.send('下一条普通问题',answer.message_id);assert.equal(memories.length,1);assert(requests[2].messages.some(m=>m.role==='tool'&&m.tool_call_id==='c1'));assert.equal(requests[2].messages.at(-1).content,'下一条普通问题');
  a.config.promptEnabled=true;a.config.promptEveryMessage=true;
  await a.send('持续附带提示词',a.saved.sessions[a.s.id].current_message_id);

@@ -188,9 +188,7 @@
     invoke-virtual {p1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
     move-result v1
     if-eqz v1, :check_anthropic_url
-    const-string p1, "/chat/completions$"
-    const-string v0, "/responses"
-    invoke-virtual {p0, p1, v0}, Ljava/lang/String;->replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    invoke-static {p0}, Lcom/local/deepseekshell/ApiModelEndpoint;->responses(Ljava/lang/String;)Ljava/lang/String;
     move-result-object p0
     return-object p0
     :check_anthropic_url

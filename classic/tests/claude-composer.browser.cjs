@@ -3,7 +3,7 @@ const assert=require('node:assert/strict'),fs=require('node:fs/promises'),path=r
 const beauty=require('./beauty-messages.browser.cjs');
 const inventory=[
  'Original thinking/search controls: default, Claude and ChatGPT; on/off and search consent',
- 'Claude: icon-only tools, original textarea, compact and editing layouts in both themes',
+ 'Claude: compact icons, expanded tool labels, short placeholder, original textarea and editing layouts in both themes',
  'Animated layout between endpoints, keyboard viewport restore, long draft and 320px width',
  'Supplied Sans/Serif load, send/stop, retained draft and mode cleanup, reduced motion',
  'Unavailable search remains visible and disabled without issuing a search request'
@@ -24,13 +24,14 @@ async function theme(page,dark){
 async function bounds(page){return page.locator('[data-shell-claude-composer]').evaluate(box=>({
  expanded:box.hasAttribute('data-shell-claude-expanded'),padding:parseFloat(getComputedStyle(box).paddingBottom),
  box:box.getBoundingClientRect().toJSON(),input:box.querySelector('textarea').getBoundingClientRect().toJSON(),
- tools:[...box.querySelectorAll('.ds-toggle-button')].map(el=>({rect:el.getBoundingClientRect().toJSON(),label:el.getAttribute('aria-label'),text:getComputedStyle(el.querySelector('span')).display})),
+  tools:[...box.querySelectorAll('.ds-toggle-button')].map(el=>({rect:el.getBoundingClientRect().toJSON(),label:el.getAttribute('aria-label'),text:getComputedStyle(el.querySelector('span')).display,expandedLabel:el.getAttribute('data-shell-claude-tool-label'),labelOpacity:getComputedStyle(el,'::after').opacity})),
  send:box.querySelector('.ds-button--primary').getBoundingClientRect().toJSON(),
  same:window.qaEditor===box.querySelector('textarea'),overflow:document.documentElement.scrollWidth>innerWidth
 }));}
 function fits(state){
  assert(!state.overflow);assert(state.same);assert.equal(state.tools.length,2);
- for(const tool of state.tools){assert(tool.label);assert.equal(tool.text,'none');assert(tool.rect.left>=state.box.left&&tool.rect.right<=state.box.right);}
+ for(const tool of state.tools){assert(tool.label);assert.equal(tool.text,'none');assert(['深度思考','网络搜索'].includes(tool.expandedLabel));assert.equal(tool.labelOpacity,state.expanded?'1':'0');assert(tool.rect.left>=state.box.left&&tool.rect.right<=state.box.right);}
+ assert(state.tools[1].rect.right<=state.send.left-36,'expanded tool labels must leave room for attachments and send');
  assert(state.send.right<=state.box.right&&state.send.bottom<=state.box.bottom);
  assert(state.input.left>=state.box.left&&state.input.right<=state.box.right);
  if(!state.expanded){assert(state.input.left>=state.tools[1].rect.right);assert(state.input.right<=state.send.left);}
@@ -50,6 +51,7 @@ module.exports={inventory,run:async(page,out)=>{
   await theme(page,dark);await choose(page,'Claude 风格');
   assert(await page.evaluate(()=>qaTools.every(el=>el.isConnected&&el.closest('[data-shell-claude-composer]'))));
   let compact=await bounds(page);fits(compact);assert(!compact.expanded);
+  assert.equal(await page.locator('textarea').getAttribute('placeholder'),'输入内容');
   await page.screenshot({path:path.join(out,`claude-${dark?'dark':'light'}-compact.png`),scale:'css'});
   await page.locator('textarea').click();await page.waitForFunction(()=>document.querySelector('[data-shell-claude-expanded]'));
   await page.waitForTimeout(45);const middle=await bounds(page);

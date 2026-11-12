@@ -26,12 +26,12 @@ async function run(mode,data,shouldSave){
   assert.equal(model?.think_feature,true,'API renderer must keep its original thinking control');
   assert.equal(model?.search_feature,true,'API renderer must keep its original search control; the capability guard handles unavailable connections');
   assert(model?.file_feature,'API renderer treats file_feature as the upload capability gate');
-  assert.equal(model.file_feature.max_input_file_count,1500,'API renderer must expose the requested per-message attachment count');
+  assert.equal(model.file_feature.max_input_file_count,Number.MAX_SAFE_INTEGER,'API renderer must not impose an attachment count cap');
   assert.equal(model.file_feature.max_upload_file_size,0x6400000,'keep the renderer 100 MiB fallback upload-size limit');
   assert.equal(model.file_feature.token_limit,61440,'keep the renderer default token limit when enabling file support');
   assert.equal(model.file_feature.token_limit_with_thinking,61440,'keep the renderer default thinking token limit when enabling file support');
   const rendererFileLimit=model?.file_feature?{maxCount:model.file_feature.max_input_file_count,maxSizeMB:model.file_feature.max_upload_file_size/1024/1024}:{maxCount:50,maxSizeMB:0x6400000/1024/1024};
-  assert.equal(rendererFileLimit.maxCount,1500,'renderer must not silently fall back to 50 attachments');
+  assert.equal(rendererFileLimit.maxCount,Number.MAX_SAFE_INTEGER,'renderer must not silently fall back to 50 attachments');
   const modelConfig=models.find(item=>item.model_type==='default');
   assert.equal(modelConfig.regenerate_quota,Number.MAX_SAFE_INTEGER,'API renderer regeneration quota must not impose a practical cap');
   assert.equal(modelConfig.edit_quota,Number.MAX_SAFE_INTEGER,'API renderer edit quota must not impose a practical cap');
@@ -62,6 +62,6 @@ async function main(){
   for(const value of [null,{}, {schema:1}, {schema:1,sessions:{}}, {schema:1,records:{}}])await run(mode,value,true);
   for(const value of [{schema:99},{unknown:'preserve this'},{schema:1,sessions:[]},'bad'])await run(mode,value,false);
  }
- console.log('API adapter contract: empty stores, model quotas and 1500-attachment renderer settings validated');
+ console.log('API adapter contract: empty stores, unrestricted model quotas and attachment count settings validated');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

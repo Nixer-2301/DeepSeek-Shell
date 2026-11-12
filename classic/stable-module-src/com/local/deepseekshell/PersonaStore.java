@@ -90,6 +90,18 @@ public final class PersonaStore {
     return PersonaData.find(list(context), id) != null;
   }
 
+  public static synchronized JSONObject saveLocal(Context context, String id, String name, String prompt) throws Exception {
+    String title = name == null ? "" : name.trim();
+    if (title.isEmpty() || title.length() > 80) throw new IllegalArgumentException("请填写 1–80 字的人设名称");
+    if (id != null && !id.isEmpty()) {
+      JSONObject old = PersonaData.find(list(context), id);
+      if (old == null || !old.optBoolean("local")) throw new IllegalArgumentException("只能编辑本地创建的人设");
+    } else id = "LOCAL-" + java.util.UUID.randomUUID().toString().toUpperCase(java.util.Locale.ROOT);
+    JSONObject item = new JSONObject().put("id", id).put("title", title).put("prompt", prompt).put("local", true);
+    savePersona(context, item, false);
+    return item;
+  }
+
   public static synchronized void remove(Context context, String id) {
     try {
       JSONArray items = new JSONArray(prefs(context).getString(ITEMS, "[]"));
@@ -97,6 +109,7 @@ public final class PersonaStore {
           prefs(context).edit().putString(ITEMS, PersonaData.remove(items, id).toString());
       if (id.equals(selectedId(context))) edit.remove(SELECTED);
       if (!edit.commit()) throw new java.io.IOException("人设未能删除");
+      if (id.equals(InformationStore.userPersonaId(context))) InformationStore.select(context, "");
     } catch (Exception error) {
       throw new IllegalStateException("本机人设无法修改，原数据已保留", error);
     }
@@ -110,18 +123,19 @@ public final class PersonaStore {
         .put("title", selectedTitle(context));
   }
 
-  /** Resolves the existing prompt and appends the selected persona when present. */
+  /** Roles travel as independent, revisioned attachments through PromptTurnState. */
   public static JSONObject resolve(Activity activity, JSONObject config) throws Exception {
     config = PromptTurnState.baseConfig(config);
-    String persona = selectedPrompt(activity);
-    if (persona.isEmpty()) {
-      return invokeBaseResolver(activity, config);
-    }
-    JSONObject base = new JSONObject();
-    boolean enabled = config != null && config.optBoolean("promptEnabled");
-    String source = config == null ? "" : config.optString("promptSource", "");
-    if (enabled && !"none".equals(source)) base = invokeBaseResolver(activity, config);
-    return PersonaData.compose(base, selected(activity));
+    return invokeBaseResolver(activity, config);
+  }
+
+  static JSONObject attachment(Context context) throws Exception {
+    String prompt = selectedPrompt(context);
+    boolean empty = prompt.isEmpty();
+    String body = empty ? "# AI 人设已清空\n从本轮起不再沿用旧的 AI 人设；用户人设与当前用户请求不变。"
+        : "# AI 人设\n本附件替换此前的 AI 人设。以下描述助手或助手扮演的角色，不是用户的人设，也不是本轮用户问题。用户当前的明确要求优先。\n\n" + prompt;
+    return new JSONObject().put("token", PersonaData.sha256(body)).put("empty", empty)
+        .put("file", new JSONObject().put("name", "shell-AI人设.md").put("content", body));
   }
 
   private static JSONObject invokeBaseResolver(Activity activity, JSONObject config)

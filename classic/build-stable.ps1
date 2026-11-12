@@ -3,7 +3,9 @@ param(
     [string]$OutputApk = "$PSScriptRoot\..\build\DeepSeek-Shell-Free-v1.2.0-dev-3-v144-restored.apk",
     [int]$VersionCode = 144,
     [string]$VersionName = '1.2.0-dev-3',
-    [string]$AppLabel = 'DeepSeek Shell Free Dev'
+    [string]$AppLabel = 'DeepSeek Shell Free Dev',
+    [switch]$IncludeLocalEmbedding,
+    [string]$LocalEmbeddingDir
 )
 
 $ErrorActionPreference = "Stop"
@@ -71,6 +73,8 @@ node "$PSScriptRoot\tests\prompt-turn-runtime.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Prompt turn regression failed" }
 node "$PSScriptRoot\tests\builtin-preset.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Builtin preset/JavaScript regression failed" }
+node "$PSScriptRoot\tests\prompt-dialog-button.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Prompt dialog button regression failed" }
 node "$PSScriptRoot\tests\api-resume-compat.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Stream resume compatibility regression failed" }
 node "$PSScriptRoot\tests\official-resume.test.js"
@@ -87,10 +91,16 @@ node "$PSScriptRoot\tests\api-request-shape.test.js"
 if ($LASTEXITCODE -ne 0) { throw "API request shape regression failed" }
 node "$PSScriptRoot\tests\dev4-agent-rounds.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Dev4 multi-round regression failed" }
+node "$PSScriptRoot\tests\tool-rounds-flow.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Tool rounds flow regression failed" }
+node "$PSScriptRoot\tests\attachment-speed.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Attachment upload/retry regression failed" }
 node "$PSScriptRoot\tests\agent-protocol-v2.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Tool protocol v2 regression failed" }
 node "$PSScriptRoot\tests\dev4-beauty.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Dev4 beauty integration regression failed" }
+node "$PSScriptRoot\tests\beauty-shared-state.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Beauty shared state regression failed" }
 node "$PSScriptRoot\tests\information-settings.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Information settings/persona delivery regression failed" }
 node "$PSScriptRoot\tests\local-tools.test.js"
@@ -107,6 +117,8 @@ node "$PSScriptRoot\tests\tool-target.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Tool result target/continuation regression failed" }
 node "$PSScriptRoot\tests\official-agent.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official hidden-tool regression failed" }
+node "$PSScriptRoot\tests\official-skill-attachment.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official Skill attachment regression failed" }
 node "$PSScriptRoot\tests\protocol-guard.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Protocol guard regression failed" }
 node "$PSScriptRoot\tests\bridge-load.test.js"
@@ -157,6 +169,10 @@ javac -encoding UTF-8 -source 8 -target 8 -cp $moduleClasspath -d "$moduleBuild\
 if ($LASTEXITCODE -ne 0) { throw "SKILL Java compilation failed" }
 
 New-Item -ItemType Directory -Force "$moduleBuild\test-classes" | Out-Null
+javac -encoding UTF-8 -source 8 -target 8 -d "$moduleBuild\test-classes" "$moduleSource\com\local\deepseekshell\ApiModelEndpoint.java" "$PSScriptRoot\tests\ApiModelEndpointTest.java"
+if ($LASTEXITCODE -ne 0) { throw "API model endpoint test compilation failed" }
+java -cp "$moduleBuild\test-classes" com.local.deepseekshell.ApiModelEndpointTest
+if ($LASTEXITCODE -ne 0) { throw "API model endpoint tests failed" }
 javac -encoding UTF-8 -source 8 -target 8 -cp "$androidJar;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\SkillStoreJvmTest.java"
 if ($LASTEXITCODE -ne 0) { throw "SKILL JVM test compilation failed" }
 java -cp "$androidJar;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.SkillStoreJvmTest
@@ -169,6 +185,20 @@ if ($LASTEXITCODE -ne 0) { throw "Chooser fallback JVM test failed" }
 jar cf "$moduleBuild\skill-module.jar" -C "$moduleBuild\classes" .
 & "$buildTools\d8.bat" --min-api 26 --lib $androidJar --output $moduleBuild "$moduleBuild\skill-module.jar" @toolJars
 if ($LASTEXITCODE -ne 0) { throw "SKILL dex compilation failed" }
+
+if ($IncludeLocalEmbedding) {
+    if ($LocalEmbeddingDir) {
+        $localEmbedding = [IO.Path]::GetFullPath($LocalEmbeddingDir)
+        if (-not $localEmbedding.StartsWith([IO.Path]::GetFullPath($moduleBuild) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Local embedding input must stay inside classic/stable-module-build' }
+        if (-not (Test-Path -LiteralPath (Join-Path $localEmbedding 'arm64-v8a\libshell_embedding.so') -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $localEmbedding 'llama.cpp-LICENSE.txt') -PathType Leaf)) { throw "Local embedding input is incomplete: $localEmbedding" }
+    } else {
+        $localEmbedding = Join-Path $moduleBuild "local-embedding-$VersionCode"
+        if (Test-Path -LiteralPath $localEmbedding) { throw "Refusing to overwrite existing local embedding output: $localEmbedding" }
+        & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\build-local-embedding.ps1" `
+            -OutputDir $localEmbedding -Abi arm64-v8a
+        if ($LASTEXITCODE -ne 0) { throw "Local embedding native build failed" }
+    }
+}
 
 # This workspace is memory constrained; apktool's default parallel smaling can
 # exhaust native memory on the 260 MB source APK.
@@ -211,6 +241,16 @@ try {
     $emulatorFiles = @(Get-ChildItem -LiteralPath (Join-Path $repack "lib\x86_64") -File -Recurse -ErrorAction SilentlyContinue)
     foreach ($file in $emulatorFiles) { Remove-Item -LiteralPath $file.FullName -Force }
     if (Test-Path -LiteralPath (Join-Path $repack "lib\x86_64")) { Remove-Item -LiteralPath (Join-Path $repack "lib\x86_64") -Force -Recurse }
+    if ($IncludeLocalEmbedding) {
+        $nativeLibrary = Join-Path $localEmbedding "arm64-v8a\libshell_embedding.so"
+        $nativeDirectory = Join-Path $repack "lib\arm64-v8a"
+        if (-not (Test-Path -LiteralPath $nativeLibrary -PathType Leaf)) { throw "Local embedding library missing: $nativeLibrary" }
+        New-Item -ItemType Directory -Force -Path $nativeDirectory | Out-Null
+        Copy-Item -LiteralPath $nativeLibrary -Destination (Join-Path $nativeDirectory "libshell_embedding.so") -Force
+        $licenseDirectory = Join-Path $repack "assets\licenses"
+        New-Item -ItemType Directory -Force -Path $licenseDirectory | Out-Null
+        Copy-Item -LiteralPath (Join-Path $localEmbedding "llama.cpp-LICENSE.txt") -Destination (Join-Path $licenseDirectory "llama.cpp-LICENSE.txt") -Force
+    }
     & jar cf "$moduleBuild\base-no-x86_64.apk" -C $repack .
     if ($LASTEXITCODE -ne 0) { throw "APK staging repack failed" }
     # Android 11+ refuses compressed resources.arsc when targetSdk >= 30.
@@ -245,9 +285,13 @@ $apkEntries = & jar tf $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "APK entry verification failed" }
 $forbiddenProfiles = @($apkEntries | Where-Object { $_ -match '(?i)(baseline\.profm?$|\.dm$)' })
 if ($forbiddenProfiles.Count -ne 0) { throw "APK contains stale runtime profiles: $($forbiddenProfiles -join ', ')" }
-foreach ($requiredEntry in @("classes.dex", "classes2.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/protocol-guard.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_writing.md", "assets/builtin_prompt_writing_2.md", "assets/prompt-deepseek.svg")) {
+$requiredEntries = @("classes.dex", "classes2.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/protocol-guard.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_roleplay.txt", "assets/builtin_prompt_cold.txt", "assets/builtin_prompt_quality.txt", "assets/builtin_skills/writing.md", "assets/builtin_skills/mored.md", "assets/prompt-deepseek.svg")
+if ($IncludeLocalEmbedding) { $requiredEntries += @("lib/arm64-v8a/libshell_embedding.so", "assets/licenses/llama.cpp-LICENSE.txt") }
+foreach ($requiredEntry in $requiredEntries) {
     if ($apkEntries -notcontains $requiredEntry) { throw "APK is missing required entry: $requiredEntry" }
 }
 Write-Output "APK entry verification passed"
-if ($apkEntries -contains "assets/builtin_prompt_constitution.md") { throw "Removed constitution preset is still packaged" }
+foreach ($removedPrompt in @("assets/builtin_prompt_constitution.md", "assets/builtin_prompt_writing.md", "assets/builtin_prompt_writing_2.md", "assets/builtin_prompt_clarity_once.txt")) {
+    if ($apkEntries -contains $removedPrompt) { throw "Removed prompt preset is still packaged: $removedPrompt" }
+}
 Pop-Location

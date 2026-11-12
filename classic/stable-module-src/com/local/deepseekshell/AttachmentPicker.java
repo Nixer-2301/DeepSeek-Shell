@@ -78,9 +78,7 @@ public final class AttachmentPicker {
     }
 
     /** FileChooserParams does not handle every OEM gallery's EXTRA_STREAM result. */
-    public static Uri[] parseResult(int resultCode, Intent data) {
-        Uri[] parsed = WebChromeClient.FileChooserParams.parseResult(resultCode, data);
-        if (parsed != null && parsed.length > 0) return parsed;
+    public static Uri[] parseResult(Activity activity, int resultCode, Intent data) {
         if (resultCode != Activity.RESULT_OK || data == null) return null;
         ArrayList<Uri> selected = new ArrayList<>();
         ClipData clips = data.getClipData();
@@ -95,4 +93,5 @@ public final class AttachmentPicker {
         }
         return selected.isEmpty() ? null : selected.toArray(new Uri[0]);
     }
+
 }

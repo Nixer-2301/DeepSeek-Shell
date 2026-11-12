@@ -1,5 +1,7 @@
 package com.local.deepseekshell;
 
+import android.app.AlertDialog;
+import android.content.DialogInterface;
 import android.os.Looper;
 import android.os.SystemClock;
 import android.view.View;
@@ -25,6 +27,7 @@ import org.robolectric.annotation.Config;
 import org.robolectric.shadows.ShadowSystemClock;
 import static org.junit.Assert.*;
 import org.robolectric.shadows.ShadowLooper;
+import org.robolectric.shadows.ShadowAlertDialog;
 import static com.local.deepseekshell.MarketLayoutTest.*;
 
 /** Executes the real Activity handlers against localhost only, without onCreate's production request. */
@@ -58,6 +61,55 @@ public class MarketFlowTest {
             for(int i=0;i<group.getChildCount();i++) { EditText match=field(group.getChildAt(i),hint); if(match!=null) return match; }
         }
         return null;
+    }
+    private static View localCard(PersonaMarketActivity activity,JSONObject persona) throws Exception {
+        return (View)call(activity,"card",new Class<?>[]{JSONObject.class,boolean.class},persona,true);
+    }
+    private static TextView cardChoice(View card) {
+        LinearLayout actions=(LinearLayout)((ViewGroup)card).getChildAt(((ViewGroup)card).getChildCount()-1);
+        return (TextView)actions.getChildAt(2);
+    }
+    @Test public void localPersonaCardsKeepRolesIndependentAndWarnBeforeIrreversibleDelete() throws Exception {
+        ActivityController<PersonaMarketActivity> controller=attached();
+        PersonaMarketActivity activity=controller.get();
+        try {
+            JSONObject assistant=PersonaStore.saveLocal(activity,null,"AI fixture","assistant prompt");
+            JSONObject user=PersonaStore.saveLocal(activity,null,"User fixture","user prompt");
+            JSONObject third=PersonaStore.saveLocal(activity,null,"Third fixture","third prompt");
+            String assistantId=assistant.getString("id"),userId=user.getString("id"),thirdId=third.getString("id");
+            PersonaStore.select(activity,assistantId);InformationStore.select(activity,userId);
+            call(activity,"buildBrowse",new Class<?>[]{});call(activity,"showBrowse",new Class<?>[]{});
+            call(activity,"switchTab",new Class<?>[]{boolean.class},true);
+
+            activity.setIntent(new android.content.Intent().putExtra("user_persona",true));
+            View thirdCard=localCard(activity,third);cardChoice(thirdCard).performClick();
+            assertEquals("user card changes only the user role",assistantId,PersonaStore.selectedId(activity));
+            assertEquals(thirdId,InformationStore.userPersonaId(activity));
+
+            activity.setIntent(new android.content.Intent().putExtra("user_persona",false));
+            View userCard=localCard(activity,user);cardChoice(userCard).performClick();
+            assertEquals(userId,PersonaStore.selectedId(activity));
+            assertEquals("AI card leaves the user role unchanged",thirdId,InformationStore.userPersonaId(activity));
+
+            assertTrue("local card advertises private storage",text(thirdCard,"本地私有 · 不会上传")!=null);
+            assertTrue(thirdCard.performLongClick());
+            AlertDialog warning=ShadowAlertDialog.getLatestAlertDialog();
+            assertNotNull(warning);
+            View dialog=warning.getWindow().getDecorView();
+            assertNotNull(text(dialog,"删除本地私有人设？"));
+            assertNotNull(text(dialog,"此人设仅保存在本机，删除后无法找回。正在使用它的角色选择也会取消；已有聊天记录不受影响。"));
+            warning.getButton(DialogInterface.BUTTON_NEGATIVE).performClick();
+            ShadowLooper.shadowMainLooper().idle();
+            assertTrue("cancel preserves local data",PersonaStore.contains(activity,thirdId));
+            assertEquals(thirdId,InformationStore.userPersonaId(activity));
+
+            assertTrue(thirdCard.performLongClick());
+            ShadowAlertDialog.getLatestAlertDialog().getButton(DialogInterface.BUTTON_POSITIVE).performClick();
+            ShadowLooper.shadowMainLooper().idle();
+            assertFalse("confirmed deletion removes local data",PersonaStore.contains(activity,thirdId));
+            assertEquals("deleting the selected user persona clears only that role","",InformationStore.userPersonaId(activity));
+            assertEquals("unrelated AI selection remains",userId,PersonaStore.selectedId(activity));
+        } finally { activity.onDestroy(); }
     }
     static final class Fixture implements AutoCloseable {
         final HttpServer server=HttpServer.create(new InetSocketAddress("127.0.0.1",0),0);

@@ -93,7 +93,7 @@ public final class LocalToolsActivity extends Activity {
         ImageButton help=icon("info","本地工具使用说明");help.setOnClickListener(v->instructions());feedback(help);
         // The shared icon set does not contain an information glyph; use a locally drawn one.
         help.setImageDrawable(new InfoIcon(this));header.addView(help,new LinearLayout.LayoutParams(dp(48),dp(48)));root.addView(header);
-        TextView intro=text("让模型使用手机能力，由你决定每一项权限。",12,MUTED);padding(intro,8,0,0,14);root.addView(intro);
+        TextView intro=text("让模型使用手机能力，由你决定每一项权限。",12,MUTED);padding(intro,8,0,0,4);root.addView(intro);
         LinearLayout searchBar=new LinearLayout(this);searchBar.setGravity(Gravity.CENTER_VERTICAL);padding(searchBar,8,0,6,0);searchBar.setBackground(MarketUi.shape(this,Color.WHITE,18));
         ImageButton glass=icon("search","搜索工具");glass.setFocusable(false);glass.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);searchBar.addView(glass,new LinearLayout.LayoutParams(dp(36),dp(48)));
         search=new EditText(this);search.setSingleLine(true);search.setTextSize(14);search.setTextColor(INK);search.setHintTextColor(MUTED);search.setHint("搜索工具或功能");search.setContentDescription("搜索工具或功能");search.setBackgroundColor(Color.TRANSPARENT);padding(search,4,0,4,0);
@@ -129,7 +129,7 @@ public final class LocalToolsActivity extends Activity {
         int matched=0;
         LinkedHashSet<String> sections=new LinkedHashSet<>();for(LocalToolModules.Module m:LocalToolModules.ALL.values())sections.add(m.section);
         for(String section:sections){
-            List<LocalToolModules.Module> modules=new ArrayList<>();for(LocalToolModules.Module m:LocalToolModules.ALL.values())if(m.section.equals(section)&&(query.isEmpty()||m.matches(query)))modules.add(m);
+            List<LocalToolModules.Module> modules=new ArrayList<>();for(LocalToolModules.Module m:LocalToolModules.ALL.values())if(!"stickers".equals(m.id)&&m.section.equals(section)&&(query.isEmpty()||m.matches(query)))modules.add(m);
             if(modules.isEmpty())continue;matched+=modules.size();
             TextView heading=text(section,13,MUTED);heading.setTypeface(null,Typeface.BOLD);padding(heading,8,24,8,10);content.addView(heading);
             LinearLayout card=vertical();card.setBackground(MarketUi.shape(this,Color.WHITE,22));card.setClipToOutline(true);content.addView(card);
@@ -202,7 +202,7 @@ public final class LocalToolsActivity extends Activity {
     }
     private void refresh(){
         if(counts==null)return;int enabled=0;for(String key:LocalToolCatalog.ENTRIES.keySet())if(LocalToolCatalog.enabled(this,key))enabled++;
-        counts.setText(LocalToolModules.ALL.size()+" 个模块 · "+LocalToolCatalog.ENTRIES.size()+" 项工具，已开 "+enabled+" 项");
+        counts.setText((LocalToolModules.ALL.size()-(LocalToolModules.ALL.containsKey("stickers")?1:0))+" 个模块 · "+LocalToolCatalog.ENTRIES.size()+" 项工具，已开 "+enabled+" 项");
         backendLabel.setText("Shizuku："+(LocalToolControl.shizukuGranted()?"有":"无")+"    Root："+(LocalToolControl.rootGranted?"有":"无"));changingSwitch=true;
         for(Binding b:bindings.values()){int n=b.module.enabled(this),total=b.module.tools.size();b.toggle.setChecked(n>0);String state=n==0?"未开启":n==total?"已开启全部 "+total+" 项":"保留原设置：已开 "+n+" / "+total+" 项";
             if(b.module.listener())state=pendingListener?"正在等待授权或服务连接 · 点击配置取消":state+" · "+LocalToolNotifications.status(this);else if(b.module.dangerous())state+=" · 执行时确认或会话授权";b.status.setText(state);

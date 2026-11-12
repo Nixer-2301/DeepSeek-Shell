@@ -68,6 +68,17 @@ final class MarketUi {
     return v;
   }
 
+  /** Compact pill for segmented tabs, filters and secondary inline actions. */
+  static TextView chip(Context c, String label, int minHeight) {
+    TextView v = text(c, label, 13, ACCENT);
+    v.setGravity(Gravity.CENTER);
+    v.setSingleLine(true);
+    v.setMinHeight(dp(c, minHeight));
+    v.setPadding(dp(c, 14), dp(c, 6), dp(c, 14), dp(c, 6));
+    clickable(v, SOFT, minHeight / 2);
+    return v;
+  }
+
   /** Font-independent icons with a consistent 48dp touch target and centered 24dp artwork. */
   static ImageButton icon(Context c, String kind, String description) {
     ImageButton view = new ImageButton(c);
@@ -110,6 +121,9 @@ final class MarketUi {
       } else if ("clear".equals(kind)) {
         path.moveTo(8, 8); path.lineTo(16, 16);
         path.moveTo(16, 8); path.lineTo(8, 16);
+      } else if ("download".equals(kind)) {
+        path.moveTo(12,3);path.lineTo(12,15);path.moveTo(7,10);path.lineTo(12,15);path.lineTo(17,10);
+        path.moveTo(4,16);path.lineTo(4,21);path.lineTo(20,21);path.lineTo(20,16);
       } else if ("refresh".equals(kind)) {
         // Each curved shaft ends at its arrowhead; no detached arc or font glyph.
         path.moveTo(3, 11); path.cubicTo(3, 6.58f, 7.03f, 3, 12, 3);

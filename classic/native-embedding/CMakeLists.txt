@@ -1,0 +1,27 @@
+cmake_minimum_required(VERSION 3.24)
+project(shell_embedding LANGUAGES C CXX)
+
+if(NOT LLAMA_SOURCE_DIR OR NOT EXISTS "${LLAMA_SOURCE_DIR}/CMakeLists.txt")
+    message(FATAL_ERROR "LLAMA_SOURCE_DIR must point to the pinned llama.cpp source")
+endif()
+
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(LLAMA_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(LLAMA_BUILD_SERVER OFF CACHE BOOL "" FORCE)
+set(LLAMA_OPENSSL OFF CACHE BOOL "" FORCE)
+set(GGML_NATIVE OFF CACHE BOOL "" FORCE)
+set(GGML_OPENMP OFF CACHE BOOL "" FORCE)
+set(GGML_LLAMAFILE OFF CACHE BOOL "" FORCE)
+set(GGML_VULKAN OFF CACHE BOOL "" FORCE)
+
+add_subdirectory("${LLAMA_SOURCE_DIR}" llama)
+
+add_library(shell_embedding SHARED local_embedding.cpp)
+target_compile_features(shell_embedding PRIVATE cxx_std_17)
+target_compile_options(shell_embedding PRIVATE -Wall -Wextra -Werror=return-type)
+if(ANDROID_ABI STREQUAL "arm64-v8a")
+    target_link_options(shell_embedding PRIVATE "-Wl,-z,max-page-size=16384")
+endif()
+target_link_libraries(shell_embedding PRIVATE llama android log)

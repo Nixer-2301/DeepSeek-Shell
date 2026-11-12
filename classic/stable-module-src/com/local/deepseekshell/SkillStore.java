@@ -17,6 +17,8 @@ final class SkillStore {
     private static final int MAX_SKILLS = 100;
     private static final String PREFS = "shell_skills_v1";
     private static final String INDEX = "index";
+    private static final String BUNDLED = "bundled-20261105";
+    private static final String[] BUILTIN_IDS = {"7f1d4b4e-3d5a-4b9c-8f21-6c2d9a7e5b21", "7f1d4b4e-3d5a-4b9c-8f21-6c2d9a7e5b22"};
 
     private SkillStore() {}
 
@@ -38,7 +40,18 @@ final class SkillStore {
     }
 
     static synchronized JSONArray list(Context context) {
+        installBuiltins(context);
         JSONArray source = index(context), result = new JSONArray();
+        JSONArray ordered = new JSONArray();
+        for (String id : BUILTIN_IDS) for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.optJSONObject(i);
+            if (item != null && id.equals(item.optString("id"))) ordered.put(item);
+        }
+        for (int i = 0; i < source.length(); i++) {
+            JSONObject item = source.optJSONObject(i);
+            if (item != null && !builtin(item.optString("id"))) ordered.put(item);
+        }
+        source = ordered;
         for (int i = 0; i < source.length(); i++) {
             JSONObject item = source.optJSONObject(i);
             if (item == null) continue;
@@ -58,6 +71,28 @@ final class SkillStore {
         return result;
     }
 
+    private static boolean builtin(String id) {
+        for (String value : BUILTIN_IDS) if (value.equals(id)) return true;
+        return false;
+    }
+
+    static synchronized void installBuiltins(Context context) {
+        SharedPreferences prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
+        if (prefs.getBoolean(BUNDLED, false)) return;
+        String[] names = {"写作文笔", "提升银商"}, assets = {"writing.md", "mored.md"};
+        try {
+            JSONArray items = index(context);
+            for (int n = 0; n < BUILTIN_IDS.length; n++) {
+                boolean found = false;
+                for (int i = 0; i < items.length(); i++) if (BUILTIN_IDS[n].equals(items.getJSONObject(i).optString("id"))) found = true;
+                if (!found) try (InputStream input = context.getAssets().open("builtin_skills/" + assets[n])) {
+                    save(context, BUILTIN_IDS[n], names[n], readUtf8(input, MAX_BYTES), "builtin");
+                }
+            }
+            if (!prefs.edit().putBoolean(BUNDLED, true).commit()) throw new IllegalStateException("内置 SKILL 状态保存失败");
+        } catch (Exception error) { throw new IllegalStateException("内置 SKILL 初始化失败，原有 SKILL 已保留", error); }
+    }
+
     static synchronized JSONObject save(Context context, String existingId, String name, String content, String source) throws Exception {
         byte[] bytes = content.getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IllegalArgumentException("SKILL.md 不能超过 256 KB");
@@ -65,7 +100,8 @@ final class SkillStore {
         String id = validId(existingId) ? existingId : UUID.randomUUID().toString();
         int found = -1;
         for (int i = 0; i < items.length(); i++) if (id.equals(items.optJSONObject(i) == null ? "" : items.optJSONObject(i).optString("id"))) { found = i; break; }
-        if (found < 0 && items.length() >= MAX_SKILLS) throw new IllegalArgumentException("SKILL 数量已达 100 个上限");
+        if (found < 0 && !builtin(id) && items.length() >= MAX_SKILLS) throw new IllegalArgumentException("SKILL 数量已达 100 个上限");
+        if (found >= 0 && "builtin".equals(source)) source = "local";
         String safeName = cleanName(name, content);
         File target = fileFor(context, id), temp = new File(directory(context), id + ".tmp"), backup = new File(directory(context), id + ".bak");
         try (FileOutputStream output = new FileOutputStream(temp)) { output.write(bytes); output.getFD().sync(); }

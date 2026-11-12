@@ -13,6 +13,7 @@ import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class) @Config(manifest=Config.NONE,sdk=28) @LooperMode(LooperMode.Mode.PAUSED)
 public class UiMotionTest {
+    @Before public void assets() throws Exception {PersonaPresetMigrationTest.assets(RuntimeEnvironment.getApplication());}
     static Object field(Object owner,String name) throws Exception {java.lang.reflect.Field f=owner.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(owner);}
     static View described(View view,String description){if(description.contentEquals(view.getContentDescription()==null?"":view.getContentDescription()))return view;if(view instanceof ViewGroup)for(int i=0;i<((ViewGroup)view).getChildCount();i++){View found=described(((ViewGroup)view).getChildAt(i),description);if(found!=null)return found;}return null;}
     // #region debug: optional synthetic UI-state evidence, never part of the APK.

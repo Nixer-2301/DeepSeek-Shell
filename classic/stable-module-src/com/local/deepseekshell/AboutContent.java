@@ -63,6 +63,14 @@ public final class AboutContent {
             try { owner.startActivity(new Intent(owner, DataManagementActivity.class)); }
             catch (RuntimeException error) { Toast.makeText(owner, "无法打开数据管理：" + error.getMessage(), Toast.LENGTH_SHORT).show(); }
         });
+        layout.addView(MarketUi.text(activity, "协议与数据", 16, MarketUi.TEXT), MarketUi.spaced(activity, -2, 22));
+        for (String[] document : new String[][]{{"用户协议", "user-agreement.md"}, {"数据条规", "data-policy.md"}}) {
+            TextView button = MarketUi.action(activity, document[0], false);
+            button.setContentDescription("阅读" + document[0]);
+            layout.addView(button, MarketUi.spaced(activity, -2, 8));
+            button.setOnClickListener(v -> AboutDocuments.show(activity, document[0], document[1]));
+        }
+        DonationCode.append(activity, layout);
         return layout;
     }
 
@@ -97,9 +105,9 @@ public final class AboutContent {
 
     /** Build-channel-aware about text; the APK package is the source of truth. */
     public static String text(Context context) {
-        String version = "1.2.0-dev-4";
-        long code = 146;
-        boolean dev = false;
+        String version = "1.2.0-dev-5";
+        long code = 151;
+        boolean dev = true;
         if (context != null) {
             try {
                 PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -112,33 +120,44 @@ public final class AboutContent {
         return "DeepSeek Shell Free" + (dev ? " Dev" : "") + "\n"
                 + channel + " " + version + " · 内部版本 " + code + "\n"
                 + "更新通道：" + (dev ? "Dev" : "Stable") + "\n\n"
+                + "欢迎使用DeepSeek Shell v1.2.0\n"
+                + "官方网站 shell.nixer.top\n"
                 + "v1.2.0更新内容\n"
-                + "- 接入Shell人设市场 // Dev-1\n"
-                + "- 隐式工具调用 // Dev-2\n"
-                + "- API下的Web端思考展示逻辑\n"
-                + "- API适配DeepSeek的搜索接口（仅支持DeepSeek端点）\n"
-                + "- 增加了模型可调用工具 // Dev-3\n"
-                + "- 优化设置项\n"
-                + "- 增强记忆功能及可视化记忆\n"
-                + "- 工具调用优化 // Dev-4\n"
-                + "- 新增美化功能（实验性）\n"
-                + "- HTTP错误将按照错误码进行对照并悬浮窗提醒\n"
-                + "- 修复：API下无法删除对话\n"
-                + "- 修复：Response API无法使用\n"
-                + "- 修复：工具调用不支持Input键入文字\n"
-                + "- 修复：自定义背景下美化头像消失\n"
-                + "- 修复：自定义背景无法添加\n"
+                + "- 新增：接入Shell人设市场 // Dev-1\n"
+                + "- 新增：隐式工具调用 // Dev-2\n"
+                + "- 新增：API下的Web端思考展示逻辑\n"
+                + "- 新增：API适配DeepSeek的搜索接口（仅支持DeepSeek端点）\n"
+                + "- 新增：增加了模型可调用工具 // Dev-3\n"
+                + "- 新增：优化设置项排序\n"
+                + "- 新增：增强记忆功能及可视化记忆\n"
+                + "\\-修复：工具调用优化 // Dev-4\n"
+                + "- 新增：美化功能（实验性）\n"
+                + "- 新增：HTTP错误将按照错误码进行对照并悬浮窗提醒\n"
+                + "\\-修复：API下无法删除对话\n"
+                + "\\-修复：Response API无法使用\n"
+                + "\\-修复：工具调用不支持Input键入文字\n"
+                + "\\-修复：自定义背景下美化头像消失 /2\n"
+                + "\\-修复：自定义背景无法添加\n"
                 + "- 新增：深色模式（随左侧菜单设置变化，自动检测，有些延迟）\n"
-                + "——————\n"
-                + "1024程序员节，各位码农们节日快乐！\n"
-                + "  _  ___  ____  _  _   \n"
-                + " / |/ _ \\|___ \\| || |  \n"
-                + " | | | | | __) | || |_ \n"
-                + " | | |_| |/ __/|__   _|\n"
-                + " |_|\\___/|_____|  |_|  \n"
-                + "——————\n\n"
-                + "禁止转卖\n"
-                + "若您是通过非官方渠道（shell.nixer.top官网，交流群群文件等由Nixer所管理的渠道）下载，请添加下方群聊获取官方版本，我们不对非官方渠道的版本的安全做保障，您的数据可能泄露。\n\n"
+                + "\\-修复：API模式下有限流逻辑 //Dev-5\n"
+                + "\\-修复：API模式下搜索后无法继续思考（多轮搜索）\n"
+                + "\\-修复：附近有500个限制且极易到达，现在没限制了\n"
+                + "- 新增：记忆向量模型现在支持llama本地部署（需要几百MB的内存）\n"
+                + "- 新增：Claude和ChatGPT美化\n"
+                + "- 新增：贡献者名单，感谢对该项目的捐赠\n"
+                + "- 新增：API页面直接选择模型（列表）\n"
+                + "- 新增：从本地添加人设，不经过人设市场服务器\n"
+                + "- 新增：共同设定AI与用户的人设\n"
+                + "- 新增：捐赠名单（捐赠渠道请见下图，理性捐赠，实在感谢）\n"
+                + "- 新增：把提示词换了一下，推荐选新一代破甲\n"
+                + "- 新增：内置文笔和淫商提升这两个Skill，内置可删\n"
+                + "\\-删除：一些冗余的且用处不大的功能\n"
+                + "\\-修复：官网连续工具调用无法使用\n"
+                + "- 修复：多轮工具调用上限与附件失败恢复\n\n"
+                + "禁止转卖，欢迎免费分享二转！！\n"
+                + "最近发现有不少人都在宣传我的软件,如果你是从那里来的,我很欢迎你通过下方的按钮添加官方的交流群\n"
+                + "本软件完全免费，禁止倒卖!!!\n"
+                + "若您是通过非官方渠道（官网，交流群群文件等与Nixer相关的渠道）下载，请添加下方群聊获取官方版本，我们不对非官方渠道的版本的安全做保障，您的数据可能泄露到其他未经验证的服务器。\n\n"
                 + "使用说明\n"
                 + "• 官网模式访问 DeepSeek 官网，API 模式访问你配置的 HTTPS 接口。\n"
                 + "• 用户消息和剧情优先于后台提示词、SKILL 命令说明与记忆。\n"

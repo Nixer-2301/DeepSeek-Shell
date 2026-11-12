@@ -15,6 +15,7 @@ import static com.local.deepseekshell.MarketLayoutTest.trace;
 
 @RunWith(RobolectricTestRunner.class) @Config(manifest=Config.NONE,sdk=28)
 public class BackupMigrationTest {
+  @org.junit.Before public void assets() throws Exception {Context c=RuntimeEnvironment.getApplication();PersonaPresetMigrationTest.assets(c);c.getSharedPreferences("shell_memories_v1",0).edit().clear().commit();}
   static final String OLD="a".repeat(40), CURRENT="b".repeat(40), MEMORY="11111111-1111-1111-1111-111111111111",SKILL="22222222-2222-2222-2222-222222222222";
   public static final class Vault {
     final Map<String,byte[]> files=new LinkedHashMap<>();
@@ -51,7 +52,7 @@ public class BackupMigrationTest {
       JSONObject api=new JSONObject(vault.d("api-sessions-"+CURRENT));assertEquals(2,api.getJSONObject("sessions").length());assertTrue(api.getJSONObject("sessions").has("keep"));assertEquals(9,api.getInt("counter"));
       JSONObject config=new JSONObject(vault.d("config-"+CURRENT));assertEquals("restored prompt",config.getString("prompt"));assertEquals("official",config.getString("mode"));assertEquals("existing-fixture",config.getString("key"));
       assertTrue(new JSONObject(vault.d("official-retention-"+CURRENT)).getJSONObject("records").has("old-official"));
-      assertEquals(1,MemoryStore.list(c).length());assertEquals("ai",MemoryStore.list(c).getJSONObject(0).getString("source"));assertEquals(1,SkillStore.list(c).length());
+      assertEquals(1,MemoryStore.list(c).length());assertEquals("ai",MemoryStore.list(c).getJSONObject(0).getString("source"));assertEquals(3,SkillStore.list(c).length());
       assertEquals(0,LegacyBackupMigration.restore(c,vault,CURRENT,new JSONObject().put("prompt",""),b));
       trace("H4","post-fix-zip-restore","\"runId\":\"post-fix\",\"extractedBeforeImport\":true,\"importedRecords\":"+count+",\"existingPreserved\":true,\"repeatImportAddsNothing\":true,\"memoryAndSkillsRestored\":true");
     }assertFalse(staged.exists());

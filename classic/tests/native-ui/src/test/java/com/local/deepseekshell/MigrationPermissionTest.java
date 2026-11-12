@@ -8,6 +8,7 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implements;
 import org.robolectric.annotation.Implementation;
@@ -21,6 +22,7 @@ import static com.local.deepseekshell.MarketLayoutTest.trace;
 
 @RunWith(RobolectricTestRunner.class) @Config(manifest=Config.NONE,sdk=30,shadows=MigrationPermissionTest.StorageAccess.class)
 public class MigrationPermissionTest {
+ @org.junit.Before public void assets() throws Exception {android.content.Context c=RuntimeEnvironment.getApplication();PersonaPresetMigrationTest.assets(c);c.getSharedPreferences("shell_legacy_zip_restore_v1",0).edit().clear().commit();c.getSharedPreferences("shell_memories_v1",0).edit().clear().commit();StorageAccess.manager=true;}
  @Implements(value=android.os.Environment.class,minSdk=30)
  public static class StorageAccess extends ShadowEnvironment {
    static boolean manager;

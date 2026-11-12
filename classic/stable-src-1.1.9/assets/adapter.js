@@ -112,7 +112,7 @@
     let n=document.getElementById('shell-notice');
     clearTimeout(noticeTimer);if(host.notice){n?.remove?.();host.notice(text,temporary?'info':kind);return;}
     if(!n){n=document.createElement('div');n.id='shell-notice';n.setAttribute('role','status');n.style.cssText='position:fixed;top:52px;left:16px;right:16px;z-index:2147483647;background:#fff4df;color:#532d00;padding:12px;border-radius:12px;font:14px sans-serif;white-space:pre-wrap';document.body.append(n);}
-    n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?2600:3800);
+    n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?1500:2500);
   }
   let contextNoticeTimer;
   function contextNote(text,temporary=false,kind='info'){
@@ -397,9 +397,8 @@
       try {
       const operation=path.split('/').at(-1);
       if(persistenceError)throw Error('本机保存失败，未发送消息');
-      const persona=typeof host.personaState==='function'?await host.personaState():null;
       const turnPlan=await window.__shellOneShotPrompt?.state(config);
-      const promptEnabled=(turnPlan?.baseEnabled??config.promptEnabled??!!config.prompt)||persona?.enabled===true;
+      const promptEnabled=turnPlan?.baseEnabled??config.promptEnabled??!!config.prompt;
       const everyMessage=turnPlan?.baseEveryMessage??config.promptEveryMessage;
       let selectedFiles=data.ref_file_ids?.length?await filesReady(data.ref_file_ids,signal):[];
       const reasoningEffort=data.thinking_enabled?'medium':'none';
@@ -418,12 +417,13 @@
       if((config.serverPromptsOnly||config.managedPromptsOnly)&&((currentSession.prompt&&(!P.seedAllowed(previousSeed,seedPolicy)||previousSeed.template!==currentSession.prompt))||(previousSeed?.template&&!P.seedAllowed(previousSeed,seedPolicy))))throw Error('旧模板会话仅供查看，请新建会话');
       let seeded=false;
       let selectedPrompt=config.prompt||'';
-      let refreshedPrompt=null;
+      let refreshedPrompt=null,refreshedFiles=[];
       if(everyMessage&&currentSession.messages.length&&promptEnabled&&typeof data.prompt==='string'){
         const resolved=host.resolvePrompt?await host.resolvePrompt():{content:selectedPrompt};
         if(typeof resolved.content!=='string')throw Error('模板格式异常，未发送');
         if(resolved.content.length>200000)throw Error('提示词超过 200000 字安全上限，未发送');
         refreshedPrompt=resolved.content;
+        refreshedFiles=resolved.files||[];
         selectedPrompt='';
       }
       if(operation==='completion'&&data.parent_message_id==null&&
@@ -450,7 +450,7 @@
       if(operation==='completion'){
         P.assertAttachmentCapacity(data.ref_file_ids||[],0,'本条消息');
         promptTurn=await window.__shellOneShotPrompt?.begin(turnPlan||{},memoryConversation);
-        const extras=[...(promptTurn?.files||[])];
+        const extras=[...refreshedFiles,...(promptTurn?.files||[])];
         if(refreshedPrompt?.trim())extras.unshift({name:P.seedFilename,content:refreshedPrompt});
         P.assertAttachmentCapacity(data.ref_file_ids||[],extras.length,'本次提示词');
         for(const extra of extras){
@@ -568,7 +568,11 @@
         run.answer.status=kind==='end'?'FINISHED':kind==='cancel'?'INCOMPLETE':'FAILED';
         if(!error&&kind==='end'&&window.ShellToolsAgent){
           run.answer.status='WIP';
-          const controller=new AbortController(),abort=()=>controller.abort();signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();
+          // stop_stream (active.cancel) stops tools at once. A dropped transport only stops them while the
+          // page is visible and no resume_stream reattaches: a backgrounded app keeps running its tools.
+          const controller=new AbortController(),abort=()=>controller.abort();let dropped;
+          const transportClosed=()=>{if(document.hidden)return;clearTimeout(dropped);dropped=setTimeout(()=>{if(!subscribers.size)abort();},1500);};
+          signal?.addEventListener('abort',transportClosed,{once:true});if(signal?.aborted)transportClosed();
           active.set(run.session.id,{cancel:abort,subscribers});
           const userMessage=run.session.messages.find(m=>m.message_id===run.userId&&m.role==='USER');
           const origin=userMessage?{message_id:userMessage.message_id,content:P.messageText(userMessage),attachment_ids:[...(userMessage.ref_file_ids||[])]}:null;
@@ -577,7 +581,7 @@
             if(web){decoder.usage=web.usage;reasoningSeconds=web.elapsed_secs;const think=run.answer.fragments.find(f=>f.type==='THINK');if(think)think.elapsed_secs=reasoningSeconds;write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});if(web.phase!=='done'){error=Error(web.error||'联网检索未完成');kind=controller.signal.aborted?'cancel':'error';}}
           }else await window.ShellToolsAgent.apiTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin});}
           catch(toolError){note('工具记录保存失败，未自动重试','warning');}
-          finally{signal?.removeEventListener('abort',abort);run.answer.status=controller.signal.aborted?'INCOMPLETE':error?'FAILED':'FINISHED';}
+          finally{clearTimeout(dropped);signal?.removeEventListener('abort',transportClosed);run.answer.status=controller.signal.aborted?'INCOMPLETE':error?'FAILED':'FINISHED';}
           if(run.answer.shell_tools&&(run.answer.shell_tools.final||run.answer.shell_tools.phase==='failed')){
             run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent.displayText(run.answer.shell_tools)).filter(f=>f.type==='RESPONSE')];
             write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});
@@ -605,10 +609,10 @@
       }
       function cancel(){host.cancel(id);void finish('cancel');}
       active.set(run.session.id,{cancel,subscribers});signal?.addEventListener('abort',cancel,{once:true});
-      checkpoint=setInterval(()=>{if(!settled)save().catch(()=>{host.cancel(id);void finish('error',Error('本机保存失败，已停止生成'));});},750);
+      checkpoint=setInterval(()=>{if(!settled)save().catch(()=>{host.cancel(id);void finish('error',Error('本机保存失败，已停止生成'));});},2000);
       // Tool HTTP requests may produce no model tokens. SSE comments keep the
       // renderer's idle watchdog alive without inventing assistant content.
-      heartbeat=setInterval(()=>{const part=': shell-keepalive\n\n';emit(part);for(const relay of subscribers)relay(part,'ping');},5000);
+      heartbeat=setInterval(()=>{const part=': shell-keepalive\n\n';emit(part);for(const relay of subscribers)relay(part,'ping');},10000);
       speed.start();
       write('ready',{request_message_id:run.userId,response_message_id:run.assistantId,model_type:'default'});
       write('delta',{v:{response:{message_id:run.assistantId,parent_id:run.userId,role:'ASSISTANT',status:'WIP',thinking_enabled:run.answer.thinking_enabled,fragments:P.fragments(run.prefixText||'',run.prefixReasoning||'').filter(f=>f.type!=='RESPONSE'||f.content),inserted_at:Date.now()/1000,updated_at:Date.now()/1000}}});
@@ -655,8 +659,8 @@
     // XHR is the official renderer's transport; this surface supports future
     // fetch callers and is deliberately streaming from the first response.
     if(/^\/api\/v0\/chat\/(completion|regenerate|continue|edit_message|resume_stream)\/?$/.test(url.pathname)){
-      request(method,url.href,body,part=>controller.enqueue(encoder.encode(part)),signal)
-        .then(()=>controller.close(),e=>controller.error(e));
+      request(method,url.href,body,part=>{try{controller.enqueue(encoder.encode(part));}catch{}},signal)
+        .then(()=>{try{controller.close();}catch{}},e=>{try{controller.error(e);}catch{}});
       return new Response(stream,{headers:{'Content-Type':'text/event-stream'}});
     }
     const r=await request(method,url.href,body,()=>{},signal);

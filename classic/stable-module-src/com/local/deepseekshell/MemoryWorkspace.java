@@ -25,7 +25,7 @@ final class MemoryWorkspace {
             if(settings.has("include_global"))p.put("include_global",settings.getBoolean("include_global"));
             if(settings.has("auto")){boolean on=settings.getBoolean("auto");if(on&&!"api".equals(p.optString("mode")))throw new IllegalArgumentException("官网模式暂不自动调用 API 整理");p.put("auto",on);}
             if(settings.has("summary")){String summary=settings.getString("summary").trim();if(summary.getBytes(StandardCharsets.UTF_8).length>24000)throw new IllegalArgumentException("摘要不能超过 24 KB");p.put("summary",summary);p.remove("signature");}
-            p.put("revision",p.optLong("revision")+1);all.put(id,p);MemoryStore.workspaceWrite(c,all);return p;
+            p.put("revision",p.optLong("revision")+1);all.put(id,p);MemoryStore.workspaceWrite(c,all);if(settings.has("summary"))MemoryRecall.scheduleIndex(c);return p;
         }
     }
     static JSONObject snapshot(Context c,String id) throws Exception {

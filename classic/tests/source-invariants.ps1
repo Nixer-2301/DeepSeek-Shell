@@ -75,11 +75,15 @@ Assert-True ($main.Contains('FloatingMenuFontSettings;->add') -and $main.Contain
 $cards = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\ApiModeCards.java")
 Assert-True ($cards.Contains('config.put("apiRequestMode"')) "API request card selection is not stored in the dialog model"
 Assert-True (-not $cards.Contains('getMethod("v4"')) "API request cards persist before confirmation"
+$apiRequest = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\OfflineApiRequest.smali")
+Assert-True ($apiRequest.Contains('ApiModelEndpoint;->responses(Ljava/lang/String;)Ljava/lang/String;')) "Responses requests are not using the provider-aware URL normalizer"
 
 $skillBridge = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\SkillBridge.java")
 Assert-True ($skillBridge.Contains('likes == 2 ? SkillStore.MAX_BYTES : 4096')) "likes=2 does not return the complete allowed SKILL"
 Assert-True ($skillBridge.Contains('HotPatchManager.install')) "Hot-patch runtime is not installed with the WebView bridge"
 $patch = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\HotPatchManager.java")
+Assert-True (-not $skillBridge.Contains('webView.addJavascriptInterface') -and -not $patch.Contains('webView.addJavascriptInterface')) "Sensitive native interfaces must not be exposed to every WebView frame"
+Assert-True ($main.Contains('addWebMessageListener') -and $main.Contains('https://chat.deepseek.com') -and $main.Contains('https://appassets.androidplatform.net')) "WebView native bridge must use the exact trusted-origin message listener"
 Assert-True ($patch.Contains('MAX_PATCH_BYTES') -and $patch.Contains('payloadSha256') -and $patch.Contains('staging')) "Hot-patch validation and atomic activation are missing"
 Assert-True ($patch.Contains('PATCH_SCHEMA = 2') -and $patch.Contains('signingProfile') -and $patch.Contains('patchVersion')) "Formal patch versioning is missing"
 Assert-True ($patch.Contains('manifest.optLong("versionCode", -1L) != installedCode')) "Patches are not bound to the installed base APK"
@@ -125,7 +129,7 @@ Assert-True ($marketUi.Contains('VerificationForm') -and $marketUi.Contains('pro
 Assert-True (-not $personaSettings.Contains('config.put')) "Persona picker still rewrites base prompt settings"
 Assert-True ($personaStore.Contains('commit()') -and -not $personaStore.Contains('next.length() > 50')) "Persona imports are not durable or silently evict old data"
 Assert-True ($marketApi.Contains('X-CSRF-Token') -and $marketApi.Contains('Set-Cookie') -and $marketApi.Contains('setInstanceFollowRedirects(false)')) "Market session contract is incomplete"
-Assert-True ($adapter.Contains('host.personaState') -and $official.Contains('host.personaState')) "Persona selection is not refreshed on both chat paths"
+Assert-True ($adapter.Contains('__shellOneShotPrompt?.state(config)') -and $official.Contains('__shellOneShotPrompt?.state(c)') -and (Get-Content -Raw (Join-Path $source 'assets\bridge.js')).Contains('window.ShellHost.promptTurnState')) "Persona selection is not refreshed on both chat paths"
 Assert-True (-not $adapter.Contains("data.prompt=prefix+data.prompt")) "Per-message prompt still contaminates API user text"
 
 $profile = Join-Path $source "assets\dexopt\baseline.prof"

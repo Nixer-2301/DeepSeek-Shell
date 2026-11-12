@@ -14,7 +14,7 @@ public final class PromptTurnState {
   static final String QUALITY = "7f1d4b4e-3d5a-4b9c-8f21-6c2d9a7e5b14";
   static final String TICKET = "promptTurnTicket";
   static final String[] FIELDS = {"promptEnabled", "promptSource", "promptId",
-      "localPromptId", "promptTitle", "promptEveryMessage", "promptWritingEnabled", "promptWritingToken"};
+      "localPromptId", "promptTitle", "promptEveryMessage"};
   private PromptTurnState() {}
   static JSONObject copy(JSONObject value) throws Exception { return new JSONObject(value.toString()); }
   static boolean quality(JSONObject c) {
@@ -66,10 +66,7 @@ public final class PromptTurnState {
       result.put("quality", new JSONObject().put("token", ticket.getString("token"))
           .put("name", "Shell-持久化质量-本次.txt")
           .put("content", asset(activity, "builtin_prompt_quality.txt")));
-    if(c.optBoolean("promptEnabled")&&(c.optBoolean("promptWritingEnabled")||BuiltinPromptResources.WRITING.equals(c.optString("promptId")))){
-      String first=asset(activity,"builtin_prompt_writing.md"),second=asset(activity,"builtin_prompt_writing_2.md");
-      result.put("writing",new JSONObject().put("token",c.optString("promptWritingToken")+PersonaData.sha256(first+second)).put("everyMessage",c.optBoolean("promptEveryMessage")).put("files",new org.json.JSONArray().put(new JSONObject().put("name","模型文笔提升.md").put("content",first)).put(new JSONObject().put("name","模型文笔提升-2.md").put("content",second))));
-    }
+    result.put("assistantPersona",PersonaStore.attachment(activity));
     JSONObject userPersona=InformationStore.attachment(activity);if(userPersona!=null)result.put("userPersona",userPersona);
     return result;
   }
@@ -99,9 +96,5 @@ public final class PromptTurnState {
       field.setAccessible(true); field.set(activity, next);
     }
     return state(activity);
-  }
-  public static JSONObject clarity(Activity activity) throws Exception {
-    return new JSONObject().put("name", "Shell-理清思维-本次.txt")
-        .put("content", asset(activity, "builtin_prompt_clarity_once.txt"));
   }
 }

@@ -51,6 +51,7 @@ public final class PersonaMarketActivity extends Activity {
   private String sort = "latest", query = "", screen = "browse";
   private boolean local, busy, hasNext, destroyed;
   private int generation, page, total, columns = 1;
+  private LinearLayout sortRow;
   private Runnable debounce;
   private JSONObject user, pendingImport;
   private boolean userPersona(){return getIntent().getBooleanExtra("user_persona",false);}
@@ -130,7 +131,16 @@ public final class PersonaMarketActivity extends Activity {
   }
 
   private TextView action(String s, boolean primary) {
-    return MarketUi.action(this, s, primary);
+    return MarketUi.action(this,s,primary);
+  }
+
+  private TextView cardAction(String s, boolean primary) {
+    TextView button=MarketUi.action(this,s,primary);
+    button.setTextSize(13);
+    button.setMinHeight(dp(40));
+    button.setPadding(dp(10),dp(7),dp(10),dp(7));
+    MarketUi.clickable(button,primary?MarketUi.ACCENT:MarketUi.SOFT,12);
+    return button;
   }
 
   private void ui(Runnable runnable) {
@@ -159,16 +169,16 @@ public final class PersonaMarketActivity extends Activity {
   private LinearLayout header(String title, Runnable back, boolean account) {
     LinearLayout row = new LinearLayout(this);
     row.setGravity(Gravity.CENTER_VERTICAL);
-    row.setPadding(dp(16), dp(10), dp(16), dp(10));
+    row.setPadding(dp(12), dp(6), dp(12), dp(6));
     ImageButton arrow = account ? MarketUi.icon(this, "clear", "关闭人设市场")
         : MarketUi.icon(this, "back", "返回");
     row.addView(arrow, new LinearLayout.LayoutParams(dp(48), dp(48)));
     arrow.setOnClickListener(v -> back.run());
-    TextView label = text(title, 22, MarketUi.TEXT);
+    TextView label = text(title, 19, MarketUi.TEXT);
     label.setTypeface(null, Typeface.BOLD);
     label.setSingleLine(true);
     label.setEllipsize(TextUtils.TruncateAt.END);
-    label.setPadding(dp(14), 0, dp(8), 0);
+    label.setPadding(dp(10), 0, dp(8), 0);
     row.addView(label, new LinearLayout.LayoutParams(0, -2, 1));
     if (account) {
       refresh = MarketUi.icon(this, "refresh", "刷新人设");
@@ -193,20 +203,31 @@ public final class PersonaMarketActivity extends Activity {
     browse = vertical();
     browse.addView(header("人设市场", () -> finish(), true));
     LinearLayout tools = vertical();
-    tools.setPadding(dp(20), dp(4), dp(20), dp(12));
+    tools.setPadding(dp(16), 0, dp(16), dp(8));
+    LinearLayout tabRow = new LinearLayout(this);
+    tabRow.setGravity(Gravity.CENTER_VERTICAL);
     LinearLayout tabs = new LinearLayout(this);
-    marketTab = action("发现人设", false);
-    localTab = action("已下载", false);
+    tabs.setPadding(dp(3), dp(3), dp(3), dp(3));
+    tabs.setBackground(MarketUi.shape(this, MarketUi.SOFT, 18));
+    marketTab = MarketUi.chip(this, "发现人设", 34);
+    localTab = MarketUi.chip(this, "本地人设", 34);
     tabs.addView(marketTab, new LinearLayout.LayoutParams(0, -2, 1));
-    space(tabs, 8);
     tabs.addView(localTab, new LinearLayout.LayoutParams(0, -2, 1));
-    tools.addView(tabs);
+    tabRow.addView(tabs, new LinearLayout.LayoutParams(0, -2, 1));
+    TextView create = MarketUi.chip(this, "＋ 新增", 40);
+    create.setTypeface(null, Typeface.BOLD);
+    create.setContentDescription("新增私有人设，只保存在本机");
+    create.setOnClickListener(v -> editLocal(null));
+    LinearLayout.LayoutParams createSpace = new LinearLayout.LayoutParams(-2, -2);
+    createSpace.leftMargin = dp(8);
+    tabRow.addView(create, createSpace);
+    tools.addView(tabRow);
     marketTab.setOnClickListener(v -> switchTab(false));
     localTab.setOnClickListener(v -> switchTab(true));
     LinearLayout searchRow = new LinearLayout(this);
     searchRow.setGravity(Gravity.CENTER_VERTICAL);
-    searchRow.setPadding(dp(16), 0, dp(8), 0);
-    searchRow.setBackground(MarketUi.shape(this, Color.WHITE, 20));
+    searchRow.setPadding(dp(14), 0, dp(4), 0);
+    searchRow.setBackground(MarketUi.shape(this, Color.WHITE, 16));
     search = new EditText(this);
     search.setSingleLine(true);
     search.setTextSize(14);
@@ -225,7 +246,7 @@ public final class PersonaMarketActivity extends Activity {
     ImageButton submit = MarketUi.icon(this, "search", "搜索人设");
     searchRow.addView(submit, new LinearLayout.LayoutParams(dp(48), dp(48)));
     submit.setOnClickListener(v -> submitSearch());
-    tools.addView(searchRow, MarketUi.spaced(this, -2, 12));
+    tools.addView(searchRow, MarketUi.spaced(this, -2, 10));
     search.addTextChangedListener(
         new android.text.TextWatcher() {
           public void beforeTextChanged(CharSequence s, int a, int c, int d) {}
@@ -254,13 +275,15 @@ public final class PersonaMarketActivity extends Activity {
           return true;
         });
     LinearLayout sorting = new LinearLayout(this);
+    sorting.setGravity(Gravity.CENTER_VERTICAL);
+    sortRow = sorting;
     String[] labels = {"最新", "热门", "下载最多"}, values = {"latest", "popular", "imports"};
     for (int i = 0; i < labels.length; i++) {
       final String key = values[i];
-      TextView chip = action(labels[i], false);
+      TextView chip = MarketUi.chip(this, labels[i], 32);
       chip.setTextSize(12);
       chip.setTag(key);
-      sorting.addView(chip, new LinearLayout.LayoutParams(0, -2, 1));
+      sorting.addView(chip, new LinearLayout.LayoutParams(-2, -2));
       if (i < 2) space(sorting, 6);
       chip.setOnClickListener(
           v -> {
@@ -273,24 +296,27 @@ public final class PersonaMarketActivity extends Activity {
     tools.addView(sorting, MarketUi.spaced(this, -2, 10));
     highlightSort(sorting);
     status = text("发现适合当前对话的人设", 12, MarketUi.MUTED);
-    status.setPadding(dp(2), dp(12), 0, 0);
+    status.setPadding(dp(2), dp(10), 0, 0);
     tools.addView(status);
     browse.addView(tools);
     scroll = new ScrollView(this);
     scroll.setClipToPadding(false);
-    scroll.setPadding(dp(20), 0, dp(20), dp(20));
+    scroll.setPadding(dp(16), 0, dp(16), dp(16));
     scroll.setFillViewport(true);
     LinearLayout content = vertical();
     grid = vertical();
     content.addView(grid);
-    more = action("加载更多", false);
-    content.addView(more, MarketUi.spaced(this, -2, 12));
+    more = MarketUi.chip(this, "加载更多", 40);
+    LinearLayout.LayoutParams moreSpace = new LinearLayout.LayoutParams(-2, -2);
+    moreSpace.topMargin = dp(12);
+    moreSpace.gravity = Gravity.CENTER_HORIZONTAL;
+    content.addView(more, moreSpace);
     more.setOnClickListener(v -> load(false));
     scroll.addView(content);
     browse.addView(scroll, new LinearLayout.LayoutParams(-1, 0, 1));
     scroll.addOnLayoutChangeListener(
         (v, l, t, r, b, ol, ot, or, ob) -> {
-          int next = Math.max(1, Math.min(3, (r - l - dp(40) + dp(12)) / dp(304)));
+          int next = Math.max(1, Math.min(3, (r - l - dp(32) + dp(10)) / dp(290)));
           if (next != columns) {
             columns = next;
             render();
@@ -313,8 +339,8 @@ public final class PersonaMarketActivity extends Activity {
       if (v instanceof TextView) {
         TextView chip = (TextView) v;
         boolean chosen = sort.equals(chip.getTag());
-        MarketUi.clickable(chip, chosen ? MarketUi.ACCENT : MarketUi.SOFT, 14);
-        chip.setTextColor(chosen ? Color.WHITE : MarketUi.ACCENT);
+        MarketUi.clickable(chip, chosen ? MarketUi.ACCENT : MarketUi.SOFT, 16);
+        chip.setTextColor(chosen ? Color.WHITE : MarketUi.MUTED);
       }
     }
   }
@@ -331,10 +357,13 @@ public final class PersonaMarketActivity extends Activity {
   }
 
   private void updateTabs() {
-    MarketUi.clickable(marketTab, !local ? MarketUi.ACCENT : MarketUi.SOFT, 16);
-    marketTab.setTextColor(!local ? Color.WHITE : MarketUi.ACCENT);
-    MarketUi.clickable(localTab, local ? MarketUi.ACCENT : MarketUi.SOFT, 16);
-    localTab.setTextColor(local ? Color.WHITE : MarketUi.ACCENT);
+    MarketUi.clickable(marketTab, !local ? MarketUi.ACCENT : MarketUi.SOFT, 15);
+    marketTab.setTextColor(!local ? Color.WHITE : MarketUi.MUTED);
+    marketTab.setTypeface(null, !local ? Typeface.BOLD : Typeface.NORMAL);
+    MarketUi.clickable(localTab, local ? MarketUi.ACCENT : MarketUi.SOFT, 15);
+    localTab.setTextColor(local ? Color.WHITE : MarketUi.MUTED);
+    localTab.setTypeface(null, local ? Typeface.BOLD : Typeface.NORMAL);
+    if (sortRow != null) sortRow.setVisibility(local ? View.GONE : View.VISIBLE);
     updateRefresh();
   }
 
@@ -439,21 +468,21 @@ public final class PersonaMarketActivity extends Activity {
     }
     status.setText(
         local
-            ? "已下载 " + shown.size() + " 项 · 当前：" + selectedTitle()
+            ? "本地保存 " + shown.size() + " 项 · 当前" + (userPersona()?"用户":"AI") + "人设：" + selectedTitle()
             : busy ? "正在加载人设…" : "已显示 " + shown.size() + " / " + total + " 项");
     if (shown.isEmpty() && !busy)
       empty(
-          local ? "还没有下载人设" : query.isEmpty() ? "暂无人设" : "没有匹配的人设",
-          local ? "在发现页下载后，可以在此查看、更换或移除。" : "试试其他关键词，或稍后再来看看。");
+          local ? "还没有保存人设" : query.isEmpty() ? "暂无人设" : "没有匹配的人设",
+          local ? "新增私有人设，或从发现页下载后，在这里轮换。" : "试试其他关键词，或稍后再来看看。");
     for (int i = 0; i < shown.size(); i += columns) {
       LinearLayout row = new LinearLayout(this);
       row.setBaselineAligned(false);
       for (int c = 0; c < columns; c++) {
-        if (c > 0) space(row, 12);
+        if (c > 0) space(row, 10);
         View card = i + c < shown.size() ? card(shown.get(i + c), local) : new View(this);
         row.addView(card, new LinearLayout.LayoutParams(0, -1, 1));
       }
-      grid.addView(row, MarketUi.spaced(this, -2, 12));
+      grid.addView(row, MarketUi.spaced(this, -2, 10));
     }
     more.setVisibility(!local && (hasNext || busy) ? View.VISIBLE : View.GONE);
     more.setEnabled(!busy);
@@ -488,12 +517,12 @@ public final class PersonaMarketActivity extends Activity {
     String id = item.optString("id");
     boolean chosen = id.equals(selectedId());
     LinearLayout box = vertical();
-    box.setPadding(dp(18), dp(18), dp(18), dp(16));
-    box.setBackground(MarketUi.shape(this, Color.WHITE, 24));
+    box.setPadding(dp(14), dp(14), dp(14), dp(12));
+    box.setBackground(MarketUi.shape(this, Color.WHITE, 18));
     LinearLayout titleRow = new LinearLayout(this);
     titleRow.setGravity(Gravity.CENTER_VERTICAL);
     TextView symbol =
-        text(name(item).isEmpty() ? "人" : name(item).substring(0, 1), 21, MarketUi.ACCENT);
+        text(name(item).isEmpty() ? "人" : name(item).substring(0, 1), 18, MarketUi.ACCENT);
     symbol.setTypeface(null, Typeface.BOLD);
     symbol.setGravity(Gravity.CENTER);
     symbol.setBackground(MarketUi.shape(this, MarketUi.SOFT, 16));
@@ -505,55 +534,55 @@ public final class PersonaMarketActivity extends Activity {
     cover.setScaleType(android.widget.ImageView.ScaleType.CENTER_CROP);
     cover.setContentDescription(name(item) + "封面");
     thumbnail.addView(cover, new FrameLayout.LayoutParams(-1, -1));
-    titleRow.addView(thumbnail, new LinearLayout.LayoutParams(dp(48), dp(48)));
+    titleRow.addView(thumbnail, new LinearLayout.LayoutParams(dp(42), dp(42)));
     images.load(cover, item.optString("cover", ""));
     LinearLayout labels = vertical();
-    labels.setPadding(dp(12), 0, 0, 0);
-    TextView title = text(name(item), 17, MarketUi.TEXT);
+    labels.setPadding(dp(10), 0, 0, 0);
+    TextView title = text(name(item), 15, MarketUi.TEXT);
     title.setTypeface(null, Typeface.BOLD);
-    title.setMaxLines(2);
+    title.setMaxLines(1);
     title.setEllipsize(TextUtils.TruncateAt.END);
     labels.addView(title);
-    TextView author = text(item.optString("author", saved ? "本机已保存" : "人设市场"), 11, MarketUi.MUTED);
+    TextView author = text(item.optBoolean("local")?"本地私有 · 不会上传":item.optString("author", saved ? "本机已保存" : "人设市场"), 11, MarketUi.MUTED);
     author.setMaxLines(1);
     author.setEllipsize(TextUtils.TruncateAt.END);
-    author.setPadding(0, dp(5), 0, 0);
+    author.setPadding(0, dp(4), 0, 0);
     labels.addView(author);
     titleRow.addView(labels, new LinearLayout.LayoutParams(0, -2, 1));
     box.addView(titleRow);
     if (item.optBoolean("is_r18")) {
       TextView rating = text("R18 · 成人内容", 11, Color.rgb(154, 72, 27));
-      rating.setPadding(dp(10), dp(5), dp(10), dp(5));
-      rating.setBackground(MarketUi.shape(this, Color.rgb(255, 240, 228), 10));
+      rating.setPadding(dp(8), dp(3), dp(8), dp(3));
+      rating.setBackground(MarketUi.shape(this, Color.rgb(255, 240, 228), 8));
       LinearLayout.LayoutParams badge = new LinearLayout.LayoutParams(-2, -2);
-      badge.topMargin = dp(10);
+      badge.topMargin = dp(8);
       box.addView(rating, badge);
     }
     TextView summary = text(item.optString("summary", "暂无介绍"), 13, MarketUi.MUTED);
     summary.setMinLines(2);
-    summary.setMaxLines(3);
+    summary.setMaxLines(2);
     summary.setEllipsize(TextUtils.TruncateAt.END);
-    box.addView(summary, MarketUi.spaced(this, -2, 12));
+    if(!item.optBoolean("local"))box.addView(summary, MarketUi.spaced(this, -2, 10));
     TextView tags = text(tags(item.optJSONArray("tags")), 11, MarketUi.ACCENT);
     tags.setMaxLines(1);
     tags.setEllipsize(TextUtils.TruncateAt.END);
-    box.addView(tags, MarketUi.spaced(this, -2, 10));
+    if(!item.optBoolean("local"))box.addView(tags, MarketUi.spaced(this, -2, 8));
     TextView foot =
         text(
-            saved ? (chosen ? "使用中" : "已下载 · 可离线选择") : item.optLong("imports") + " 次下载",
+            saved ? (chosen ? "使用中" : "已保存 · 可离线选择") : item.optLong("imports") + " 次下载",
             11,
             MarketUi.MUTED);
-    box.addView(foot, MarketUi.spaced(this, -2, 10));
+    box.addView(foot, MarketUi.spaced(this, -2, 8));
     LinearLayout actions = new LinearLayout(this);
-    TextView view = action("查看人设", false),
+    TextView view = cardAction("查看人设", false),
         download =
-            action(
+            cardAction(
                 saved ? (chosen ? "取消选择" : "使用") : (PersonaStore.contains(this, id) ? "已下载" : "下载"),
                 true);
-    actions.addView(view, new LinearLayout.LayoutParams(0, -2, 2));
+    actions.addView(view, new LinearLayout.LayoutParams(0, -2, 1));
     space(actions, 8);
     actions.addView(download, new LinearLayout.LayoutParams(0, -2, 1));
-    box.addView(actions, MarketUi.spaced(this, -2, 14));
+    box.addView(actions, MarketUi.spaced(this, -2, 12));
     if (!saved) {
       int icon = getResources().getIdentifier("ic_market_download", "drawable", getPackageName());
       if (icon != 0) {
@@ -562,6 +591,9 @@ public final class PersonaMarketActivity extends Activity {
       }
     }
     view.setOnClickListener(v -> detail(item, saved));
+    if(saved&&item.optBoolean("local")){
+      view.setText("编辑人设");view.setOnClickListener(v -> editLocal(item));
+    }
     download.setEnabled(!downloading.contains(id));
     download.setAlpha(downloading.contains(id) ? .5f : 1);
     download.setOnClickListener(
@@ -570,7 +602,7 @@ public final class PersonaMarketActivity extends Activity {
             try {
               choose(chosen?"":id);
               render();
-              toast(chosen ? "已取消人设，不影响普通提示词" : userPersona()?"已选择用户人设，下一条消息随附件发送":"已选择，下一次新对话生效");
+              toast(chosen ? "已取消人设，下一条消息更新角色附件" : userPersona()?"已选择用户人设，下一条消息随附件发送":"已选择 AI 人设，下一条消息随附件发送");
             } catch (Exception error) {
               toast(message(error));
             }
@@ -581,8 +613,8 @@ public final class PersonaMarketActivity extends Activity {
           v -> {
             AlertDialog d =
                 new AlertDialog.Builder(this)
-                    .setTitle("移除下载的人设？")
-                    .setMessage("不会删除现有会话或普通提示词。")
+                    .setTitle(item.optBoolean("local")?"删除本地私有人设？":"移除下载的人设？")
+                    .setMessage(item.optBoolean("local")?"此人设仅保存在本机，删除后无法找回。正在使用它的角色选择也会取消；已有聊天记录不受影响。":"只移除本机副本；服务器仍保留时可以重新下载。已有聊天记录不受影响。")
                     .setNegativeButton("取消", null)
                     .setPositiveButton(
                         "移除",
@@ -600,6 +632,26 @@ public final class PersonaMarketActivity extends Activity {
             return true;
           });
     return box;
+  }
+
+  private void editLocal(JSONObject existing) {
+    LinearLayout form=vertical();form.setPadding(dp(20),dp(8),dp(20),dp(12));
+    EditText name=new EditText(this);name.setSingleLine(true);name.setTextSize(14);name.setHint("人设名称");
+    name.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(80)});
+    EditText prompt=new EditText(this);prompt.setTextSize(14);prompt.setHint("系统提示词：描述角色、背景和表达方式");prompt.setGravity(Gravity.TOP);
+    prompt.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_MULTI_LINE);prompt.setMinLines(5);prompt.setMaxLines(12);
+    prompt.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(200000)});
+    if(existing!=null){name.setText(existing.optString("title"));prompt.setText(existing.optString("prompt"));}
+    form.addView(name);form.addView(prompt);
+    TextView note=text("仅保存在本机，可分别选作 AI 或用户人设。长按本地列表中的卡片可删除。",12,MarketUi.MUTED);form.addView(note);
+    ScrollView body=new ScrollView(this);body.addView(form);
+    AlertDialog dialog=new AlertDialog.Builder(this).setTitle(existing==null?"新增本地人设":"编辑本地人设").setView(body).setNegativeButton("取消",null).setPositiveButton("保存",null).create();
+    dialog.setOnShowListener(d->{MiuiStyle.applyDialog(dialog);dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+      try{
+        PersonaStore.saveLocal(this,existing==null?null:existing.optString("id"),name.getText().toString(),prompt.getText().toString());
+        dialog.dismiss();showBrowse();switchTab(true);render();toast("已保存到本地人设列表");
+      }catch(Exception error){toast(error.getMessage());}
+    });});dialog.show();ShellTheme.watch(form);
   }
 
   private void detail(JSONObject item, boolean saved) {
@@ -622,7 +674,7 @@ public final class PersonaMarketActivity extends Activity {
             try {
               choose(item.optString("id"));
               showBrowse();
-              toast(userPersona()?"已选择用户人设，下一条消息随附件发送":"已选择，下一次新对话生效");
+              toast(userPersona()?"已选择用户人设，下一条消息随附件发送":"已选择 AI 人设，下一条消息随附件发送");
             } catch (Exception error) {
               toast(message(error));
             }
