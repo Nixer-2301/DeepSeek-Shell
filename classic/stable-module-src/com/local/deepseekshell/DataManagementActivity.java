@@ -17,6 +17,7 @@ import android.widget.Toast;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.OutputStream;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -33,6 +34,9 @@ import org.json.JSONObject;
 /** Exports local conversation data without exporting connection credentials. */
 public final class DataManagementActivity extends Activity {
     private static final int CREATE_FILE = 9217;
+    private static final int OPEN_FILE = 9218;
+    static final String EXTRA_IMPORT_SINGLE = "import_single_conversation";
+    private static final int MAX_IMPORT_BYTES = 64 * 1024 * 1024;
     private final ArrayList<JSONObject> sessions = new ArrayList<>();
     private RadioGroup format;
     private JSONObject apiArchive = new JSONObject();
@@ -80,6 +84,15 @@ public final class DataManagementActivity extends Activity {
         }
         scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
         UiMotion.enterPage(this,root);
+        if (getIntent().getBooleanExtra(EXTRA_IMPORT_SINGLE, false)) chooseImportFile();
+    }
+
+    private void chooseImportFile() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("application/json");
+        intent.putExtra(Intent.EXTRA_TITLE, "选择单条聊天记录 JSON");
+        startActivityForResult(intent, OPEN_FILE);
     }
 
     private void loadArchives() {
@@ -220,6 +233,17 @@ public final class DataManagementActivity extends Activity {
     @Override protected void onDestroy() { if(isFinishing()) discardPending(); super.onDestroy(); }
     @Override protected void onActivityResult(int requestCode,int resultCode,Intent data) {
         super.onActivityResult(requestCode,resultCode,data);
+        if(requestCode==OPEN_FILE) {
+            if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
+            try {
+                String payload=readImport(data.getData());
+                importSingle(payload);
+                Toast.makeText(this,"已导入单条聊天记录",Toast.LENGTH_SHORT).show();
+            } catch(Exception error) {
+                Toast.makeText(this,"导入失败："+safeError(error),Toast.LENGTH_LONG).show();
+            }
+            return;
+        }
         if(requestCode!=CREATE_FILE)return;
         if(resultCode!=RESULT_OK||data==null||data.getData()==null){discardPending();return;}
         if(pendingFile==null||!pendingFile.isFile()){Toast.makeText(this,"待导出数据已失效，请重新选择会话",Toast.LENGTH_LONG).show();discardPending();return;}
@@ -229,5 +253,94 @@ public final class DataManagementActivity extends Activity {
             Toast.makeText(this,"已导出聊天记录",Toast.LENGTH_SHORT).show();
         }catch(Exception error){Toast.makeText(this,"写入失败："+error.getMessage(),Toast.LENGTH_LONG).show();}
         finally{discardPending();}
+    }
+
+    private String readImport(Uri uri) throws Exception {
+        try(InputStream input=getContentResolver().openInputStream(uri)) {
+            if(input==null)throw new IllegalStateException("无法读取所选文件");
+            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+            byte[] buffer=new byte[8192];int count,total=0;
+            while((count=input.read(buffer))!=-1){total+=count;if(total>MAX_IMPORT_BYTES)throw new IllegalArgumentException("文件超过 64 MiB");bytes.write(buffer,0,count);}
+            return new String(bytes.toByteArray(),StandardCharsets.UTF_8);
+        }
+    }
+
+    private void importSingle(String payload) throws Exception {
+        JSONObject archive=new JSONObject(payload);
+        if(archive.optInt("schema",-1)!=1)throw new IllegalArgumentException("不支持的记录格式");
+        JSONObject conversations=archive.optJSONObject("conversations"), records=archive.optJSONObject("official_records");
+        int apiCount=conversations==null?0:conversations.length();
+        LinkedHashMap<String,Boolean> officialIds=new LinkedHashMap<>();
+        if(records!=null)for(Iterator<String> it=records.keys();it.hasNext();)officialIds.put(officialSessionId(it.next()),Boolean.TRUE);
+        if(apiCount==1&&officialIds.isEmpty()) { importApiConversation(conversations); return; }
+        if(apiCount==0&&officialIds.size()==1&&records!=null&&records.length()>0) { importOfficialConversation(records,officialIds.keySet().iterator().next()); return; }
+        throw new IllegalArgumentException("文件必须只包含一条会话记录（请选择 JSON，不支持 TXT 或全部会话文件）");
+    }
+
+    private void importApiConversation(JSONObject conversations) throws Exception {
+        String sourceId=conversations.keys().next();
+        JSONObject source=sanitize(conversations.optJSONObject(sourceId));
+        JSONArray messages=source.optJSONArray("messages");
+        String connection=source.optString("connection","");
+        if(messages==null||messages.length()==0||connection.isEmpty())throw new IllegalArgumentException("会话内容不完整");
+        if(messages.length()>10000)throw new IllegalArgumentException("单条会话消息数超过 10000 条");
+        java.util.HashSet<String> messageIds=new java.util.HashSet<>();
+        for(int i=0;i<messages.length();i++) {
+            JSONObject message=messages.optJSONObject(i);
+            if(message==null||message.isNull("message_id")||message.isNull("role"))throw new IllegalArgumentException("会话消息格式无效");
+            String id=String.valueOf(message.opt("message_id"));
+            if(!messageIds.add(id))throw new IllegalArgumentException("会话中存在重复消息编号");
+        }
+        for(int i=0;i<messages.length();i++) {
+            JSONObject message=messages.getJSONObject(i);
+            if(!message.isNull("parent_id")&&!messageIds.contains(String.valueOf(message.opt("parent_id"))))throw new IllegalArgumentException("会话消息关系不完整");
+        }
+        Activity owner=AboutContent.dataOwner();
+        if(owner==null)throw new IllegalStateException("应用数据尚未就绪");
+        String scope=dataScope(owner),key="api-sessions-"+scope;
+        JSONObject current=readArchive(owner,key,"sessions");
+        JSONObject currentSessions=current.getJSONObject("sessions");
+        String importedId;
+        do { importedId="shell-import-"+Long.toString(System.currentTimeMillis(),36)+"-"+Long.toString((long)(Math.random()*Long.MAX_VALUE),36); } while(currentSessions.has(importedId));
+        source.put("id",importedId);
+        if(source.optString("title","").isEmpty())source.put("title","导入的聊天记录");
+        currentSessions.put(importedId,source);
+        LegacyBackupMigration.writeText(field(owner,"vault"),key,current.toString());
+    }
+
+    private void importOfficialConversation(JSONObject incoming,String conversationId) throws Exception {
+        Activity owner=AboutContent.dataOwner();
+        if(owner==null)throw new IllegalStateException("应用数据尚未就绪");
+        String scope=dataScope(owner),key="official-retention-"+scope;
+        JSONObject current=readArchive(owner,key,"records");
+        JSONObject currentRecords=current.getJSONObject("records"),clean=sanitize(incoming);
+        for(Iterator<String> it=clean.keys();it.hasNext();) {
+            String recordKey=it.next();
+            if(!belongsToOfficialSession(recordKey,conversationId))throw new IllegalArgumentException("官网会话记录编号不一致");
+            if(currentRecords.has(recordKey))throw new IllegalArgumentException("本机已存在该官网会话记录，未覆盖任何数据");
+        }
+        for(Iterator<String> it=clean.keys();it.hasNext();){String recordKey=it.next();currentRecords.put(recordKey,clean.opt(recordKey));}
+        LegacyBackupMigration.writeText(field(owner,"vault"),key,current.toString());
+    }
+
+    private JSONObject readArchive(Activity owner,String key,String entries) throws Exception {
+        Object vault=field(owner,"vault");String raw=LegacyBackupMigration.readText(vault,key);
+        JSONObject current=raw==null||raw.trim().isEmpty()?new JSONObject():new JSONObject(raw);
+        if(current.length()==0)current.put("schema",1);
+        if(current.optInt("schema",-1)!=1)throw new IllegalStateException("本机记录格式不兼容，未写入数据");
+        JSONObject values=current.optJSONObject(entries);
+        if(values==null){if(current.has(entries))throw new IllegalStateException("本机记录结构无效，未写入数据");values=new JSONObject();current.put(entries,values);}
+        return current;
+    }
+
+    private String dataScope(Activity owner) throws Exception {
+        Object value=field(owner,"dataScope");
+        if(!(value instanceof String)||((String)value).isEmpty())throw new IllegalStateException("应用数据空间尚未就绪");
+        return (String)value;
+    }
+
+    private String safeError(Exception error) {
+        String message=error.getMessage();
+        return message==null||message.trim().isEmpty()?"文件无效或本机数据不可写":message;
     }
 }

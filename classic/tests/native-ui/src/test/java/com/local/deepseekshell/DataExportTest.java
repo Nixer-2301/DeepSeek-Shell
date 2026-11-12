@@ -8,6 +8,7 @@ import android.os.Parcel;
 import android.widget.Button;
 import android.widget.RadioGroup;
 import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.nio.charset.StandardCharsets;
@@ -34,6 +35,7 @@ public class DataExportTest {
     public static final class Vault {
         final Map<String,String> records = new LinkedHashMap<>();
         public String d(String key) { return records.get(key); }
+        public void f(String key,String value) { records.put(key,value); }
     }
     public static class Owner extends Activity {
         final Vault vault = new Vault();
@@ -79,6 +81,54 @@ public class DataExportTest {
         ShadowContentResolver resolver=Shadow.extract(a.getContentResolver()); resolver.registerOutputStream(uri,output);
         a.onActivityResult(9217,Activity.RESULT_OK,new Intent().setData(uri));
         return new String(output.toByteArray(),StandardCharsets.UTF_8);
+    }
+
+    private DataManagementActivity importActivity(Owner owner) throws Exception {
+        AboutContent.setDataOwner(owner);
+        Intent launch=new Intent().putExtra(DataManagementActivity.EXTRA_IMPORT_SINGLE,true);
+        ActivityController<DataManagementActivity> controller=Robolectric.buildActivity(DataManagementActivity.class,launch).setup();
+        activities.add(controller.get());
+        Intent picker=shadow(controller.get()).getNextStartedActivity();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.getAction());assertEquals("application/json",picker.getType());
+        return controller.get();
+    }
+
+    private void deliverImport(DataManagementActivity activity,String payload) throws Exception {
+        Uri uri=Uri.parse("content://import-fixture/"+System.nanoTime());
+        ShadowContentResolver resolver=Shadow.extract(activity.getContentResolver());
+        resolver.registerInputStream(uri,new ByteArrayInputStream(payload.getBytes(StandardCharsets.UTF_8)));
+        activity.onActivityResult(9218,Activity.RESULT_OK,new Intent().setData(uri));
+    }
+
+    @Test public void importsSingleApiConversationWithFreshIdAndPreservesExistingSessions() throws Exception {
+        Owner owner=owner();JSONObject conversation=new JSONObject().put("id","source-id").put("title","Imported").put("connection","api")
+                .put("messages",new JSONArray().put(new JSONObject().put("message_id",11).put("parent_id",JSONObject.NULL).put("role","USER").put("status","FINISHED").put("content","hello"))
+                        .put(new JSONObject().put("message_id",12).put("parent_id",11).put("role","ASSISTANT").put("status","FINISHED").put("content","answer")))
+                .put("current_message_id",12);
+        JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("source-id",conversation)).put("official_records",new JSONObject());
+        deliverImport(importActivity(owner),file.toString());
+        JSONObject stored=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope)).getJSONObject("sessions");
+        assertEquals(3,stored.length());assertTrue(stored.has("api-a"));assertTrue(stored.has("api-b"));
+        JSONObject imported=stored.getJSONObject(stored.keys().next());
+        for(java.util.Iterator<String> it=stored.keys();it.hasNext();){JSONObject candidate=stored.getJSONObject(it.next());if("Imported".equals(candidate.optString("title")))imported=candidate;}
+        assertNotEquals("source-id",imported.getString("id"));assertEquals("Imported",imported.getString("title"));
+        assertEquals(2,imported.getJSONArray("messages").length());assertEquals(12,imported.getInt("current_message_id"));
+    }
+
+    @Test public void invalidMultiConversationImportLeavesArchivesUntouched() throws Exception {
+        Owner owner=owner();String before=owner.vault.records.get("api-sessions-"+owner.dataScope);
+        JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("one",new JSONObject()).put("two",new JSONObject())).put("official_records",new JSONObject());
+        deliverImport(importActivity(owner),file.toString());
+        assertEquals(before,owner.vault.records.get("api-sessions-"+owner.dataScope));
+    }
+
+    @Test public void duplicateOfficialRecordsRejectWholeImportWithoutOverwrite() throws Exception {
+        Owner owner=owner();String before=owner.vault.records.get("official-retention-"+owner.dataScope);
+        JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject()).put("official_records",new JSONObject()
+                .put("account|chat-42|message-1",new JSONObject().put("current",new JSONObject().put("text","replacement")))
+                .put("account|chat-42|new-message",new JSONObject().put("current",new JSONObject().put("text","new"))));
+        deliverImport(importActivity(owner),file.toString());
+        assertEquals(before,owner.vault.records.get("official-retention-"+owner.dataScope));
     }
 
     @Test public void officialKeyUsesConversationSegment() {

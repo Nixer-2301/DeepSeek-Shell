@@ -63,6 +63,25 @@ public final class AboutContent {
             try { owner.startActivity(new Intent(owner, DataManagementActivity.class)); }
             catch (RuntimeException error) { Toast.makeText(owner, "无法打开数据管理：" + error.getMessage(), Toast.LENGTH_SHORT).show(); }
         });
+        TextView importRecord = MarketUi.action(activity, "导入单条聊天记录", false);
+        importRecord.setContentDescription("数据管理：导入单条聊天记录");
+        LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(-1, -2);
+        importParams.topMargin = MarketUi.dp(activity, 8);
+        layout.addView(importRecord, importParams);
+        importRecord.setOnClickListener(v -> {
+            Activity owner = dataOwner.get();
+            if (owner == null) owner = activity;
+            try { owner.startActivity(new Intent(owner, DataManagementActivity.class).putExtra(DataManagementActivity.EXTRA_IMPORT_SINGLE, true)); }
+            catch (RuntimeException error) { Toast.makeText(owner, "无法打开导入：" + error.getMessage(), Toast.LENGTH_SHORT).show(); }
+        });
+        if (ToolDiagnostics.isEnabled(activity)) {
+            TextView diagnostics = MarketUi.action(activity, "导出官网工具诊断日志", false);
+            diagnostics.setContentDescription("导出官网工具诊断日志");
+            LinearLayout.LayoutParams diagnosticsParams = new LinearLayout.LayoutParams(-1, -2);
+            diagnosticsParams.topMargin = MarketUi.dp(activity, 8);
+            layout.addView(diagnostics, diagnosticsParams);
+            diagnostics.setOnClickListener(v -> activity.startActivity(new Intent(activity, ToolDiagnosticsActivity.class)));
+        }
         layout.addView(MarketUi.text(activity, "协议与数据", 16, MarketUi.TEXT), MarketUi.spaced(activity, -2, 22));
         for (String[] document : new String[][]{{"用户协议", "user-agreement.md"}, {"数据条规", "data-policy.md"}}) {
             TextView button = MarketUi.action(activity, document[0], false);

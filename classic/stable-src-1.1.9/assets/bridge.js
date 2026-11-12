@@ -36,6 +36,15 @@
   const toolRuns=new Map();
   window.ShellHost.toolRunStart=onStop=>{let ended=false;const run=send('tool-run-start',{},event=>{if(event.type==='cancel')onStop?.();if(['cancel','end','error'].includes(event.type)){ended=true;toolRuns.delete(run);}});const finish=()=>{toolRuns.delete(run);if(ended)return Promise.resolve();ended=true;pending.delete(run);return local('tool-run-finish',{run}).catch(()=>{});};toolRuns.set(run,()=>{onStop?.();finish();});return {update:(phase,tools=[])=>ended?Promise.resolve():local('tool-run-update',{run,phase,tools}).catch(()=>{}),finish};};
   window.ShellHost.toolRunError=text=>{const run=[...toolRuns.keys()].pop(),message=String(text||'').replace(/\s+/g,' ').trim().slice(0,300);return run&&message?local('tool-run-error',{run,message}).catch(()=>{}):Promise.resolve();};
+  let toolDiagnosticEnabled;
+  let toolDiagnosticWrites=Promise.resolve();
+  window.ShellHost.toolDiagnostic=(event,data={})=>{
+    if(!toolDiagnosticEnabled)toolDiagnosticEnabled=local('tool-diagnostics-enabled').then(raw=>JSON.parse(raw||'{}').enabled===true).catch(()=>false);
+    const write=async()=>{if(await toolDiagnosticEnabled)await local('tool-diagnostic',{event,data});};
+    toolDiagnosticWrites=toolDiagnosticWrites.then(write,write).catch(()=>{});
+    return toolDiagnosticWrites;
+  };
+  window.ShellHost.toolDiagnosticsFlush=()=>toolDiagnosticWrites;
   window.ShellHost.searchCapabilities=async()=>JSON.parse(await local('web-search-capability')||'{}');
   window.ShellHost.searchConsent=async()=>JSON.parse(await local('web-search-consent')||'{}');
   const webRequest=(action,data,signal)=>new Promise((resolve,reject)=>{

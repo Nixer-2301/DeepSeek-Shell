@@ -4,6 +4,9 @@
   if(location.origin!=='https://chat.deepseek.com'||window.__shellOfficial||!window.ShellHost)return;
   window.__shellOfficial=true;
   const P=window.ShellProtocol,host=window.ShellHost,NativeXHR=window.XMLHttpRequest,nativeFetch=window.fetch.bind(window);
+  const diagnostic=(event,data)=>{try{host.toolDiagnostic?.(event,data||{});}catch{}};
+  const diagnosticTags=raw=>[...new Set(Array.from(String(raw||'').matchAll(/<\/?\s*(tool_step|tool_use|tool_call|final[\w -]{0,12})\s*>/gi),m=>m[1].trim().toLowerCase()).filter(tag=>['tool_step','tool_use','tool_call','final_answer','final answer','final-answer'].includes(tag)))];
+  const diagnosticId=()=>crypto.randomUUID();
   let config,scope=null,archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}},writes=Promise.resolve(),saveTimer,preinjection,officialRuntime,persistenceError=false;
   const running=new Map(),toolRuns=new Map(),toolControllers=new Map();let resumeHeaders=null,identityHeader=null,identityEpoch=0,identityPending=null,skillDispatch=null;
   const KEEPALIVE=': shell-keepalive\n\n',KEEPALIVE_MS=10000;
@@ -379,7 +382,8 @@
   function toolProjection(session,messages,meta){
     const agent=window.ShellToolsAgent,hidden=new Set(),parents=new Map(),finals=new Map(),handled=new Set();
     for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session){handled.add(r.messageId);if(agent&&(r.final||r.phase==='failed'||r.skillRequests))finals.set(r.messageId,agent.displayText(r));for(const id of r.hiddenIds||[]){hidden.add(id);parents.set(id,r.messageId);}}
-    if(meta&&hidden.has(meta.current_message_id))meta.current_message_id=parents.get(meta.current_message_id);
+    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session)diagnostic('history_tool_projection',{phase:r.phase||'unknown',messageId:r.messageId,currentMessageId:meta?.current_message_id??0,hiddenCount:(r.hiddenIds||[]).length,historyCount:messages.length,hasFinal:!!r.final,finalLength:r.final?.length||0,visibleMessagePresent:messages.some(message=>message.message_id===r.messageId)});
+    if(meta&&hidden.has(meta.current_message_id)){const previous=meta.current_message_id;meta.current_message_id=parents.get(previous);diagnostic('history_current_remapped',{currentMessageId:previous,parentMessageId:meta.current_message_id,historyCount:messages.length});}
     const shown=messages.filter(m=>!hidden.has(m.message_id)).map(m=>{
       const copy=P.copy(m);if(parents.has(copy.parent_id))copy.parent_id=parents.get(copy.parent_id);
       if(copy.role==='ASSISTANT'&&!finals.has(copy.message_id)){
@@ -395,7 +399,8 @@
     if(archive.toolTraces[key])return toolRuns.get(runKey)||Promise.resolve(archive.toolTraces[key]);
     if(!binding.toolHeaders||binding.operation==='/api/v0/chat/resume_stream')return;
     if(toolRuns.has(runKey))return Promise.resolve(null);
-    const parsed=P.ToolProtocol.parse(raw),r=agent.record(binding.session,messageId,raw,parsed.calls);r.account=scope;r.hiddenIds=[];archive.toolTraces[key]=r;refreshToolView(binding.session);
+    const traceId=diagnosticId(),parsed=P.ToolProtocol.parse(raw),r=agent.record(binding.session,messageId,raw,parsed.calls);r.account=scope;r.hiddenIds=[];archive.toolTraces[key]=r;refreshToolView(binding.session);
+    diagnostic('official_tool_turn_started',{traceId,phase:'first_response',messageId,hasProtocol:parsed.hasProtocol,hasTool:parsed.hasTool,hasFinal:parsed.hasFinal,pending:parsed.pending,parseError:!!parsed.error,tagNames:diagnosticTags(raw),callCount:parsed.calls.length,stepCount:parsed.steps.length});
     const controller=new AbortController();toolControllers.set(runKey,controller);
     // Only stop_stream, account/scope changes and pagehide cancel tools. The renderer may drop or
     // resume its transport (watchdog, background, visibility) while tools are legitimately running.
@@ -417,7 +422,7 @@
         let currentRaw=raw,parent=messageId,finalOnly=false,stepOnly=0,rounds=0,overLimit=0;const ids=new Set(),limit=P.ToolProtocol.maxRounds;
         r.calls=[];
         for(let round=0;;round++){
-        check(controller.signal);const part=P.ToolProtocol.parse(currentRaw);if(part.error||part.pending)throw Error(part.error||'协议标签未闭合，未执行');agent.addSteps(r,part,round);
+        check(controller.signal);const part=P.ToolProtocol.parse(currentRaw);diagnostic('continuation_response_parsed',{traceId,phase:'model_response',round,rounds,hasProtocol:part.hasProtocol,hasTool:part.hasTool,hasFinal:part.hasFinal,pending:part.pending,parseError:!!part.error,tagNames:diagnosticTags(currentRaw),callCount:part.calls.length,stepCount:part.steps.length,finalLength:part.final?.length||0});if(part.error||part.pending)throw Error(part.error||'协议标签未闭合，未执行');agent.addSteps(r,part,round);
         if(part.hasFinal){if(!part.final)throw Error('工具后的最终回答为空');r.ack=part.final;r.final=part.final;r.head=parent;r.phase='done';break;}
         let calls=P.copy(part.calls);if(calls.length>5)throw Error('单轮最多调用 5 个工具');if(calls.length&&finalOnly)throw Error('操作失败或被拒绝后未继续执行工具');
         // A user-confirmed Skill request is still a tool round and must obey the same cap.
@@ -432,12 +437,14 @@
         if(!calls.length&&++stepOnly>1)throw Error('模型连续只返回步骤，未给出工具或最终回答');if(calls.length)stepOnly=0;
         for(let i=0;i<calls.length;i++){const call=calls[i];if(call.id?.startsWith('shell-call-'))call.id='official-'+messageId+'-'+round+'-'+i;if(ids.has(call.id)||!call.id)throw Error('工具 ID 无效或重复');ids.add(call.id);}
         const batch=agent.record(binding.session,messageId,currentRaw,calls);batch.origin=origin;r.calls.push(...calls);
+        diagnostic('tool_round_dispatch',{traceId,phase:'tool_dispatch',round,rounds,callCount:calls.length,toolNames:calls.map(call=>call.function.name)});
         if(calls.length&&rounds>=limit){
           // The model ignored the round limit: report the calls as not executed and ask once more for the answer.
           if(++overLimit>1)throw Error('已达本次 '+limit+' 轮工具调用上限，模型仍在调用工具');
           batch.results=calls.map((call,index)=>({index,name:call.function.name,ok:false,error:'已达本条消息 '+limit+' 轮工具调用上限，本次未执行；请直接回答，未完成的部分请用户下一轮继续'}));batch.phase='results';
         }else if(calls.length){rounds++;r.round=rounds;await progress?.update('executing',calls.map(c=>c.function.name));await agent.execute(batch,scope+'|'+binding.session,controller.signal,persist,r);}
         check(controller.signal);if(scope!==r.account)throw Error('账号已切换');r.phase='confirming';await persist();agent.register(r);
+        diagnostic('tool_round_results',{traceId,phase:'tool_results',round,rounds,resultCount:batch.results.length,successCount:batch.results.filter(item=>item.ok).length,failedCount:batch.results.filter(item=>!item.ok).length});
         const files=[];for(const result of batch.results){const id=result.ok&&result.result?.screenshot?.image_id;if(!id)continue;if(!host.toolImage)throw Error('截图附件通道未就绪');const image=await host.toolImage(id);check(controller.signal);const bytes=Uint8Array.from(atob(image.base64),c=>c.charCodeAt(0));files.push(await uploadToolFile(new File([bytes],image.name||'工具截图.jpg',{type:image.mime||'image/jpeg'}),binding.toolHeaders,controller.signal));}
         await progress?.update('thinking');
         const path='/api/v0/chat/completion',headers=await proof(path,binding.toolHeaders,controller.signal);
@@ -445,28 +452,33 @@
         finalOnly=finalOnly||P.ToolProtocol.halts(batch.results);
         const instruction=P.ToolProtocol.continuation(r.origin,batch.results,{finalOnly:finalOnly||overLimit>0,repair:!calls.length,round:rounds});
         const payload={...binding.toolPayload,chat_session_id:binding.session,parent_message_id:parent,prompt:instruction,ref_file_ids:files.map(f=>f.id),search_enabled:false,thinking_enabled:!!binding.toolPayload.thinking_enabled};delete payload.client_stream_id;
+        diagnostic('continuation_request_started',{traceId,phase:'continuation_request',round,rounds,parentMessageId:parent,toolCount:calls.length,screenshotAttachmentCount:files.length,finalOnly});
         let nextId=null;
-        const reducer=new P.OfficialReducer(),parser=new P.SseReader(event=>{
+        const reducer=new P.OfficialReducer();let parserEvents=0,closeEvents=0;
+        const parser=new P.SseReader(event=>{
           const value=JSON.parse(event.data);
+          parserEvents++;if(event.event==='close'||event.event==='finish')closeEvents++;
           if(event.event==='ready'){
             if(!Number.isSafeInteger(value.request_message_id)||!Number.isSafeInteger(value.response_message_id))throw Error('工具确认编号无效');
-            nextId=value.response_message_id;r.ackId=nextId;r.hiddenIds.push(value.request_message_id,value.response_message_id);save();
+            nextId=value.response_message_id;r.ackId=nextId;r.hiddenIds.push(value.request_message_id,value.response_message_id);save();diagnostic('continuation_ready',{traceId,phase:'continuation_ready',round,requestMessageId:value.request_message_id,responseMessageId:value.response_message_id,parentMessageId:parent,hiddenCount:r.hiddenIds.length});
           }
           if(['message','delta'].includes(event.event)&&Object.hasOwn(value,'v'))reducer.apply(value);
           if(['error','failed'].includes(event.event)||event.event==='toast'&&value.type==='error')throw Error('官网工具确认失败');
         });
-        const response=await bounded(nativeFetch(location.origin+path,{method:'POST',headers,body:JSON.stringify(payload),credentials:'same-origin',redirect:'error',signal:controller.signal}),controller.signal);
+        let response;try{response=await bounded(nativeFetch(location.origin+path,{method:'POST',headers,body:JSON.stringify(payload),credentials:'same-origin',redirect:'error',signal:controller.signal}),controller.signal);}
+        catch(error){diagnostic('continuation_transport_error',{traceId,phase:'continuation_transport',round,errorType:error?.name||'Error'});throw error;}
+        diagnostic('continuation_http_response',{traceId,phase:'continuation_http',round,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':response.headers.get('content-type')?.includes('json')?'json':'other'});
         if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))throw Error('工具确认请求未成功');
         reader=response.body.getReader();const decoder=new TextDecoder();let bytes=0;
         for(;;){const part=await bounded(reader.read(),controller.signal,45000);if(part.done)break;bytes+=part.value.length;if(bytes>1024*1024)throw Error('工具确认响应过大');parser.feed(decoder.decode(part.value,{stream:true}));}
-        parser.feed(decoder.decode());if(!nextId||!P.completedMessage({...reducer.root.response,role:'ASSISTANT'}))throw Error('工具后的回答中断，未自动重试');
+        parser.feed(decoder.decode());const continuationCompleted=P.completedMessage({...reducer.root.response,role:'ASSISTANT'});diagnostic('continuation_stream_complete',{traceId,phase:'continuation_stream',round,rounds,ready:!!nextId,responseMessageId:nextId,parentMessageId:reducer.root.response?.parent_id,messageStatus:reducer.root.response?.status||'UNKNOWN',completed:continuationCompleted,responseBytes:bytes,parserEvents,closeEvents});if(!nextId||!continuationCompleted)throw Error('工具后的回答中断，未自动重试');
         await reader.cancel().catch(()=>{});reader=null;
         const answer=P.messageText(reducer.root.response);if(!answer.trim()||answer.length>200000)throw Error('工具后的回答为空或过长，未自动重试');
         check(controller.signal);if(scope!==r.account)throw Error('账号已切换');
-        currentRaw=answer;parent=nextId;r.head=nextId;await persist();
+        currentRaw=answer;parent=nextId;r.head=nextId;diagnostic('continuation_answer_classified',{traceId,phase:'answer_classification',round,rounds,...(()=>{const result=P.ToolProtocol.parse(answer);return {hasProtocol:result.hasProtocol,hasTool:result.hasTool,hasFinal:result.hasFinal,pending:result.pending,parseError:!!result.error,tagNames:diagnosticTags(answer),finalLength:result.final?.length||0};})()});await persist();
         }
-      }catch(error){r.phase='failed';r.error=error.message||'工具结果未确认，未自动重试';}
-      finally{if(reader)await reader.cancel().catch(()=>{});await persist().catch(()=>{});agent.register(r);toolControllers.delete(runKey);await progress?.finish();}
+      }catch(error){r.phase='failed';r.error=error.message||'工具结果未确认，未自动重试';diagnostic('official_tool_turn_failed',{traceId,phase:r.phase,rounds:r.round||0,errorType:error?.name||'Error',hiddenCount:r.hiddenIds.length,hasFinal:!!r.final});}
+      finally{if(reader)await reader.cancel().catch(()=>{});await persist().catch(()=>{});diagnostic('official_tool_turn_finished',{traceId,phase:r.phase,rounds:r.round||0,hiddenCount:r.hiddenIds.length,hasFinal:!!r.final,finalLength:r.final?.length||0});agent.register(r);toolControllers.delete(runKey);await progress?.finish();}
       return r;
     })();toolRuns.set(runKey,work);work.finally(()=>toolRuns.delete(runKey));return work;
   }
@@ -578,7 +590,7 @@
           window.__shellOneShotPrompt?.complete(binding.turn,config).catch(()=>notify('一次性提示词状态保存失败，预约已保留'));
         if(binding.memoryRevision){archive.memoryRevisions[binding.memoryRevision.key]=binding.memoryRevision.revision;persist().catch(()=>notify('记忆版本保存失败，下轮会重送记忆'));}
         if(binding.withdrawnRevision){archive.withdrawnRevisionsSent[binding.withdrawnRevision.key]=binding.withdrawnRevision.signature;persist().catch(()=>notify('撤回原文状态保存失败，下轮会重送'));}
-        if(window.ShellToolsAgent&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'}))toolWork=officialToolTurn(binding,messageId,P.messageText(reducer.root.response))||null;
+        if(window.ShellToolsAgent&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){const initialRaw=P.messageText(reducer.root.response),initialParsed=P.ToolProtocol.parse(initialRaw);if(initialParsed.hasProtocol)diagnostic('visible_tool_response_complete',{phase:'visible_response',messageId,messageStatus:reducer.root.response?.status||'UNKNOWN',hasProtocol:initialParsed.hasProtocol,hasTool:initialParsed.hasTool,hasFinal:initialParsed.hasFinal,pending:initialParsed.pending,parseError:!!initialParsed.error,tagNames:diagnosticTags(initialRaw),callCount:initialParsed.calls.length,stepCount:initialParsed.steps.length});toolWork=officialToolTurn(binding,messageId,initialRaw)||null;}
         if(binding.scope===scope&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'}))Promise.resolve(toolWork).catch(()=>{}).finally(()=>setTimeout(()=>warmNext(null),0));
         else setTimeout(()=>window.__shellSkillHandle?.(P.messageText(reducer.root.response),'official:'+binding.session+':'+messageId),250);
       }
@@ -609,7 +621,7 @@
           if(!(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)))return '';
           const shown=P.ToolProtocol.display(raw,false);return P.frame('delta',{p:'response/fragments',o:'SET',v:[...(reducer.root.response?.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(shown).filter(f=>f.type==='RESPONSE')]})+P.frame('toast',{type:'error',content:'工具指令未执行；工具通道未就绪或本次请求未授权'} )+P.frame('delta',{p:'response/status',o:'SET',v:'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
         }
-        const r=await toolWork;let out='';
+        const r=await toolWork;await host.toolDiagnosticsFlush?.();let out='';
         if(binding.scope!==scope)return P.frame('delta',{p:'response/status',o:'SET',v:'INCOMPLETE'})+P.frame('finish',{})+P.frame('close',{});
         const shown=r?window.ShellToolsAgent.displayText(r):P.ToolProtocol.display(P.messageText(reducer.root.response),false);
         if(shown)out+=P.frame('delta',{p:'response/fragments',o:'SET',v:[...(reducer.root.response?.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(shown).filter(f=>f.type==='RESPONSE')]});

@@ -117,6 +117,8 @@ node "$PSScriptRoot\tests\tool-target.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Tool result target/continuation regression failed" }
 node "$PSScriptRoot\tests\official-agent.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official hidden-tool regression failed" }
+node "$PSScriptRoot\tests\official-diagnostics.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official tool diagnostics regression failed" }
 node "$PSScriptRoot\tests\official-skill-attachment.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official Skill attachment regression failed" }
 node "$PSScriptRoot\tests\protocol-guard.test.js"

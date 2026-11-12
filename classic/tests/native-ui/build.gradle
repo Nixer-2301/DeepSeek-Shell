@@ -5,6 +5,7 @@ sourceSets.main.java {
     srcDir '../../stable-module-src'
     include 'com/local/deepseekshell/*.java'
 }
+sourceSets.test.java.exclude 'com/local/deepseekshell/OfflineApiRequest.java'
 configurations { androidTestAars }
 dependencies {
     implementation fileTree(dir: '../../vendor/shizuku', include: ['*.jar'])
@@ -57,7 +58,7 @@ tasks.register('layoutProbe', JavaExec) {
     classpath = sourceSets.test.runtimeClasspath + files(layout.buildDirectory.dir('test-aars')).asFileTree.matching { include '*.jar' }
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(21) }
     mainClass = 'org.junit.runner.JUnitCore'
-    args 'com.local.deepseekshell.MarketLayoutTest', 'com.local.deepseekshell.MarketFlowTest', 'com.local.deepseekshell.EntryLoginTest', 'com.local.deepseekshell.BackupMigrationTest', 'com.local.deepseekshell.MigrationPermissionTest', 'com.local.deepseekshell.AboutGroupsTest', 'com.local.deepseekshell.FeedbackTest', 'com.local.deepseekshell.DataExportTest', 'com.local.deepseekshell.MemorySpaceTest', 'com.local.deepseekshell.UiMotionTest', 'com.local.deepseekshell.ShellThemeTest'
+    args 'com.local.deepseekshell.MarketLayoutTest', 'com.local.deepseekshell.MarketFlowTest', 'com.local.deepseekshell.EntryLoginTest', 'com.local.deepseekshell.BackupMigrationTest', 'com.local.deepseekshell.MigrationPermissionTest', 'com.local.deepseekshell.AboutGroupsTest', 'com.local.deepseekshell.FeedbackTest', 'com.local.deepseekshell.DataExportTest', 'com.local.deepseekshell.ToolDiagnosticsTest', 'com.local.deepseekshell.MemorySpaceTest', 'com.local.deepseekshell.UiMotionTest', 'com.local.deepseekshell.ShellThemeTest'
     systemProperty 'robolectric.dependency.repo.url', 'https://repo.maven.apache.org/maven2'
     systemProperty 'shell.debug.session', 'shell-v141-entry-login-migration-fd277d'
     systemProperty 'shell.debug.trace.enabled', project.findProperty('debugTrace') ?: 'false'

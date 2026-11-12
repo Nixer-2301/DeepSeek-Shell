@@ -21,6 +21,7 @@ public final class SkillBridge {
     /** Gecko uses the existing ShellNative request/reply channel instead of addJavascriptInterface. */
     public static boolean handleMessage(Activity activity, JSONObject request, Object callback) {
         if (ToolRunService.handleMessage(activity, request, callback)) return true;
+        if (ToolDiagnostics.handleMessage(activity, request, callback)) return true;
         if (LocalToolBridge.handleMessage(activity, request, callback)) return true;
         if (DeepSeekWebSearch.handleMessage(activity, request, callback)) return true;
         if (MemoryRecallBridge.handleMessage(activity, request, callback)) return true;
