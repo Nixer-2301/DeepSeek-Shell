@@ -304,9 +304,11 @@
       if(typeof original.prompt!=='string'||original.prompt.length>200000||!Array.isArray(original.ref_file_ids||[])||JSON.stringify(original).length>300000)throw Error('首轮消息或附件引用不受支持，未发送');
       assertAttachmentCapacity(original.ref_file_ids||[],0,'首轮消息');
       const check=()=>{if(signal?.aborted)throw Error('已停止预注入，原消息未继续发送');};
+      let authorized=false;
+      const authorize=async()=>{if(authorized)return;await deps.authorize?.();authorized=true;check();};
       this.busy.add(key);
       try{
-        check();await deps.authorize?.();check();
+        check();await authorize();
         let record=Object.hasOwn(this.journal,key)?this.journal[key]:null;
         if((deps.serverOnly||deps.managedOnly)&&record?.template&&!seedAllowed(record,deps))throw Error(deps.serverOnly?'仅支持服务器提示词，请新建会话':'提示词来源未确认，请新建会话');
         if(record&&['ready','seeding','forwarding','done'].includes(record.phase)&&deps.recover){
@@ -341,8 +343,11 @@
           record={schema:1,phase:'preparing',original:copy(original),identity:firstInput(original),title:(original.prompt.trim().slice(0,40)||'附件会话')};
           await this.checkpoint(key,record);check();
         }
+        const resolvedPromise=!record.template?Promise.resolve().then(()=>deps.resolve()):Promise.resolve(null);
+        const settingsPromise=Promise.resolve().then(()=>deps.extraFiles?.()||[]);
+        const [resolved,preparedSettingsFiles]=await Promise.all([resolvedPromise,settingsPromise]);
         if(!record.template){
-          const resolved=await deps.resolve();check();
+          check();
           if(typeof resolved.content!=='string'||!resolved.content.trim())throw Error('预注入模板为空或格式异常，原消息未发送');
           if(resolved.content.length>200000)throw Error('预注入模板超过 200000 字安全上限，原消息未发送');
           if((deps.serverOnly||deps.managedOnly)&&!seedAllowed({template:resolved.content,revision:resolved.revision,source:resolved.source,presetId:resolved.presetId,personaId:resolved.personaId},deps))throw Error(deps.serverOnly?'服务器提示词未加载，请重试':'所选提示词未加载，请重试');
@@ -356,7 +361,7 @@
           if(typeof resolved.deliveryId==='string'&&/^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(resolved.deliveryId))record.deliveryId=resolved.deliveryId;
           await this.checkpoint(key,record);check();
         }
-        const settingsFiles=await deps.extraFiles?.()||[];check();
+        const settingsFiles=preparedSettingsFiles;check();
         const requiredFiles=Array.isArray(deps.requiredFiles)?deps.requiredFiles:[];
         if(!Array.isArray(settingsFiles))throw Error('附加说明文件格式异常，原消息未发送');
         if(requiredFiles.length&&(settingsFiles.length!==requiredFiles.length||settingsFiles.some((extra,index)=>extra?.name!==requiredFiles[index])))throw Error('SKILL 命令说明或记忆文件未就绪，原消息未发送');
@@ -386,7 +391,7 @@
         if(!record.files)record.files=[record.file];
         if(record.files.length!==extras.length+1||record.files.some(file=>!file?.id))throw Error('会话设置文件未准备完整，原消息未发送');
         if(record.phase!=='ready'){
-          await deps.authorize?.();check();
+          await authorize();check();
           const prepared=await deps.prepareSeed?.(record.file,record.template,signal);check();
           record.phase='seeding';await this.checkpoint(key,record);check();
           deps.notify?.('发送提示词…');
@@ -395,7 +400,7 @@
           if(!Number.isSafeInteger(result?.parent)||result.parent<=0)throw Error('未确认预注入回复完成，原消息未发送，请核对历史');
           record.parent=result.parent;if(Number.isSafeInteger(result.requestId))record.seedRequestId=result.requestId;record.phase='ready';await this.checkpoint(key,record);check();
         }
-        await deps.authorize?.();check();
+        await authorize();check();
         deps.notify?.('发送消息…');
         return {request:{...copy(original),parent_message_id:record.parent},record};
       }finally{this.busy.delete(key);}

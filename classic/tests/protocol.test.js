@@ -88,9 +88,10 @@ async function testThreeFileInitialization() {
   const journal = {};
   const preinjection = new P.Preinjection(journal, async () => {});
   const original = {chat_session_id: 's1', parent_message_id: null, prompt: '用户消息', ref_file_ids: []};
-  let uploaded = 0, sentIds;
+  let uploaded = 0, sentIds, authorizeCalls = 0;
   const prepared = await preinjection.prepare('s1', original, {
     resolve: async () => ({content: '提示词'}),
+    authorize: async () => { authorizeCalls++; },
     upload: async () => ({id: 'prompt-file'}),
     extraFiles: () => [
       {name: 'Shell-命令说明.txt', content: '命令'},
@@ -105,6 +106,7 @@ async function testThreeFileInitialization() {
     },
   });
   assert.deepStrictEqual(sentIds, ['prompt-file', 'extra-1', 'extra-2']);
+  assert.strictEqual(authorizeCalls, 1, 'one pre-injection only authorizes once');
   assert.strictEqual(prepared.record.memoryRevision, 3);
   assert.strictEqual(prepared.request.prompt, original.prompt);
   const history = [
