@@ -68,6 +68,7 @@
   let store, config, preinjection, writeQueue=Promise.resolve(), persistenceError=false;
   const ready=host.load().then(c=>{
     config=c&&typeof c==='object'?c:{};
+    config.fastPreinjection=config.fastPreinjection!==false;
     if(config.serverPromptsOnly||config.managedPromptsOnly){config.prompt='';config.promptDelivery='file-first';}
     // A malformed or partially migrated session must never leave the WebView
     // blank. Keep the original vault untouched, start an empty in-memory view,
@@ -303,6 +304,17 @@
     paths.push({method,path});if(paths.length>150)paths.shift();
     let data=typeof body==='string'&&body?JSON.parse(body):{};
     const json=value=>({status:200,type:'application/json',body:JSON.stringify(P.envelope(value))});
+    const audioResponse=value=>{const bytes=Uint8Array.from(atob(value.base64||''),char=>char.charCodeAt(0));return {status:200,type:value.mime||'audio/wav',body:bytes};};
+    if(path==='/api/v0/tts'){
+      if(!host.speechTts)throw Error('TTS 通道不可用');
+      const result=await host.speechTts(data);if(result?.ok!==true)throw Error(result?.error||'TTS 请求失败');return audioResponse(result);
+    }
+    if(path==='/api/v0/asr'){
+      if(!host.speechAsr||!(body instanceof FormData))throw Error('ASR 通道不可用');
+      const file=body.get('file');if(!file||typeof file.arrayBuffer!=='function')throw Error('请选择有效音频');
+      const bytes=new Uint8Array(await file.arrayBuffer()),parts=[];for(let offset=0;offset<bytes.length;offset+=32768)parts.push(String.fromCharCode(...bytes.subarray(offset,offset+32768)));
+      const result=await host.speechAsr({file_name:file.name||'audio.wav',mime:file.type||'audio/wav',base64:btoa(parts.join(''))});if(result?.ok!==true)throw Error(result?.error||'ASR 请求失败');return json(result);
+    }
     if(path==='/api/v0/file/upload_file'){
       if(!host.importAttachment||typeof FormData==='undefined'||!(body instanceof FormData))throw Error('文件导入通道不可用');
       const file=body.get('file');if(!file||typeof file.arrayBuffer!=='function')throw Error('请选择有效文件');
@@ -441,10 +453,12 @@
           },
           uploadExtra:async extra=>{const file=await host.importAttachment(new File([extra.content],extra.name,{type:'text/plain'}));return (await filesReady([file.id],signal))[0];},
           recover:async record=>{const messages=currentSession.messages,seed=P.initializationReceipt(messages,record);return {seed,original:seed?.complete?P.originalReceipt(messages,record,seed):null};},
+          fastSeed:config.fastPreinjection===true,
           seed:(file,template,signal,prepared,onReady,files)=>seedApi(currentSession.id,file,template,signal,onReady,files)
         },signal);
         if(prepared.receipt){const receipt=prepared.receipt;emit(P.frame('ready',{request_message_id:receipt.requestId,response_message_id:receipt.parent,model_type:'default'})+P.frame('delta',{v:{response:receipt.answer}})+P.frame('title',{content:P.initializationTitle(prepared.record)})+P.frame('finish',{})+P.frame('close',{}));return {status:200,type:'text/event-stream',body:''};}
         data=prepared.request;selectedPrompt=prepared.record.template;seeded=true;
+        if(prepared.fast)selectedFiles=await filesReady(data.ref_file_ids||[],signal);
       }else if(!everyMessage&&!currentSession.messages.length&&promptEnabled&&host.resolvePrompt){const resolved=await host.resolvePrompt();selectedPrompt=resolved.content;if(typeof selectedPrompt!=='string')throw Error('模板格式异常，未发送');if(selectedPrompt.length>200000)throw Error('提示词超过 200000 字安全上限，未发送');}
       const turnFileIds=[];
       if(operation==='completion'){
@@ -701,3 +715,4 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installButton,{once:true});else installButton();
 })();
+

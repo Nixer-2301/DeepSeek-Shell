@@ -81,6 +81,8 @@
   window.ShellHost.informationState=async()=>JSON.parse(await local('information-state')||'{}');
   window.ShellHost.getBeautyMode=async()=>JSON.parse(await local('beauty-mode')||'{}');
   window.ShellHost.setBeautyMode=async state=>JSON.parse(await local('beauty-mode-set',{mode:state.mode,bubbleColors:state.bubbleColors})||'{}');
+  window.ShellHost.speechTts=async data=>JSON.parse(await local('speech-tts',data)||'{}');
+  window.ShellHost.speechAsr=async data=>JSON.parse(await local('speech-asr',data)||'{}');
   window.ShellHost.promptTurnState=async()=>JSON.parse(await local('prompt-turn-state')||'{}');
   window.ShellHost.promptTurnComplete=async token=>JSON.parse(await local('prompt-turn-complete',{token})||'{}');
   window.ShellSkills={
@@ -122,3 +124,4 @@
     ];
   };
 })();
+

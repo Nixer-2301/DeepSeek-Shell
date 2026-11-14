@@ -35,6 +35,7 @@ public final class AgentApiRequest {
         JSONObject base=(JSONObject)Class.forName("com.local.deepseekshell.OfflineApiRequest").getMethod("body",JSONObject.class,JSONArray.class,String.class).invoke(null,config,messages,call);
         String mode=config.optString("apiRequestMode","chat_completions");
         base.put("model",ApiModelEndpoint.model(config.optString("endpoint"),base.optString("model")));
+        if(DeepSeekWebSearch.official(config))base.put("safety_check",new JSONObject().put("level","low"));
         // The regular API turn also needs provider-native message items. Returning the
         // Chat Completions-shaped messages here made Responses/Messages requests fail
         // with HTTP 422 before an Agent tool call was even started.
@@ -140,3 +141,4 @@ public final class AgentApiRequest {
         }return out;
     }
 }
+

@@ -63,6 +63,13 @@
     const-string v1, "stream"
     const/4 v2, 0x1
     invoke-virtual {v0, v1, v2}, Lorg/json/JSONObject;->put(Ljava/lang/String;Z)Lorg/json/JSONObject;
+    new-instance v3, Lorg/json/JSONObject;
+    invoke-direct {v3}, Lorg/json/JSONObject;-><init>()V
+    const-string v1, "level"
+    const-string v2, "low"
+    invoke-virtual {v3, v1, v2}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
+    const-string v1, "safety_check"
+    invoke-virtual {v0, v1, v3}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
     invoke-static {p0, p2}, Lcom/local/deepseekshell/OfflineApiRequest;->mode(Lorg/json/JSONObject;Ljava/lang/String;)Ljava/lang/String;
     move-result-object v1
     const-string v3, "responses"
@@ -203,3 +210,4 @@
     :done
     return-object p0
 .end method
+
