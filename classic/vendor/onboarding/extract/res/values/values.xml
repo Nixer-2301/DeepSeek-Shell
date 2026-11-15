@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="ob_bg">#FFFFFF</color>
+    <color name="ob_blue">#2F6BFF</color>
+    <color name="ob_blue2">#5B8CFF</color>
+    <color name="ob_card">#F6F7FA</color>
+    <color name="ob_err">#E5484D</color>
+    <color name="ob_fg">#14161C</color>
+    <color name="ob_g2">#8793AD</color>
+    <color name="ob_line">#E6E9F0</color>
+    <color name="ob_mut">#7B8190</color>
+    <color name="ob_ok">#16A05A</color>
+    <color name="ob_ok_line">#74C19E</color>
+    <color name="ob_scrim">#590A0F1E</color>
+    <dimen name="ob_go_size">64dp</dimen>
+    <string name="ob_add">添加人设</string>
+    <string name="ob_api_badge_off">未配置</string>
+    <string name="ob_api_badge_on">已选择</string>
+    <string name="ob_api_title">自定义 API</string>
+    <string name="ob_cfg_need_one">请先完成其中一项配置，或点击右上角跳过</string>
+    <string name="ob_cfg_sub">任选一项或两项完成配置</string>
+    <string name="ob_cfg_title">连接 DeepSeek</string>
+    <string name="ob_delete">删除</string>
+    <string name="ob_err_generic">获取失败，请检查 Base URL 和 API Key</string>
+    <string name="ob_err_key">请输入 API Key</string>
+    <string name="ob_fetch">获取模型</string>
+    <string name="ob_hint_key">API Key</string>
+    <string name="ob_hint_pn">人设名称，例如：写作搭档</string>
+    <string name="ob_hint_pp">描述语气、性格和擅长的事</string>
+    <string name="ob_hint_url">Base URL</string>
+    <string name="ob_mine_title">自定义人设</string>
+    <string name="ob_mkt_badge_off">未登录</string>
+    <string name="ob_mkt_badge_on">已登录</string>
+    <string name="ob_mkt_desc">登录人设市场账号，浏览并同步社区分享的人设。</string>
+    <string name="ob_mkt_logged">已登录 · %1$s</string>
+    <string name="ob_mkt_login">登录人设市场账号</string>
+    <string name="ob_mkt_title">人设市场</string>
+    <string name="ob_next">继续</string>
+    <string name="ob_no_prompt">未填写设定</string>
+    <string name="ob_persona_sub">现在设置，或进入后再添加</string>
+    <string name="ob_persona_title">添加你的人设</string>
+    <string name="ob_resume_chip">初始化未完成，继续设置 ›</string>
+    <string name="ob_sheet_empty">还没有人设，填写后点“添加人设”</string>
+    <string name="ob_sheet_title">我的人设（%1$d）</string>
+    <string name="ob_skip">跳过</string>
+    <string name="ob_splash_en">DeepSeek Shell</string>
+    <string name="ob_splash_zh">欢迎进入</string>
+    <string name="ob_stack_cd">已添加的人设</string>
+    <string name="ob_step_1">初始化设置</string>
+    <string name="ob_step_2">初始化 2/2</string>
+    <string name="ob_web_badge_off">未登录</string>
+    <string name="ob_web_badge_on">已前往登录</string>
+    <string name="ob_web_host">chat.deepseek.com</string>
+    <string name="ob_web_link">登录 DeepSeek 账号</string>
+    <string name="ob_web_title">DeepSeek 官网</string>
+    <style name="ObBadge">
+        <item name="android:background">@drawable/ob_bg_badge</item>
+        <item name="android:textColor">@color/ob_mut</item>
+        <item name="android:textSize">12sp</item>
+        <item name="android:paddingStart">10dp</item>
+        <item name="android:paddingEnd">10dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">4dp</item>
+    </style>
+    <style name="ObBtnText">
+        <item name="android:textColor">@color/ob_blue</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="ObCardTitle">
+        <item name="android:textColor">@color/ob_fg</item>
+        <item name="android:textSize">17sp</item>
+        <item name="android:textStyle">bold</item>
+    </style>
+    <style name="ObField">
+        <item name="android:background">@drawable/ob_bg_field</item>
+        <item name="android:textColor">@color/ob_fg</item>
+        <item name="android:textColorHint">@color/ob_mut</item>
+        <item name="android:textSize">16sp</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">11dp</item>
+        <item name="android:paddingBottom">11dp</item>
+    </style>
+    <style name="ObTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">@color/ob_blue</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:navigationBarColor">@color/ob_bg</item>
+        <item name="android:statusBarColor">@color/ob_bg</item>
+        <item name="android:windowActionModeOverlay">true</item>
+    </style>
+</resources>

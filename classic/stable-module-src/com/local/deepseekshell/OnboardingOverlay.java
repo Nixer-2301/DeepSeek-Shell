@@ -2,57 +2,144 @@ package com.local.deepseekshell;
 
 import android.app.Activity;
 import android.content.Context;
-import android.graphics.Color;
-import android.graphics.Typeface;
-import android.graphics.drawable.GradientDrawable;
-import android.view.Gravity;
-import android.view.View;
-import android.view.ViewGroup;
-import android.view.animation.DecelerateInterpolator;
-import android.widget.Button;
-import android.widget.FrameLayout;
-import android.widget.LinearLayout;
-import android.widget.TextView;
-import org.json.JSONObject;
+import android.content.SharedPreferences;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.lang.reflect.Proxy;
+import java.util.Map;
+import java.util.WeakHashMap;
+import org.json.JSONObject;
 
-/** One-shot first-run guide. It is intentionally a native overlay so Gecko/WebView startup is untouched. */
+/** Host bridge for the reusable first-run flow. */
 final class OnboardingOverlay {
-    private static final String PREFS="shell_onboarding";
-    private static final String DONE="completed";
-    private OnboardingOverlay() {}
+  private static final Map<Activity, State> INSTANCES = new WeakHashMap<>();
 
-    static void maybeShow(Activity activity) {
-        if (activity==null||activity.isFinishing()||activity.isDestroyed()) return;
-        if (activity.getSharedPreferences(PREFS,Context.MODE_PRIVATE).getBoolean(DONE,false)) return;
-        activity.runOnUiThread(()->show(activity));
+  private OnboardingOverlay() {}
+
+  static void maybeShow(Activity activity) {
+    if (activity == null || activity.isFinishing() || activity.isDestroyed()) return;
+    synchronized (INSTANCES) {
+      if (INSTANCES.containsKey(activity)) return;
     }
-
-    private static void show(Activity activity) {
-        ViewGroup content=activity.findViewById(android.R.id.content);if(content==null||content.findViewWithTag("shell-onboarding")!=null)return;
-        FrameLayout page=new FrameLayout(activity);page.setTag("shell-onboarding");page.setAlpha(0f);page.setTranslationY(dp(activity,18));page.setBackground(round(Color.WHITE,28));
-        LinearLayout body=new LinearLayout(activity);body.setOrientation(LinearLayout.VERTICAL);body.setPadding(dp(activity,24),dp(activity,28),dp(activity,24),dp(activity,22));
-        TextView eyebrow=text(activity,"DEEPSEEK SHELL",12,Color.rgb(123,129,144));body.addView(eyebrow,new LinearLayout.LayoutParams(-1,dp(activity,24)));
-        TextView title=text(activity,"欢迎进入",30,Color.rgb(20,22,28));title.setTypeface(Typeface.DEFAULT,Typeface.BOLD);body.addView(title,new LinearLayout.LayoutParams(-1,dp(activity,48)));
-        TextView subtitle=text(activity,"先完成一次初始化，之后将直接进入聊天。",15,Color.rgb(123,129,144));subtitle.setPadding(0,dp(activity,4),0,dp(activity,16));body.addView(subtitle,new LinearLayout.LayoutParams(-1,dp(activity,48)));
-        LinearLayout card=card(activity);String mode=currentMode(activity);String label="api".equals(mode)?"当前将使用自接 API 模式":"默认使用 DeepSeek 官网模式";
-        TextView modeText=text(activity,label+"\n官网模式会保留登录状态；API 模式请在设置中填写地址、模型与 Key。",15,Color.rgb(45,48,58));modeText.setLineSpacing(dp(activity,3),1f);card.addView(modeText);body.addView(card,margin(activity,0,0,0,14));
-        TextView hint=text(activity,"初始化只出现一次。你可以稍后在悬浮窗设置中继续修改连接与人设。",13,Color.rgb(123,129,144));hint.setLineSpacing(dp(activity,2),1f);body.addView(hint,margin(activity,0,0,0,18));
-        LinearLayout actions=new LinearLayout(activity);actions.setGravity(Gravity.CENTER_VERTICAL);actions.setOrientation(LinearLayout.VERTICAL);
-        Button settings=button(activity,"打开 API 设置");settings.setOnClickListener(v->{activity.getSharedPreferences(PREFS,0).edit().putBoolean(DONE,true).apply();dismiss(activity,page,false);try{Method m=activity.getClass().getMethod("O4");m.invoke(activity);}catch(Exception ignored){toast(activity,"请从悬浮窗打开 API 与内核");}});actions.addView(settings,margin(activity,0,0,0,10));
-        Button done=button(activity,"开始使用");done.setTextColor(Color.WHITE);done.setBackground(round(Color.rgb(47,107,255),18));done.setOnClickListener(v->{activity.getSharedPreferences(PREFS,0).edit().putBoolean(DONE,true).apply();dismiss(activity,page,true);});actions.addView(done,new LinearLayout.LayoutParams(-1,dp(activity,52)));
-        body.addView(actions,new LinearLayout.LayoutParams(-1,-2));page.addView(body,new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM));content.addView(page,new ViewGroup.LayoutParams(-1,-1));page.animate().alpha(1f).translationY(0f).setDuration(420).setInterpolator(new DecelerateInterpolator()).start();
+    migrateState(activity);
+    OnboardingHostBackend backend = new OnboardingHostBackend(activity);
+    JSONObject config = config(activity);
+    boolean hasApiKey = !config.optString("key", "").trim().isEmpty();
+    boolean showOnboarding = OnboardingStartPolicy.shouldShow(backend.isWebLoggedIn(), hasApiKey,
+        LegacyBackupMigration.hasLegacyBackup(activity));
+    prepareOnboardingState(activity, showOnboarding);
+    try {
+      OnboardingResourceIds.initialize(activity);
+      ClassLoader loader = activity.getClassLoader();
+      Class<?> backendType = Class.forName("temp.shell.nixer.OnboardingBackend", true, loader);
+      Class<?> overlayType = Class.forName("temp.shell.nixer.OnboardingOverlay", true, loader);
+      Class<?> listenerType = Class.forName("temp.shell.nixer.OnboardingOverlay$Listener", true, loader);
+      Object backendProxy = Proxy.newProxyInstance(loader, new Class<?>[] {backendType}, backend);
+      Object listener = Proxy.newProxyInstance(loader, new Class<?>[] {listenerType},
+          (proxy, method, args) -> {
+            if (method.getName().equals("onSkipped") || method.getName().equals("onFinished"))
+              preferConfiguredMode(activity, backend);
+            return null;
+          });
+      Object overlay = overlayType.getConstructor(Activity.class, backendType, listenerType)
+          .newInstance(activity, backendProxy, listener);
+      State state = new State(overlay, backend);
+      synchronized (INSTANCES) { INSTANCES.put(activity, state); }
+      if ((Boolean) invoke(overlay, "isPending")) activity.runOnUiThread(() -> run(overlay, "show"));
+    } catch (Exception error) {
+      android.util.Log.e("ShellOnboarding", "初始化界面加载失败", error);
     }
+  }
 
-    private static String currentMode(Activity activity){try{Field f=activity.getClass().getDeclaredField("config");f.setAccessible(true);Object value=f.get(activity);if(value instanceof JSONObject)return ((JSONObject)value).optString("mode","");}catch(Exception ignored){}return "";}
-    private static LinearLayout card(Activity a){LinearLayout v=new LinearLayout(a);v.setOrientation(LinearLayout.VERTICAL);v.setPadding(dp(a,16),dp(a,16),dp(a,16),dp(a,16));v.setBackground(round(Color.rgb(246,247,250),20));return v;}
-    private static Button button(Activity a,String value){Button b=new Button(a);b.setText(value);b.setTextSize(15);b.setAllCaps(false);b.setMinHeight(dp(a,52));b.setPadding(dp(a,12),0,dp(a,12),0);b.setBackground(round(Color.rgb(241,244,251),18));return b;}
-    private static TextView text(Activity a,String value,float size,int color){TextView v=new TextView(a);v.setText(value);v.setTextSize(size);v.setTextColor(color);v.setGravity(Gravity.CENTER_VERTICAL);return v;}
-    private static GradientDrawable round(int color,float radius){GradientDrawable d=new GradientDrawable();d.setColor(color);d.setCornerRadius(radius);return d;}
-    private static LinearLayout.LayoutParams margin(Activity a,int l,int t,int r,int b){LinearLayout.LayoutParams p=new LinearLayout.LayoutParams(-1,-2);p.setMargins(dp(a,l),dp(a,t),dp(a,r),dp(a,b));return p;}
-    private static int dp(Activity a,int value){return Math.round(value*a.getResources().getDisplayMetrics().density);}
-    private static void dismiss(Activity a,View page,boolean completed){page.animate().alpha(0f).translationY(dp(a,12)).setDuration(220).withEndAction(()->{if(page.getParent()!=null)((ViewGroup)page.getParent()).removeView(page);}).start();}
-    private static void toast(Activity a,String value){android.widget.Toast.makeText(a,value,android.widget.Toast.LENGTH_SHORT).show();}
+  static boolean handleBack(Activity activity) {
+    State state = instance(activity);
+    return state != null && Boolean.TRUE.equals(invoke(state.overlay, "handleBack"));
+  }
+
+  static void onResume(Activity activity) {
+    State state = instance(activity);
+    if (state == null) return;
+    state.backend.completeMarketLogin();
+    run(state.overlay, "refreshLoginState");
+  }
+
+  static void onDestroy(Activity activity) {
+    State state;
+    synchronized (INSTANCES) { state = INSTANCES.remove(activity); }
+    if (state != null) run(state.overlay, "destroy");
+  }
+
+  private static State instance(Activity activity) {
+    synchronized (INSTANCES) { return INSTANCES.get(activity); }
+  }
+
+  private static Object invoke(Object target, String name) {
+    try { return target.getClass().getMethod(name).invoke(target); }
+    catch (Exception error) { throw new IllegalStateException(error); }
+  }
+
+  private static void run(Object target, String name) {
+    try { target.getClass().getMethod(name).invoke(target); }
+    catch (Exception error) { android.util.Log.e("ShellOnboarding", "初始化流程调用失败", error); }
+  }
+
+  private static void migrateState(Activity activity) {
+    SharedPreferences legacy = activity.getSharedPreferences("shell_onboarding", Context.MODE_PRIVATE);
+    SharedPreferences library = activity.getSharedPreferences("temp_shell_onboarding", Context.MODE_PRIVATE);
+    if (library.contains("done")) return;
+
+    JSONObject config = config(activity);
+    SharedPreferences.Editor edit = library.edit().putInt("schema", 4);
+    String endpoint = config.optString("endpoint", "").trim();
+    String model = config.optString("model", "").trim();
+    if (!endpoint.isEmpty()) edit.putString("base_url", endpoint);
+    if (!model.isEmpty()) edit.putString("model", model);
+    if (legacy.getBoolean("completed", false)) edit.putBoolean("done", true);
+    edit.apply();
+  }
+
+  private static void prepareOnboardingState(Activity activity, boolean show) {
+    SharedPreferences library = activity.getSharedPreferences("temp_shell_onboarding", Context.MODE_PRIVATE);
+    SharedPreferences.Editor edit = library.edit().putInt("schema", 4);
+    if (show) {
+      edit.putBoolean("done", false).putString("step", "SPLASH").putBoolean("web", false)
+          .remove("web_username");
+    } else {
+      edit.putBoolean("done", true);
+    }
+    edit.commit();
+  }
+
+  private static JSONObject config(Activity activity) {
+    try {
+      Field field = activity.getClass().getDeclaredField("config");
+      field.setAccessible(true);
+      Object value = field.get(activity);
+      if (value instanceof JSONObject) return (JSONObject) value;
+    } catch (Exception ignored) { }
+    return new JSONObject();
+  }
+
+  private static void preferConfiguredMode(Activity activity, OnboardingHostBackend backend) {
+    if (activity.isFinishing() || activity.isDestroyed() || backend.isWebLoggedIn()) return;
+    JSONObject config = config(activity);
+    if (config.optString("endpoint").trim().isEmpty()
+        || config.optString("key").trim().isEmpty()
+        || config.optString("model").trim().isEmpty()) return;
+    activity.runOnUiThread(() -> {
+      try {
+        Method switchMode = activity.getClass().getMethod("k4", boolean.class);
+        switchMode.invoke(activity, true);
+      } catch (Exception ignored) { }
+    });
+  }
+
+  private static final class State {
+    final Object overlay;
+    final OnboardingHostBackend backend;
+    State(Object overlay, OnboardingHostBackend backend) {
+      this.overlay = overlay;
+      this.backend = backend;
+    }
+  }
 }
-

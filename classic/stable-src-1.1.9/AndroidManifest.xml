@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="37" android:compileSdkVersionCodename="17" android:versionCode="144" android:versionName="1.2.0-dev-3" package="com.nixer.deepseekshell.dev" platformBuildVersionCode="37" platformBuildVersionName="17">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" android:compileSdkVersion="37" android:compileSdkVersionCodename="17" android:versionCode="151" android:versionName="1.2.0-dev-5" package="com.nixer.deepseekshell.dev" platformBuildVersionCode="37" platformBuildVersionName="17">
     <uses-permission android:name="android.permission.INTERNET"/>
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
@@ -70,13 +70,14 @@
                 <action android:name="android.service.notification.NotificationListenerService"/>
             </intent-filter>
         </service>
-        <service android:exported="true" android:label="Shell 工具文字输入" android:name="com.local.deepseekshell.ShellTextInputService" android:permission="android.permission.BIND_INPUT_METHOD">
+        <service android:exported="true" android:label="DeepSeek Shell Free Dev" android:name="com.local.deepseekshell.ShellTextInputService" android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter><action android:name="android.view.InputMethod"/></intent-filter>
             <meta-data android:name="android.view.im" android:resource="@xml/shell_tool_input"/>
         </service>
         <provider android:authorities="com.nixer.deepseekshell.dev.shizuku" android:exported="true" android:multiprocess="false" android:name="rikka.shizuku.ShizukuProvider" android:permission="android.permission.INTERACT_ACROSS_USERS_FULL"/>
         <meta-data android:name="moe.shizuku.client.V3_SUPPORT" android:value="true"/>
         <activity android:exported="false" android:name="com.local.deepseekshell.PersonaMarketActivity" android:theme="@style/ShellDetailPage" android:windowSoftInputMode="adjustResize"/>
+        <activity android:exported="false" android:name="com.local.deepseekshell.OnboardingLoginActivity" android:windowSoftInputMode="adjustResize"/>
         <service android:enabled="true" android:exported="false" android:isolatedProcess="false" android:name="org.mozilla.gecko.crashhelper.CrashHelper" android:process=":crashhelper_disable_art_image_" android:stopWithTask="true"/>
         <service android:enabled="true" android:exported="false" android:isolatedProcess="false" android:name="org.mozilla.gecko.media.MediaManager" android:process=":media"/>
         <service android:enabled="true" android:exported="false" android:isolatedProcess="false" android:name="org.mozilla.gecko.process.GeckoChildProcessServices$gmplugin" android:process=":gmplugin_disable_art_image_"/>

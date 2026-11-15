@@ -26,6 +26,12 @@ $apkUpdate = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\ApkUpd
 Assert-True ($apkUpdate.Contains('getPackageArchiveInfo') -and $apkUpdate.Contains('signers(own).equals(signers(target))') -and $apkUpdate.Contains('setInstanceFollowRedirects(false)')) "APK identity, certificate or redirect rejection is missing"
 
 $main = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\MainActivity.smali")
+$onboarding = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\OnboardingOverlay.java")
+$onboardingBackend = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\OnboardingHostBackend.java")
+$backupMigration = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\LegacyBackupMigration.java")
+Assert-True ($onboarding.Contains('config.optString("key"') -and $onboarding.Contains('OnboardingStartPolicy.shouldShow') -and $onboarding.Contains('putString("step", "SPLASH")')) "Blank install must enter onboarding welcome while configured installs are gated"
+Assert-True ($onboardingBackend.Contains('"account-session"') -and $onboardingBackend.Contains('"access_token"') -and $onboardingBackend.Contains('"refresh_token"')) "Official account detection must use stored session credentials"
+Assert-True ($backupMigration.Contains('hasLegacyBackup(Context context)') -and $backupMigration.Contains('!candidates(')) "Onboarding must skip when a legacy archive is discoverable"
 if ((Get-Content -Raw (Join-Path $source 'assets\skill-runtime.js')).Contains('ShellToolsAgent')) {
     foreach ($handler in @('MainActivity$d.smali','i1.smali')) {
         $route = Get-Content -Raw (Join-Path $source ('smali\com\local\deepseekshell\' + $handler))

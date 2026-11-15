@@ -27,6 +27,10 @@ public final class LegacyBackupMigration {
   static boolean access(Context c){return Build.VERSION.SDK_INT>=30?Environment.isExternalStorageManager():c.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE)==PackageManager.PERMISSION_GRANTED;}
   private static SharedPreferences prefs(Context c){return c.getSharedPreferences(PREFS,Context.MODE_PRIVATE);}
   public static void onResume(Activity activity){MAIN.postDelayed(()->checkAccess(activity),500);}
+  static boolean hasLegacyBackup(Context context){
+    if(!access(context))return false;
+    return !candidates(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)).isEmpty();
+  }
   private static void checkAccess(Activity a){
     if(a.isFinishing()||a.isDestroyed()||prefs(a).getBoolean("complete",false))return;
     try {

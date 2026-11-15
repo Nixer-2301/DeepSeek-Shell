@@ -299,6 +299,13 @@
       if(report&&!this.usagePending.has(record.usageEventId)){this.usagePending.add(record.usageEventId);Promise.resolve().then(()=>this.onUse({event_id:record.usageEventId,kind:record.deliveryId?'template_used':'local_template_used',...(record.deliveryId?{delivery_id:record.deliveryId}:{})})).then(()=>{record.usageQueued=true;return this.save();}).catch(()=>{}).finally(()=>this.usagePending.delete(record.usageEventId));}
     }
     async prepare(key,original,deps,signal){
+      if(typeof globalThis.__shellFlow==='function'){
+        deps={...deps};
+        for(const name of ['authorize','resolve','upload','extraFiles','uploadExtra','recover','seed']){
+          const originalStep=deps[name];if(typeof originalStep!=='function')continue;
+          deps[name]=async(...args)=>{const start=Date.now();globalThis.__shellFlow('preinjection_step_start',{preparationStage:name});try{const result=await originalStep(...args);globalThis.__shellFlow('preinjection_step_end',{preparationStage:name,durationMs:Date.now()-start});return result;}catch(error){globalThis.__shellFlow('preinjection_step_error',{preparationStage:name,durationMs:Date.now()-start,errorType:error?.name||'Error'});throw error;}};
+        }
+      }
       if(this.busy.has(key))throw Error('预注入正在进行，请勿重复发送');
       if(this.failedWrites.has(key))throw Error('待发送消息保存失败，请重启后核对历史');
       if(typeof original.prompt!=='string'||original.prompt.length>200000||!Array.isArray(original.ref_file_ids||[])||JSON.stringify(original).length>300000)throw Error('首轮消息或附件引用不受支持，未发送');
@@ -390,6 +397,13 @@
         }
         if(!record.files)record.files=[record.file];
         if(record.files.length!==extras.length+1||record.files.some(file=>!file?.id))throw Error('会话设置文件未准备完整，原消息未发送');
+        if(deps.fastSeed){
+          const attachments=[...(original.ref_file_ids||[]),...record.files.map(file=>file.id)];
+          if(new Set(attachments).size!==attachments.length)throw Error('首轮附件引用重复，未发送');
+          record.phase='ready';record.parent=null;await this.checkpoint(key,record);check();
+          deps.notify?.('提示词已就绪，发送消息…');
+          return {request:{...copy(original),parent_message_id:null,ref_file_ids:attachments},record,fast:true};
+        }
         if(record.phase!=='ready'){
           await authorize();check();
           const prepared=await deps.prepareSeed?.(record.file,record.template,signal);check();

@@ -93,10 +93,12 @@ public final class PersonaMarketActivity extends Activity {
         });
     setContentView(surface);
     surface.requestApplyInsets();
+    boolean onboardingLogin = onboardingMarketLogin();
     buildBrowse();
-    showBrowse();
+    if (onboardingLogin) account();
+    else showBrowse();
     UiMotion.enterPage(this, surface);
-    load(true);
+    if (!onboardingLogin) load(true);
   }
 
   @Override
@@ -795,7 +797,8 @@ public final class PersonaMarketActivity extends Activity {
             "市场账号",
             () -> {
               pendingImport = null;
-              showBrowse();
+              if (onboardingMarketLogin()) finish();
+              else showBrowse();
             },
             false));
     ScrollView sc = new ScrollView(this);
@@ -829,6 +832,10 @@ public final class PersonaMarketActivity extends Activity {
             retry.setOnClickListener(v -> account());
           }
         });
+  }
+
+  private boolean onboardingMarketLogin() {
+    return getIntent().getBooleanExtra("onboarding_market_login", false);
   }
 
   private void renderAccount(LinearLayout content) {

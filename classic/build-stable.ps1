@@ -118,7 +118,9 @@ if ($LASTEXITCODE -ne 0) { throw "Tool result target/continuation regression fai
 node "$PSScriptRoot\tests\official-agent.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official hidden-tool regression failed" }
 node "$PSScriptRoot\tests\official-diagnostics.test.js"
-if ($LASTEXITCODE -ne 0) { throw "Official tool diagnostics regression failed" }
+if ($LASTEXITCODE -ne 0) { throw "Official diagnostics regression failed" }
+node "$PSScriptRoot\tests\model-flow-diagnostics.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Model flow diagnostics regression failed" }
 node "$PSScriptRoot\tests\official-skill-attachment.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official Skill attachment regression failed" }
 node "$PSScriptRoot\tests\protocol-guard.test.js"
@@ -188,6 +190,61 @@ jar cf "$moduleBuild\skill-module.jar" -C "$moduleBuild\classes" .
 & "$buildTools\d8.bat" --min-api 26 --lib $androidJar --output $moduleBuild "$moduleBuild\skill-module.jar" @toolJars
 if ($LASTEXITCODE -ne 0) { throw "SKILL dex compilation failed" }
 
+$onboardingVendor = Join-Path $PSScriptRoot "vendor\onboarding"
+$onboardingDexDir = Join-Path $moduleBuild "onboarding-dex-$([guid]::NewGuid().ToString('N'))"
+New-Item -ItemType Directory -Path $onboardingDexDir | Out-Null
+try {
+    $coreSource = Join-Path $onboardingDexDir "core-source"
+    $coreFiltered = Join-Path $onboardingDexDir "core-filtered"
+    New-Item -ItemType Directory -Path $coreSource,$coreFiltered | Out-Null
+    Push-Location $coreSource
+    try {
+        & jar xf "$onboardingVendor\androidx-core-1.19.1.jar"
+        if ($LASTEXITCODE -ne 0) { throw "AndroidX Core extraction failed" }
+    } finally { Pop-Location }
+    $duplicateCoreClasses = @(
+        "androidx/core/app/CoreComponentFactory",
+        "androidx/core/app/RemoteActionCompat",
+        "androidx/core/app/RemoteActionCompatParcelizer",
+        "androidx/core/graphics/drawable/IconCompat",
+        "androidx/core/graphics/drawable/IconCompatParcelizer",
+        "androidx/core/view/insets/ProtectionLayout",
+        "androidx/core/widget/ContentLoadingProgressBar",
+        "androidx/core/widget/NestedScrollView",
+        "android/support/v4/app/RemoteActionCompatParcelizer",
+        "android/support/v4/graphics/drawable/IconCompatParcelizer"
+    )
+    foreach ($file in Get-ChildItem -LiteralPath $coreSource -Recurse -File) {
+        $relative = $file.FullName.Substring($coreSource.Length).TrimStart('\').Replace('\','/')
+        $className = $relative -replace '\.class$',''
+        if ($duplicateCoreClasses | Where-Object { $className -eq $_ -or $className.StartsWith($_ + '$') }) { continue }
+        $target = Join-Path $coreFiltered $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path -Parent $target) | Out-Null
+        Copy-Item -LiteralPath $file.FullName -Destination $target
+    }
+    $coreJar = Join-Path $onboardingDexDir "androidx-core-filtered.jar"
+    & jar cf $coreJar -C $coreFiltered .
+    if ($LASTEXITCODE -ne 0) { throw "AndroidX Core filtered jar creation failed" }
+    $onboardingInputs = @(
+        "$onboardingVendor\Temp-shell-v5-classes.jar",
+        "$onboardingVendor\onboarding-R.jar",
+        $coreJar,
+        "$onboardingVendor\kotlinx-coroutines-core-1.9.0.dex",
+        "$onboardingVendor\kotlinx-coroutines-android-1.9.0.dex"
+    )
+    foreach ($input in $onboardingInputs) {
+        if (-not (Test-Path -LiteralPath $input -PathType Leaf)) { throw "Onboarding dependency missing: $input" }
+    }
+    & "$buildTools\d8.bat" -JXmx768M -JXss512k -JXX:+UseSerialGC --min-api 26 --lib $androidJar --output $onboardingDexDir @onboardingInputs
+    if ($LASTEXITCODE -ne 0) { throw "Onboarding library DEX compilation failed" }
+    $onboardingDexFiles = @(Get-ChildItem -LiteralPath $onboardingDexDir -Filter "classes*.dex" -File | Sort-Object Name)
+    if ($onboardingDexFiles.Count -ne 1) { throw "Expected one onboarding DEX, found $($onboardingDexFiles.Count)" }
+    $onboardingDexName = "classes3.dex"
+    Copy-Item -LiteralPath $onboardingDexFiles[0].FullName -Destination (Join-Path $moduleBuild $onboardingDexName) -Force
+} finally {
+    if (Test-Path -LiteralPath $onboardingDexDir) { Remove-Item -LiteralPath $onboardingDexDir -Force -Recurse }
+}
+
 if ($IncludeLocalEmbedding) {
     if ($LocalEmbeddingDir) {
         $localEmbedding = [IO.Path]::GetFullPath($LocalEmbeddingDir)
@@ -210,6 +267,9 @@ if ($LASTEXITCODE -ne 0) { throw "APK rebuild failed" }
 Copy-Item -LiteralPath "$moduleBuild\classes.dex" -Destination "$moduleBuild\classes2.dex" -Force
 & jar uf "$moduleBuild\base.apk" -C $moduleBuild classes2.dex
 if ($LASTEXITCODE -ne 0) { throw "DEX insertion failed" }
+if ((& jar tf "$moduleBuild\base.apk") -contains "classes3.dex") { throw "APK already contains classes3.dex before onboarding insertion" }
+& jar uf "$moduleBuild\base.apk" -C $moduleBuild classes3.dex
+if ($LASTEXITCODE -ne 0) { throw "Onboarding DEX insertion failed" }
 # The emulator-only x86_64 Gecko libraries account for ~84 MB compressed.
 # Repack through a temporary directory instead of ZipArchive Update: the latter
 # can leave stale CRC/size records in APKs produced by apktool on Windows.
@@ -222,8 +282,9 @@ try {
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\prepare-gecko-wallpaper.ps1" `
         -SourceArchive "$SourceDir\assets\omni.ja" -OutputArchive (Join-Path $repack "assets\omni.ja")
     if ($LASTEXITCODE -ne 0) { throw "Gecko wallpaper canvas preparation failed" }
-    Repair-DexChecksum (Join-Path $repack "classes.dex")
-    if (Test-Path -LiteralPath (Join-Path $repack "classes2.dex")) { Repair-DexChecksum (Join-Path $repack "classes2.dex") }
+    foreach ($dex in Get-ChildItem -LiteralPath $repack -Filter "classes*.dex" -File) {
+        Repair-DexChecksum $dex.FullName
+    }
     # R8 removed these PQC algorithms but left their lookup tables. Refuse to
     # trim them if a future DEX reintroduces an algorithm or resource reference.
     java "$PSScriptRoot\tests\ApkDevReleaseCheck.java" --pqc-precheck $repack
@@ -287,7 +348,7 @@ $apkEntries = & jar tf $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "APK entry verification failed" }
 $forbiddenProfiles = @($apkEntries | Where-Object { $_ -match '(?i)(baseline\.profm?$|\.dm$)' })
 if ($forbiddenProfiles.Count -ne 0) { throw "APK contains stale runtime profiles: $($forbiddenProfiles -join ', ')" }
-$requiredEntries = @("classes.dex", "classes2.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/protocol-guard.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_roleplay.txt", "assets/builtin_prompt_cold.txt", "assets/builtin_prompt_quality.txt", "assets/builtin_skills/writing.md", "assets/builtin_skills/mored.md", "assets/prompt-deepseek.svg")
+$requiredEntries = @("classes.dex", "classes2.dex", "classes3.dex", "assets/skill-runtime.js", "assets/builtin_skill_system.txt", "assets/adapter.js", "assets/official.js", "assets/protocol-guard.js", "assets/builtin_prompt_armor.md", "assets/builtin_prompt_roleplay.txt", "assets/builtin_prompt_cold.txt", "assets/builtin_prompt_quality.txt", "assets/builtin_skills/writing.md", "assets/builtin_skills/mored.md", "assets/prompt-deepseek.svg")
 if ($IncludeLocalEmbedding) { $requiredEntries += @("lib/arm64-v8a/libshell_embedding.so", "assets/licenses/llama.cpp-LICENSE.txt") }
 foreach ($requiredEntry in $requiredEntries) {
     if ($apkEntries -notcontains $requiredEntry) { throw "APK is missing required entry: $requiredEntry" }

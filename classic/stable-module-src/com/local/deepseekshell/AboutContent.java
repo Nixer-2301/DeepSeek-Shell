@@ -75,8 +75,8 @@ public final class AboutContent {
             catch (RuntimeException error) { Toast.makeText(owner, "无法打开导入：" + error.getMessage(), Toast.LENGTH_SHORT).show(); }
         });
         if (ToolDiagnostics.isEnabled(activity)) {
-            TextView diagnostics = MarketUi.action(activity, "导出官网工具诊断日志", false);
-            diagnostics.setContentDescription("导出官网工具诊断日志");
+            TextView diagnostics = MarketUi.action(activity, "模型请求流程日志", false);
+            diagnostics.setContentDescription("查看并导出模型请求流程日志");
             LinearLayout.LayoutParams diagnosticsParams = new LinearLayout.LayoutParams(-1, -2);
             diagnosticsParams.topMargin = MarketUi.dp(activity, 8);
             layout.addView(diagnostics, diagnosticsParams);

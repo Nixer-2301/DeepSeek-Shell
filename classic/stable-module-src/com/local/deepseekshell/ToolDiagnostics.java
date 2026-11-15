@@ -22,8 +22,9 @@ import java.util.concurrent.Future;
 
 /** Local, content-free diagnostics enabled only in the explicit debug APK. */
 public final class ToolDiagnostics {
-    private static final String VERSION_MARKER = "-debug";
-    private static final String FILE_NAME = "official-tool-diagnostics.jsonl";
+    private static final String PACKAGE_NAME = "com.test.dss";
+    private static final String VERSION_NAME = "1";
+    private static final String FILE_NAME = "model-flow-diagnostics.jsonl";
     private static final int MAX_BYTES = 1024 * 1024;
     private static final int MAX_LINES = 4000;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor(r -> {
@@ -32,13 +33,15 @@ public final class ToolDiagnostics {
         return thread;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
+    private static java.lang.ref.WeakReference<Object> diagnosticPort = new java.lang.ref.WeakReference<>(null);
     private static final Set<String> FIELDS = new HashSet<>(Arrays.asList(
             "traceId", "phase", "round", "rounds", "transport", "method", "httpStatus", "responseBytes",
             "messageId", "requestMessageId", "responseMessageId", "parentMessageId", "currentMessageId",
             "messageStatus", "hasProtocol", "hasTool", "hasFinal", "pending", "parseError", "tagNames",
             "callCount", "toolNames", "stepCount", "hiddenCount", "historyCount", "completed",
             "finalLength", "durationMs", "errorType", "responseContentType", "parserEvents", "closeEvents",
-            "ready", "scopeChanged"
+            "ready", "scopeChanged", "inputKind", "attachmentCount", "contextCount", "promptFileCount",
+            "chunkCount", "requestPath", "flowId", "elapsedMs", "preparationStage", "sourceMode"
     ));
     private static final Set<String> TAGS = new HashSet<>(Arrays.asList("tool_step", "tool_use", "tool_call", "final_answer", "final answer", "final-answer"));
 
@@ -47,14 +50,18 @@ public final class ToolDiagnostics {
     static boolean isEnabled(Context context) {
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-            return isEnabledVersion(info.versionName);
+            return isEnabledIdentity(context.getPackageName(), info.versionName);
         } catch (Exception ignored) {
             return false;
         }
     }
 
     static boolean isEnabledVersion(String versionName) {
-        return versionName != null && versionName.endsWith(VERSION_MARKER);
+        return VERSION_NAME.equals(versionName);
+    }
+
+    static boolean isEnabledIdentity(String packageName, String versionName) {
+        return PACKAGE_NAME.equals(packageName) && VERSION_NAME.equals(versionName);
     }
 
     static boolean handleMessage(Activity activity, JSONObject request, Object callback) {
@@ -65,6 +72,7 @@ public final class ToolDiagnostics {
             reply.put("id", request.optString("id"));
             reply.put("type", "end");
             if ("tool-diagnostics-enabled".equals(action)) {
+                if (isEnabled(activity)) diagnosticPort = new java.lang.ref.WeakReference<>(callback);
                 reply.put("result", new JSONObject().put("enabled", isEnabled(activity)).toString());
             } else if (!isEnabled(activity)) {
                 reply.put("result", new JSONObject().put("ok", false).toString());
@@ -84,6 +92,28 @@ public final class ToolDiagnostics {
             post.invoke(callback, reply.toString());
         } catch (Exception ignored) {}
         return true;
+    }
+
+    public static void nativeResponse(Activity activity, int status) {
+        nativePhase(activity, "native_http_response", status);
+    }
+
+    public static void nativeRequestStarted(Activity activity) {
+        nativePhase(activity, "native_request_started", 0);
+    }
+
+    static void nativePhase(Activity activity, String event, int status) {
+        if (!isEnabled(activity)) return;
+        MAIN.post(() -> {
+            Object port = diagnosticPort.get(); if (port == null) return;
+            try {
+                JSONObject data = new JSONObject().put("sourceMode", "api");
+                if (status > 0) data.put("httpStatus", status);
+                JSONObject value = new JSONObject().put("id", "dss-native-diagnostic").put("type", "diagnostic").put("event", event).put("data", data);
+                java.lang.reflect.Method post = port.getClass().getMethod("postMessage", String.class);
+                post.setAccessible(true); post.invoke(port, value.toString());
+            } catch (Exception ignored) {}
+        });
     }
 
     private static void append(Context context, String event, JSONObject source) throws Exception {
@@ -112,6 +142,11 @@ public final class ToolDiagnostics {
                 String text = ((String) value).trim();
                 if ("traceId".equals(key) && text.matches("[a-fA-F0-9-]{8,64}")) data.put(key, text);
                 else if ("phase".equals(key) && text.matches("[a-z][a-z0-9_-]{0,31}")) data.put(key, text);
+                else if ("flowId".equals(key) && text.matches("[a-fA-F0-9-]{8,64}")) data.put(key, text);
+                else if ("inputKind".equals(key) && Arrays.asList("textarea", "contenteditable", "input", "unknown").contains(text)) data.put(key, text);
+                else if ("requestPath".equals(key) && Arrays.asList("completion", "regenerate", "continue", "edit_message", "resume_stream").contains(text)) data.put(key, text);
+                else if ("sourceMode".equals(key) && Arrays.asList("api", "official").contains(text)) data.put(key, text);
+                else if ("preparationStage".equals(key) && text.matches("[a-z][a-z0-9_-]{0,31}")) data.put(key, text);
                 else if ("transport".equals(key) && Arrays.asList("fetch", "xhr", "unknown").contains(text)) data.put(key, text);
                 else if ("method".equals(key) && Arrays.asList("GET", "POST", "XHR", "fetch").contains(text)) data.put(key, text);
                 else if ("messageStatus".equals(key) && Arrays.asList("WIP", "FINISHED", "INCOMPLETE", "UNKNOWN").contains(text)) data.put(key, text);

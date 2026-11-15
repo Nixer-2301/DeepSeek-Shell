@@ -7,7 +7,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
 function storage(){const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)};}
 function environment(official=false,options={}){
  const sessions=new P.Sessions(),s=sessions.create('api');
- const config={connection:'api',promptEnabled:false,promptEveryMessage:false,data:official?{schema:1,records:{},prompts:{},preinjections:{}}:sessions.data};
+ const config={connection:'api',promptEnabled:false,promptEveryMessage:false,fastPreinjection:false,data:official?{schema:1,records:{},prompts:{},preinjections:{}}:sessions.data};
  const files=new Map(),calls=[],uploads=[],notices=[];let nextResult='end',pendingStream=null,quality=null,qualityCompleted=0;
  const host={load:options.load||(async()=>config),save:async data=>{config.data=P.copy(data);},authorize:async()=>{},notice:text=>notices.push(text),cancel(){},
   personaState:async()=>({enabled:false}),resolvePrompt:async()=>({content:'fixture custom\n【人设背景】\nfixture persona',source:'market',personaId:'ABCDE2'}),

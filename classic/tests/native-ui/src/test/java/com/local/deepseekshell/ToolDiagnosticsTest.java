@@ -11,7 +11,10 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class) @Config(manifest=Config.NONE,sdk=28)
 public class ToolDiagnosticsTest {
     @Test public void onlyTheExplicitDebugVersionEnablesDiagnostics() {
-        assertTrue(ToolDiagnostics.isEnabledVersion("1.2.0-dev-5-debug"));
+        assertTrue(ToolDiagnostics.isEnabledIdentity("com.test.dss", "1"));
+        assertFalse(ToolDiagnostics.isEnabledIdentity("com.nixer.deepseekshell.dev", "1"));
+        assertFalse(ToolDiagnostics.isEnabledIdentity("com.test.dss", "1.2.0-dev-5-debug"));
+        assertTrue(ToolDiagnostics.isEnabledVersion("1"));
         assertFalse(ToolDiagnostics.isEnabledVersion("1.2.0-dev-5"));
         assertFalse(ToolDiagnostics.isEnabledVersion("1.2.0-debug-extra"));
         assertFalse(ToolDiagnostics.isEnabledVersion(null));
@@ -21,6 +24,8 @@ public class ToolDiagnosticsTest {
         JSONObject input = new JSONObject()
                 .put("traceId", "123e4567-e89b-12d3-a456-426614174000")
                 .put("phase", "answer_classification")
+                .put("elapsedMs", 1432)
+                .put("inputKind", "textarea")
                 .put("messageId", 42)
                 .put("hasFinal", false)
                 .put("tagNames", new JSONArray().put("final answer").put("tool_use").put("authorization"))
@@ -32,6 +37,8 @@ public class ToolDiagnosticsTest {
         assertTrue(serialized.contains("final answer"));
         assertTrue(serialized.contains("tool_use"));
         assertTrue(serialized.contains("memory_search"));
+        assertTrue(serialized.contains("1432"));
+        assertTrue(serialized.contains("textarea"));
         assertFalse(serialized.contains("authorization"));
         assertFalse(serialized.contains("private chat body"));
         assertFalse(serialized.contains("private API key"));

@@ -137,10 +137,24 @@ async function testThreeFileInitialization() {
   assert.equal(sent.length,1,'existing message attachments remain references and are not duplicated into the seed upload');
 }
 
+async function testFastInitialization() {
+  const journal = {}, preinjection = new P.Preinjection(journal, async () => {});
+  let seedCalls = 0;
+  const result = await preinjection.prepare('fast', {chat_session_id:'fast',parent_message_id:null,prompt:'用户问题',ref_file_ids:[]}, {
+    fastSeed:true, resolve:async()=>({content:'AI 人设正文'}), authorize:async()=>{}, upload:async()=>({id:'prompt-file'}),
+    extraFiles:()=>[{name:'Shell-命令说明.txt',content:'命令'},{name:'记忆.txt',content:'记忆'}],
+    requiredFiles:P.seedFilenames.slice(1), uploadExtra:async extra=>({id:extra.name}), seed:async()=>{seedCalls++;}
+  });
+  assert.equal(seedCalls,0,'fast API initialization must not issue a confirmation model request');
+  assert.equal(result.fast,true);assert.equal(result.request.parent_message_id,null);
+  assert.deepEqual(result.request.ref_file_ids,['prompt-file','Shell-命令说明.txt','记忆.txt']);
+  assert.equal(result.record.phase,'ready');
+}
+
 testApiFormats();
 testSseBoundaries();
 testSingleReplyPreservesBody();
 testSessionsAndSnapshots();
-testThreeFileInitialization().then(() =>
+testThreeFileInitialization().then(testFastInitialization).then(() =>
   console.log('protocol: API formats, sessions, and three-file initialization passed')
 ).catch(error => { console.error(error); process.exitCode = 1; });

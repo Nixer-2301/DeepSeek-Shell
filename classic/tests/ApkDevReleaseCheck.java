@@ -4,7 +4,9 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.Arrays;
+import java.util.HashSet;
 import java.util.Enumeration;
+import java.util.Set;
 import java.util.zip.Adler32;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
@@ -22,6 +24,27 @@ class ApkDevReleaseCheck {
     static void require(boolean ok,String message) { if(!ok) throw new IllegalStateException(message); }
     static int u16(byte[] b,int n) { return (b[n]&255)|((b[n+1]&255)<<8); }
     static long u32(byte[] b,int n) { return Integer.toUnsignedLong(u16(b,n)|(u16(b,n+2)<<16)); }
+    static Set<String> dexClasses(byte[] dex) {
+        int strings=(int)u32(dex,56), stringsOff=(int)u32(dex,60);
+        int types=(int)u32(dex,64), typesOff=(int)u32(dex,68);
+        int classes=(int)u32(dex,96), classesOff=(int)u32(dex,100);
+        require(strings>=0 && types>=0 && classes>=0,"Invalid DEX ID table sizes");
+        Set<String> result=new HashSet<>();
+        for(int i=0;i<classes;i++) {
+            long classIndex=u32(dex,classesOff+i*32);
+            require(classIndex<types,"Invalid class type index");
+            long descriptorIndex=u32(dex,typesOff+(int)classIndex*4);
+            require(descriptorIndex<strings,"Invalid type descriptor index");
+            int at=(int)u32(dex,stringsOff+(int)descriptorIndex*4);
+            int value;
+            do { require(at<dex.length,"Invalid DEX string data"); value=dex[at++]&255; } while((value&0x80)!=0);
+            int start=at;
+            while(at<dex.length && dex[at]!=0)at++;
+            require(at<dex.length,"Unterminated DEX class descriptor");
+            result.add(new String(dex,start,at-start,StandardCharsets.US_ASCII));
+        }
+        return result;
+    }
     static void requirePqcUnused(byte[] dex,String name) {
         String strings=new String(dex,StandardCharsets.ISO_8859_1);
         for(String algorithm:new String[]{"picnic","sike"}) {
@@ -46,15 +69,18 @@ class ApkDevReleaseCheck {
     }
     public static void main(String[] args) throws Exception {
         if(args.length==2 && args[0].equals("--pqc-precheck")) {
-            for(String name:new String[]{"classes.dex","classes2.dex"}) {
-                File dex=new File(args[1],name);
+            File[] dexes=new File(args[1]).listFiles((dir,name)->name.matches("classes[0-9]*\\.dex"));
+            require(dexes!=null && dexes.length>=2,"PQC precheck DEX files missing");
+            for(File dex:dexes) {
+                String name=dex.getName();
                 require(dex.isFile(),"PQC precheck DEX missing: "+name);
                 requirePqcUnused(Files.readAllBytes(dex.toPath()),name);
             }
-            System.out.println("PQC precheck: both DEX files have no algorithm or resource references");
+            System.out.println("PQC precheck: "+dexes.length+" DEX files have no algorithm or resource references");
             return;
         }
         File file=new File(args[0]); int entries=0,dexFiles=0;
+        Set<String> definedClasses=new HashSet<>();
         try(ZipFile zip=new ZipFile(file)) {
             Enumeration<? extends ZipEntry> all=zip.entries();
             byte[] buffer=new byte[65536];
@@ -75,12 +101,22 @@ class ApkDevReleaseCheck {
                     require(adler.getValue()==u32(dex,8),"DEX checksum mismatch: "+name);
                     require(u32(dex,32)==dex.length,"DEX file size mismatch: "+name);
                     requirePqcUnused(dex,name);
+                    Set<String> currentClasses=dexClasses(dex);
+                    for(String descriptor:currentClasses)
+                        require(definedClasses.add(descriptor),"Duplicate DEX class definition: "+descriptor);
                     if(name.equals("classes2.dex")) {
                         String strings=new String(dex,StandardCharsets.ISO_8859_1);
                         for(String klass:new String[]{"MarketRefreshGate","MarketVerification","PersonaMarketActivity$VerificationForm","MarketUi$Icon","ApkUpdateManager","LegacyBackupArchive","LegacyBackupMigration","PromptTurnState","PromptSelectionBinding","BuiltinPromptResources","AgentApiRequest","MemoryRetrievalProvider","BeautyAssets","ToolRunService","LocalToolImages","InformationStore","InformationSettingsActivity$AvatarPreview","AvatarCropActivity$CropView","SettingsRetention","ToolSessionAuthorization","ApiHttpErrors","AboutActivity","DataManagementActivity","AppFeedback","FeedbackApi"})
                             require(strings.contains(klass),"New runtime class missing: "+klass);
                         require(!strings.contains("shell-market-align-auth-b2356b") && !strings.contains("shell-prompts-transient-stream-567612") && !strings.contains("shell-market-icons-list-141-aed001") && !strings.contains("localhost:8787"),"JVM instrumentation shipped");
                         require(!strings.contains("setWebContentsDebuggingEnabled"),"Temporary WebView debugger shipped");
+                    }
+                    if(name.equals("classes3.dex")) {
+                        for(String klass:new String[]{"Ltemp/shell/nixer/OnboardingOverlay;","Ltemp/shell/nixer/OnboardingBackend;",
+                                "Ltemp/shell/nixer/R$drawable;","Landroidx/core/view/ViewCompat;",
+                                "Landroidx/core/view/WindowInsetsCompat;","Lkotlinx/coroutines/CoroutineScope;",
+                                "Lkotlinx/coroutines/Dispatchers;"})
+                            require(currentClasses.contains(klass),"Onboarding library/runtime class missing: "+klass);
                     }
                     dexFiles++;
                 }
@@ -92,7 +128,7 @@ class ApkDevReleaseCheck {
                 }
                 entries++;
             }
-            require(dexFiles==2,"Expected two DEX files");
+            require(dexFiles==3,"Expected three DEX files");
             requirePqcPackaging(zip);
             require(zip.getEntry("lib/x86_64/libxul.so")==null,"Emulator-only Gecko ABI shipped");
             require(zip.getEntry("resources.arsc").getMethod()==ZipEntry.STORED,"Compressed resource table");
@@ -116,6 +152,6 @@ class ApkDevReleaseCheck {
             }
             require(found,"Resource table not found");
         }
-        System.out.println("Dev APK: "+entries+" ZIP entries CRC checked; 2 DEX checksums valid; resource table stored/aligned; new classes present; no signing/handoff/test residue");
+        System.out.println("Dev APK: "+entries+" ZIP entries CRC checked; "+dexFiles+" DEX checksums valid; resource table stored/aligned; new classes present; no signing/handoff/test residue");
     }
 }

@@ -94,8 +94,11 @@ public final class AgentApiRequest {
         }
     }
     public static JSONObject body(android.app.Activity activity,JSONObject config,JSONArray messages,String call) throws Exception {
+        ToolDiagnostics.nativePhase(activity,"native_materialize_start",0);
         String mode=config.optString("apiRequestMode","chat_completions");
-        return body(config,LocalToolImages.materialize(activity,messages,mode),call);
+        JSONObject result=body(config,LocalToolImages.materialize(activity,messages,mode),call);
+        ToolDiagnostics.nativePhase(activity,"native_body_ready",0);
+        return result;
     }
     static JSONArray responses(JSONArray messages) throws Exception {
         return responses(messages,false);
@@ -141,4 +144,3 @@ public final class AgentApiRequest {
         }return out;
     }
 }
-

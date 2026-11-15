@@ -1,5 +1,5 @@
 param(
-    [ValidateSet('dev','stable')]
+    [ValidateSet('dev','stable','diagnostic')]
     [string]$Channel = 'dev',
     [string]$OutputApk,
     [int]$VersionCode,
@@ -14,7 +14,13 @@ $manifestPath = Join-Path $source 'AndroidManifest.xml'
 $originalBytes = [IO.File]::ReadAllBytes($manifestPath)
 $original = [IO.File]::ReadAllText($manifestPath)
 
-if ($Channel -eq 'dev') {
+if ($Channel -eq 'diagnostic') {
+    if (-not $OutputApk) { throw 'Diagnostic builds require an explicit OutputApk' }
+    $VersionCode = 1
+    $VersionName = '1'
+    $package = 'com.test.dss'
+    $label = 'DSS DEBUG'
+} elseif ($Channel -eq 'dev') {
     if (-not $OutputApk) {
         $OutputApk = Join-Path $root '..\build\.temp\DeepSeek-Shell-Free-v1.2.0-dev-5-v151.apk'
         New-Item -ItemType Directory -Force -Path (Split-Path -Parent $OutputApk) | Out-Null

@@ -16,22 +16,22 @@ import java.util.concurrent.Future;
 /** User-controlled local export for the dedicated official-tool diagnostic APK. */
 public final class ToolDiagnosticsActivity extends Activity {
     private static final int CREATE_LOG = 9234;
-    private static final String FILE_NAME = "shell-official-tool-diagnostics.jsonl";
+    private static final String FILE_NAME = "shell-model-flow-diagnostics.jsonl";
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         if (!ToolDiagnostics.isEnabled(this)) { finish(); return; }
-        setTitle("官网工具诊断");
+        setTitle("模型请求流程诊断");
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.TOP);
         root.setPadding(dp(20), dp(18), dp(20), dp(20));
-        TextView title = new TextView(this); title.setText("官网工具诊断日志"); title.setTextSize(21); title.setTextColor(Color.rgb(28,31,37));
+        TextView title = new TextView(this); title.setText("模型请求流程日志"); title.setTextSize(21); title.setTextColor(Color.rgb(28,31,37));
         root.addView(title, new LinearLayout.LayoutParams(-1, dp(42)));
         TextView note = new TextView(this);
-        note.setText("日志仅保存在本机，最多保留 1 MiB。记录工具轮次、协议标签、消息编号和网络状态，不记录聊天正文、提示词、工具参数/结果或认证信息。复现问题后导出 JSONL，再通过你选择的方式分享给我。导出文件前请检查日志内容。重新开始会清除当前诊断记录。" );
+        note.setText("日志仅保存在本机，最多保留 1 MiB。聊天页顶部会实时显示从输入框交互、提示词和附件准备、本机桥接、请求与流式响应到消息保存的过程。日志仅记录阶段、耗时、状态和数量，不记录聊天正文、提示词内容、附件名称、工具参数/结果、API Key 或认证信息。复现问题后导出 JSONL；导出前仍请自行检查。重新开始会清除当前诊断记录。" );
         note.setTextSize(13); note.setTextColor(Color.rgb(104,110,120));
         root.addView(note, new LinearLayout.LayoutParams(-1, -2));
         Button export = button("导出诊断日志");

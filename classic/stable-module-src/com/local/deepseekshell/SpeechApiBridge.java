@@ -80,4 +80,3 @@ final class SpeechApiBridge {
     private static byte[] read(HttpURLConnection c) throws Exception {InputStream input;try{input=c.getInputStream();}catch(Exception error){input=c.getErrorStream();}if(input==null)return new byte[0];try(InputStream in=input;ByteArrayOutputStream out=new ByteArrayOutputStream()){byte[] buffer=new byte[8192];int n;while((n=in.read(buffer))!=-1)out.write(buffer,0,n);return out.toByteArray();}}
     private static void reply(Object callback,String id,JSONObject result,String error){try{JSONObject value=new JSONObject().put("id",id).put("type",error==null?"end":"error");if(error==null)value.put("result",result.toString());else value.put("message",error);java.lang.reflect.Method method=callback.getClass().getMethod("postMessage",String.class);method.setAccessible(true);method.invoke(callback,value.toString());}catch(Exception ignored){}}
 }
-

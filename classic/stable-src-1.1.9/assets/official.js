@@ -4,7 +4,7 @@
   if(location.origin!=='https://chat.deepseek.com'||window.__shellOfficial||!window.ShellHost)return;
   window.__shellOfficial=true;
   const P=window.ShellProtocol,host=window.ShellHost,NativeXHR=window.XMLHttpRequest,nativeFetch=window.fetch.bind(window);
-  const diagnostic=(event,data)=>{try{host.toolDiagnostic?.(event,data||{});}catch{}};
+  const diagnostic=(event,data)=>{try{if(window.__shellFlow)window.__shellFlow(event,{sourceMode:'official',...data});else host.toolDiagnostic?.(event,data||{});}catch{}};
   const diagnosticTags=raw=>[...new Set(Array.from(String(raw||'').matchAll(/<\/?\s*(tool_step|tool_use|tool_call|final[\w -]{0,12})\s*>/gi),m=>m[1].trim().toLowerCase()).filter(tag=>['tool_step','tool_use','tool_call','final_answer','final answer','final-answer'].includes(tag)))];
   const diagnosticId=()=>crypto.randomUUID();
   let config,scope=null,archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}},writes=Promise.resolve(),saveTimer,preinjection,officialRuntime,persistenceError=false;
@@ -280,7 +280,8 @@
     if(new Headers(transport.headers||{}).has('authorization'))await ensureScope(transport.headers,transport.signal);
     if(scope&&new Headers(transport.headers||{}).has('authorization'))resumeHeaders={scope,headers:privateHeaders(transport.headers)};
     if(scope)await window.ShellConversationMemory?.register(scope+'|'+data.chat_session_id,undefined,'official');
-    const binding={body,session:data.chat_session_id,scope,operation:url.pathname};
+    const binding={body,session:data.chat_session_id,scope,operation:url.pathname,flowId:globalThis.crypto?.randomUUID?.()||Date.now().toString(16)+'-'+Math.random().toString(16).slice(2),diagnosticStarted:Date.now()};
+    diagnostic('official_request_started',{flowId:binding.flowId,phase:'request_intercepted',requestPath:url.pathname.split('/').at(-1),attachmentCount:data.ref_file_ids?.length||0});
     if(pendingSkill&&data.prompt==='请参阅附件内容'){
       check(pendingSkill.controller.signal);
       if(pendingSkill.record.account!==scope||pendingSkill.record.session!==binding.session)throw Error('账号或对话已改变，Skill 未发送');
@@ -580,8 +581,12 @@
     const retention=new P.Retention();
     const reducer=new P.OfficialReducer(s=>{const before=retention.revisions.length;retention.accept(s,config.retention);if(retention.revisions.length!==before)changed=true;});
     const reader=new P.SseReader(e=>{
+      if(!binding.diagnosticEvents)diagnostic('official_first_sse',{flowId:binding.flowId,phase:'first_sse'});
+      binding.diagnosticEvents=(binding.diagnosticEvents||0)+1;
+      if(binding.diagnosticEvents===1||binding.diagnosticEvents%50===0)diagnostic('official_sse_progress',{flowId:binding.flowId,parserEvents:binding.diagnosticEvents});
       let data;try{data=JSON.parse(e.data);}catch{output+=(e.event==='message'?'':'event: '+e.event+'\n')+'data: '+e.data+'\n\n';return;}
       const ended=!finalized&&(e.event==='finish'||e.event==='close');if(ended)finalized=true;
+      if(ended)diagnostic('official_model_stream_end',{flowId:binding.flowId,messageId,messageStatus:reducer.root.response?.status||'UNKNOWN',parserEvents:binding.diagnosticEvents});
       if(e.event==='ready'){messageId=data.response_message_id;binding.toolRequestId=data.request_message_id;if(binding.toolOrigin)binding.toolOrigin.message_id=data.request_message_id;if(binding.skillDelivery&&Number.isSafeInteger(data.request_message_id)){const pending=binding.skillDelivery;pending.item.sent=true;delete pending.item.pending;pending.resolve();save();window.ShellToolsAgent?.register(pending.record);}if(binding.seedKey){const record=archive.preinjections[binding.seedKey];record.userRequestId=data.request_message_id;record.userResponseId=data.response_message_id;save();}}
       if(e.event==='title'&&binding.scope===scope&&sessionRecord(binding.session))data.content=P.initializationTitle(sessionRecord(binding.session));
       if(ended){
@@ -616,6 +621,7 @@
     });
     return {feed(text){reader.feed(text);const out=output;output='';return out;},get waiting(){return !!toolWork;},complete(){
       return completion||=(async()=>{
+        const finalParsed=P.ToolProtocol.parse(P.messageText(reducer.root.response));diagnostic('official_projection_complete',{flowId:binding.flowId,hasTool:finalParsed.hasTool,hasFinal:finalParsed.hasFinal,finalLength:finalParsed.final?.length||P.messageText(reducer.root.response).length,messageId,messageStatus:reducer.root.response?.status||'UNKNOWN',durationMs:Date.now()-binding.diagnosticStarted});
         if(!toolWork){
           const raw=P.messageText(reducer.root.response),parsed=P.ToolProtocol.parse(raw);
           if(!(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)))return '';
@@ -652,18 +658,20 @@
     // GET resume requests carry their identifiers in the URL. Supplying even
     // an empty body makes Request throw before it can reach the official site.
     const options=['GET','HEAD'].includes(request.method)?{headers}:{body:binding.body,headers};
-    let response;try{check(request.signal);response=await nativeFetch(new Request(request,options));}catch(error){binding.skillDelivery?.reject(error);binding.release?.();throw error;}
+    let response;try{check(request.signal);diagnostic('official_http_start',{flowId:binding.flowId,phase:'model_http',method:request.method,requestPath:url.pathname.split('/').at(-1)});response=await nativeFetch(new Request(request,options));diagnostic('official_http_response',{flowId:binding.flowId,phase:'model_http',httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-binding.diagnosticStarted});}catch(error){diagnostic('official_http_error',{flowId:binding.flowId,phase:'model_http',errorType:error?.name||'Error'});binding.skillDelivery?.reject(error);binding.release?.();throw error;}
     if(binding.release&&response.body){const read=response.body.getReader();response=new Response(new ReadableStream({async pull(controller){try{const p=await read.read();if(p.done){binding.release();controller.close();}else controller.enqueue(p.value);}catch(error){binding.release();controller.error(error);}},cancel(){binding.release();return read.cancel();}}),{status:response.status,statusText:response.statusText,headers:response.headers});}else binding.release?.();
-    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));return response;}
+    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){diagnostic('official_stream_rejected',{flowId:binding.flowId,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other'});binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));return response;}
     const parser=capture(binding),decoder=new TextDecoder(),encoder=new TextEncoder();
     // Tool rounds produce no model bytes for a while; SSE comments keep the renderer's idle watchdog alive.
-    const stream=response.body.pipeThrough(new TransformStream({transform(chunk,controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode(chunk,{stream:true}))));},async flush(controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode())));const keepalive=parser.waiting?setInterval(()=>{try{controller.enqueue(encoder.encode(KEEPALIVE));}catch{}},KEEPALIVE_MS):null;try{controller.enqueue(encoder.encode(await parser.complete()));}finally{if(keepalive)clearInterval(keepalive);}}}));
+    let streamChunks=0;const stream=response.body.pipeThrough(new TransformStream({transform(chunk,controller){if(++streamChunks===1||streamChunks%50===0)diagnostic('official_transport_chunk',{flowId:binding.flowId,chunkCount:streamChunks,responseBytes:chunk.byteLength});controller.enqueue(encoder.encode(parser.feed(decoder.decode(chunk,{stream:true}))));},async flush(controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode())));const keepalive=parser.waiting?setInterval(()=>{try{controller.enqueue(encoder.encode(KEEPALIVE));}catch{}},KEEPALIVE_MS):null;try{controller.enqueue(encoder.encode(await parser.complete()));diagnostic('official_renderer_stream_closed',{flowId:binding.flowId,chunkCount:streamChunks,durationMs:Date.now()-binding.diagnosticStarted});}finally{if(keepalive)clearInterval(keepalive);}}}));
     return new Response(stream,{status:response.status,statusText:response.statusText,headers:responseHeaders(response.headers)});
   };
   class EnhancedXHR extends EventTarget{
     constructor(){super();this.real=new NativeXHR();this.upload=this.real.upload;this.epoch=0;this.readyState=0;this.output='';this.seen=0;
       for(const type of ['readystatechange','progress','load','loadend','error','abort','timeout','loadstart'])this.real.addEventListener(type,e=>{
         this.readyState=this.real.readyState;
+        if(type==='readystatechange'&&this.readyState>=2&&this.binding&&!this.httpLogged){this.httpLogged=true;diagnostic('official_http_response',{flowId:this.binding.flowId,phase:'model_http',httpStatus:this.real.status,responseContentType:this.real.getResponseHeader('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-(this.binding.diagnosticStarted||Date.now())});}
+        if(type==='progress'&&this.binding?.flowId){this.transportProgress=(this.transportProgress||0)+1;if(this.transportProgress===1||this.transportProgress%50===0)diagnostic('official_transport_progress',{flowId:this.binding.flowId,chunkCount:this.transportProgress,responseBytes:e.loaded||0});}
         if((type==='readystatechange'||type==='progress'||type==='load')&&this.readyState>=3)this.process();
         if(this.real.readyState===4&&this.parser?.waiting&&['readystatechange','progress','load','loadend'].includes(type)){
           this.readyState=3;
@@ -681,12 +689,12 @@
         this.dispatchEvent(event);if(typeof this['on'+type]==='function')this['on'+type](event);
       });
     }
-    open(method,url,async=true,user,password){this.abortController?.abort();this.binding?.release?.();this.epoch++;this.deferred=false;this.headers=new Headers();this.virtual=false;this.failed=false;this.jsonOutput=null;this.url=urlOf(url);this.binding=null;this.parser=null;this.output='';this.seen=0;this.async=async;this.real.open(method,this.url?fullHistoryUrl(this.url).href:url,async,user,password);}
+    open(method,url,async=true,user,password){this.abortController?.abort();this.binding?.release?.();this.epoch++;this.deferred=false;this.headers=new Headers();this.virtual=false;this.failed=false;this.httpLogged=false;this.transportProgress=0;this.jsonOutput=null;this.url=urlOf(url);this.binding=null;this.parser=null;this.output='';this.seen=0;this.async=async;this.real.open(method,this.url?fullHistoryUrl(this.url).href:url,async,user,password);}
     send(body){
       const epoch=this.epoch;
       const dispatch=(body,overrides)=>{const headers=new Headers(this.headers);if(overrides)for(const[k,v]of overrides)headers.set(k,v);for(const[k,v]of headers)this.real.setRequestHeader(k,v);this.real.send(body);};
       this.requestBody=body;
-      const fail=error=>{if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;notify(error.message);for(const type of ['readystatechange','error','loadend']){const event=new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);}};
+      const fail=error=>{if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;diagnostic('official_transport_error',{flowId:this.binding?.flowId,errorType:error?.name||'Error'});notify(error.message);for(const type of ['readystatechange','error','loadend']){const event=new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);}};
       if(!isChat(this.url)){if(this.url?.pathname==='/api/v0/chat/stop_stream')stop(body);const send=expectedScope=>{if(epoch!==this.epoch)return;this.expectedScope=expectedScope;dispatch(body);};if(projectedPath(this.url)){this.abortController=new AbortController();ensureScope(this.headers,this.abortController.signal).then(send,fail);}else send(scope);return;}
       if(!this.async){throw Error('增强功能不支持同步聊天请求');}
       this.abortController=new AbortController();
@@ -710,6 +718,25 @@
   }
   for(const [k,v] of Object.entries({UNSENT:0,OPENED:1,HEADERS_RECEIVED:2,LOADING:3,DONE:4})){EnhancedXHR[k]=v;EnhancedXHR.prototype[k]=v;}
   window.XMLHttpRequest=EnhancedXHR;
+  const diagnosticStage=(phase,fn)=>async function(...args){
+    const start=Date.now();diagnostic('official_stage_start',{phase});
+    try{const result=await fn.apply(this,args);diagnostic('official_stage_end',{phase,durationMs:Date.now()-start});return result;}
+    catch(error){diagnostic('official_stage_error',{phase,durationMs:Date.now()-start,errorType:error?.name||'Error'});throw error;}
+  };
+  prepare=diagnosticStage('request_prepare',prepare);
+  ensureScope=diagnosticStage('account_identity',ensureScope);
+  proof=diagnosticStage('proof_of_work',proof);
+  business=diagnosticStage('official_http_json',business);
+  uploadSeed=diagnosticStage('seed_attachment',uploadSeed);
+  uploadToolFile=diagnosticStage('attachment_upload_poll',uploadToolFile);
+  readHistory=diagnosticStage('read_history',readHistory);
+  recoverRecord=diagnosticStage('recover_preinjection',recoverRecord);
+  sendSeed=diagnosticStage('send_seed_receipt',sendSeed);
+  attachChangedCommands=diagnosticStage('attach_tool_catalog',attachChangedCommands);
+  attachChangedMemory=diagnosticStage('attach_memory',attachChangedMemory);
+  attachWithdrawn=diagnosticStage('attach_retained_text',attachWithdrawn);
+  finishPrepare=diagnosticStage('turn_attachments',finishPrepare);
+  persist=diagnosticStage('local_archive_save',persist);
   window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
   ready.catch(()=>notify('增强设置读取失败，未覆盖本机数据；聊天增强暂不可用'));
 })();

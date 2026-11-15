@@ -4,6 +4,7 @@
   if (!['127.0.0.1','localhost','appassets.androidplatform.net'].includes(location.hostname)) return;
   if (window.__shellAdapter) return;
   const P=window.ShellProtocol, host=window.ShellHost;
+  const flow=(event,data={})=>window.__shellFlow?.(event,{sourceMode:'api',...data});
   if (!P || !host) throw Error('Shell host is missing');
   const active=new Map(), paths=[];
   // Search is a separate native JSON request, never a chat protocol switch.
@@ -270,13 +271,14 @@
   }
 
   async function seedApi(sessionId,file,template,signal,onReady,files=[file]){
+    flow('api_preinjection_request_start',{preparationStage:'seed_request',attachmentCount:files.length});
     const run=store.begin(sessionId,config.connection,P.seedInstruction,null,template,files.map(item=>item.id));
     run.session.messages.find(m=>m.message_id===run.userId).attachment_info=P.copy(files);
     run.session.title='新对话';
     await save();await onReady?.({requestId:run.userId,parent:run.assistantId});
     const call='seed-'+run.assistantId+'-'+Date.now();
     let closed=false;
-    const decoder=new P.ApiDecoder(snapshot=>{run.answer.fragments=P.fragments(snapshot.text,snapshot.reasoning);});
+    let seedChunks=0;const decoder=new P.ApiDecoder(snapshot=>{run.answer.fragments=P.fragments(snapshot.text,snapshot.reasoning);if(++seedChunks===1||seedChunks%50===0)flow('api_preinjection_model_snapshot',{preparationStage:'seed_response',chunkCount:seedChunks,finalLength:snapshot.text.length});});
     try{
       await new Promise((resolve,reject)=>{
         const finish=error=>{if(closed)return;closed=true;signal?.removeEventListener('abort',cancel);error?reject(error):resolve();};
@@ -287,9 +289,9 @@
           if(closed)return;
           try{
             if(event.type==='data')decoder.feed(event.text);
-            else if(event.type==='end'){decoder.end();if(!decoder.text.trim())throw Error('预注入未收到可确认的回复，原消息未发送');finish();}
-            else finish(Error(event.message||'预注入中断，原消息未发送；请核对会话历史'));
-          }catch(error){host.cancel(call);finish(error);}
+            else if(event.type==='end'){decoder.end();if(!decoder.text.trim())throw Error('预注入未收到可确认的回复，原消息未发送');flow('api_preinjection_model_complete',{preparationStage:'seed_response',completed:true,finalLength:decoder.text.length,chunkCount:seedChunks});finish();}
+            else {flow('api_preinjection_model_error',{preparationStage:'seed_response',completed:false,errorType:'NativeError'});finish(Error(event.message||'预注入中断，原消息未发送；请核对会话历史'));}
+          }catch(error){flow('api_preinjection_model_error',{preparationStage:'seed_response',completed:false,errorType:error?.name||'Error'});host.cancel(call);finish(error);}
         });}catch(error){finish(error);}
       });
       run.answer.status='FINISHED';await save();return {parent:run.assistantId,requestId:run.userId};
@@ -303,6 +305,7 @@
     if(url.origin!==location.origin)throw Error('API 模式禁止网页向外部发送请求');
     paths.push({method,path});if(paths.length>150)paths.shift();
     let data=typeof body==='string'&&body?JSON.parse(body):{};
+    if(/^\/api\/v0\/chat\/(completion|regenerate|continue|edit_message|resume_stream)$/.test(path))flow('api_request_intercepted',{requestPath:path.split('/').at(-1),attachmentCount:data.ref_file_ids?.length||0});
     const json=value=>({status:200,type:'application/json',body:JSON.stringify(P.envelope(value))});
     const audioResponse=value=>{const bytes=Uint8Array.from(atob(value.base64||''),char=>char.charCodeAt(0));return {status:200,type:value.mime||'audio/wav',body:bytes};};
     if(path==='/api/v0/tts'){
@@ -408,20 +411,25 @@
       const relay=()=>preparer.abort();incomingSignal?.addEventListener('abort',relay,{once:true});if(incomingSignal?.aborted)preparer.abort();signal=preparer.signal;active.set(data.chat_session_id,preparation);
       try {
       const operation=path.split('/').at(-1);
+      flow('api_preparation_start',{requestPath:operation});
       if(persistenceError)throw Error('本机保存失败，未发送消息');
       const turnPlan=await window.__shellOneShotPrompt?.state(config);
       const promptEnabled=turnPlan?.baseEnabled??config.promptEnabled??!!config.prompt;
       const everyMessage=turnPlan?.baseEveryMessage??config.promptEveryMessage;
+      flow('api_prompt_policy_ready',{ready:!!promptEnabled});
       let selectedFiles=data.ref_file_ids?.length?await filesReady(data.ref_file_ids,signal):[];
+      flow('api_attachments_ready',{attachmentCount:selectedFiles.length});
       const reasoningEffort=data.thinking_enabled?'medium':'none';
       await searchReady;
       const webSearch=searchSupported&&data.search_enabled===true;
       const agentWeb=webSearch&&operation!=='continue';
+      flow('api_search_policy_ready',{ready:agentWeb});
       data.search_enabled=webSearch;
       if(webSearch){const consent=await host.searchConsent?.();if(consent?.accepted!==true)throw Error('未启用网页搜索，原消息未发送');searchConsentGranted=true;if(signal?.aborted)throw new DOMException('已停止网页搜索','AbortError');}
       const currentSession=session();
       const memoryConversation=config.connection+'|'+currentSession.id;
       await window.ShellConversationMemory?.register(memoryConversation,currentSession.title||String(data.prompt||'新对话').slice(0,32),'api');
+      flow('api_memory_scope_ready');
       const seedKey=currentSession.id;
       const previousSeed=store.data.preinjections[seedKey];
       let memoryRevisionSent=null;
@@ -441,6 +449,7 @@
       if(operation==='completion'&&data.parent_message_id==null&&
         ((!currentSession.messages.length&&promptEnabled)||store.data.preinjections[seedKey])){
         if(!host.importAttachment)throw Error('预注入文件通道不可用，原消息未发送');
+        flow('api_preinjection_start');
         const prepared=await preinjection.prepare(seedKey,data,{
           authorize:()=>host.authorize?.(),notify:note,explicitRetry:()=>window.__shellPendingExplicitRetry===seedKey,serverOnly:config.serverPromptsOnly,managedOnly:config.managedPromptsOnly,allowLocalPresets:config.allowLocalPresets,
           resolve:()=>{if((config.serverPromptsOnly||config.managedPromptsOnly)&&!host.resolvePrompt)throw Error('所选提示词未加载，请重试');return host.resolvePrompt?host.resolvePrompt():Promise.resolve({content:selectedPrompt});},
@@ -456,6 +465,7 @@
           fastSeed:config.fastPreinjection===true,
           seed:(file,template,signal,prepared,onReady,files)=>seedApi(currentSession.id,file,template,signal,onReady,files)
         },signal);
+        flow('api_preinjection_ready',{ready:!!prepared.fast});
         if(prepared.receipt){const receipt=prepared.receipt;emit(P.frame('ready',{request_message_id:receipt.requestId,response_message_id:receipt.parent,model_type:'default'})+P.frame('delta',{v:{response:receipt.answer}})+P.frame('title',{content:P.initializationTitle(prepared.record)})+P.frame('finish',{})+P.frame('close',{}));return {status:200,type:'text/event-stream',body:''};}
         data=prepared.request;selectedPrompt=prepared.record.template;seeded=true;
         if(prepared.fast)selectedFiles=await filesReady(data.ref_file_ids||[],signal);
@@ -464,6 +474,7 @@
       if(operation==='completion'){
         P.assertAttachmentCapacity(data.ref_file_ids||[],0,'本条消息');
         promptTurn=await window.__shellOneShotPrompt?.begin(turnPlan||{},memoryConversation);
+        flow('api_turn_prompt_ready',{promptFileCount:promptTurn?.files?.length||0});
         const extras=[...refreshedFiles,...(promptTurn?.files||[])];
         if(refreshedPrompt?.trim())extras.unshift({name:P.seedFilename,content:refreshedPrompt});
         P.assertAttachmentCapacity(data.ref_file_ids||[],extras.length,'本次提示词');
@@ -508,6 +519,7 @@
         if(turnFileIds.length)run.session.messages.find(message=>message.message_id===run.userId).turn_file_ids=turnFileIds;
         if(selectedFiles.length)run.session.messages.find(message=>message.message_id===run.userId).attachment_info=P.copy(selectedFiles);
         messages=store.context(run);
+        flow('api_history_context_ready',{contextCount:messages.length});
         if(refreshedPrompt!==null)messages=messages.filter(message=>message.role!=='system'||message.content!==run.session.prompt);
         if(window.ShellToolsAgent){
           window.ShellToolsAgent.setView(run.session.id,run.session.messages,config.connection+'|'+run.session.id);
@@ -523,8 +535,10 @@
           messages.unshift({role:'system',content:window.ShellToolsAgent.webPolicy});
         }
         const forceCompact=manualCompact;manualCompact=false;
+        flow('api_context_organize_start',{contextCount:messages.length});
         try{messages=await prepareContext(run.session.id,messages,forceCompact,signal);}
         catch(compactError){if(signal?.aborted)throw compactError;contextNote('记忆整理未完成，原文保留：'+compactError.message,false,'warning');messages=applyContextSummary(run.session.id,messages).messages;}
+        flow('api_context_organize_ready',{contextCount:messages.length});
         // Compaction may just have committed a new snapshot. Attach that revision in this turn.
         if(operation==='completion'&&window.ShellConversationMemory&&window.__shellMemorySnapshot){
           const snapshot=await window.__shellMemorySnapshot(memoryConversation);
@@ -537,6 +551,7 @@
           }
         }
         await save();
+        flow('api_preparation_saved',{contextCount:messages.length,attachmentCount:data.ref_file_ids?.length||0});
       }catch(error){store.data.sessions[previous.id]=previous;searchView=previous.messages;throw error;}
       if(signal?.aborted){run.answer.status='INCOMPLETE';await save();throw new DOMException('Aborted','AbortError');}
       if(seeded){try{await preinjection.forwarding(seedKey);}catch(error){run.answer.status='INCOMPLETE';await save();throw error;}}
@@ -549,7 +564,9 @@
       const write=(event,value)=>{const part=P.frame(event,value);emit(part);for(const relay of subscribers)relay(part,event);};
       const encoder=new P.SnapshotEncoder({text:run.prefixText||'',reasoning:run.prefixReasoning||''},{deferEmptyResponse:true});
       const speed=liveSpeed(),speedBase=(run.prefixText?.length||0)+(run.prefixReasoning?.length||0);
+      let diagnosticSnapshots=0;
       const onSnapshot=snapshot=>{
+        if(++diagnosticSnapshots===1||diagnosticSnapshots%50===0)flow('api_model_snapshot',{chunkCount:diagnosticSnapshots,finalLength:snapshot.text.length,responseBytes:snapshot.reasoning.length});
         if(run.continuing)snapshot={text:run.prefixText+snapshot.text,reasoning:run.prefixReasoning+(run.prefixReasoning&&snapshot.reasoning?'\n':'')+snapshot.reasoning};
         speed.set(Math.max(0,snapshot.text.length+snapshot.reasoning.length-speedBase));
         const revisionCount=retention.revisions.length;
@@ -572,6 +589,7 @@
       const decoder=new P.ApiDecoder(onSnapshot);
       async function finish(kind,error){
         if(settled)return;settled=true;signal?.removeEventListener('abort',cancel);
+        flow('api_stream_finishing',{completed:kind==='end',errorType:error?.name||'None'});
         run.answer.api_reasoning_content=decoder.reasoning||'';
         clearInterval(checkpoint);speed.stop();
         if(!agentWeb&&reasoningStarted!==null&&reasoningSeconds===null){
@@ -581,6 +599,7 @@
         }
         run.answer.status=kind==='end'?'FINISHED':kind==='cancel'?'INCOMPLETE':'FAILED';
         if(!error&&kind==='end'&&window.ShellToolsAgent){
+          flow('api_tools_start');
           run.answer.status='WIP';
           // stop_stream (active.cancel) stops tools at once. A dropped transport only stops them while the
           // page is visible and no resume_stream reattaches: a backgrounded app keeps running its tools.
@@ -596,6 +615,7 @@
           }else await window.ShellToolsAgent.apiTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin});}
           catch(toolError){note('工具记录保存失败，未自动重试','warning');}
           finally{clearTimeout(dropped);signal?.removeEventListener('abort',transportClosed);run.answer.status=controller.signal.aborted?'INCOMPLETE':error?'FAILED':'FINISHED';}
+          flow('api_tools_complete',{completed:run.answer.status==='FINISHED'});
           if(run.answer.shell_tools&&(run.answer.shell_tools.final||run.answer.shell_tools.phase==='failed')){
             run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent.displayText(run.answer.shell_tools)).filter(f=>f.type==='RESPONSE')];
             write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});
@@ -618,7 +638,8 @@
         write('delta',{p:'response/status',o:'SET',v:run.answer.status});
         write('title',{content:run.session.title});
         write('update_session',{updated_at:run.session.updated_at});
-        clearInterval(heartbeat);active.delete(run.session.id);write('finish',{});write('close',{});resolveStream();
+        flow('api_result_saved',{completed:!error,finalLength:P.messageText(run.answer).length});
+        clearInterval(heartbeat);active.delete(run.session.id);write('finish',{});write('close',{});flow('api_renderer_stream_closed',{messageStatus:run.answer.status});resolveStream();
         if(!window.ShellToolsAgent&&!error&&kind==='end')setTimeout(()=>window.__shellSkillHandle?.(decoder.text,'api:'+run.assistantId),250);
       }
       function cancel(){host.cancel(id);void finish('cancel');}
@@ -631,6 +652,7 @@
       write('ready',{request_message_id:run.userId,response_message_id:run.assistantId,model_type:'default'});
       write('delta',{v:{response:{message_id:run.assistantId,parent_id:run.userId,role:'ASSISTANT',status:'WIP',thinking_enabled:run.answer.thinking_enabled,fragments:P.fragments(run.prefixText||'',run.prefixReasoning||'').filter(f=>f.type!=='RESPONSE'||f.content),inserted_at:Date.now()/1000,updated_at:Date.now()/1000}}});
       if(signal?.aborted||settled){cancel();await done;return {status:200,type:'text/event-stream',body:''};}
+      flow('api_native_stream_start',{contextCount:messages.length});
       try{host.stream(id,messages,event=>{
         if(settled)return;
         try{
@@ -641,7 +663,7 @@
         }catch(e){host.cancel(id);void finish('error',e);}
       });}catch(e){void finish('error',e);}
       await done;return {status:200,type:'text/event-stream',body:''};
-      } finally { window.__shellOneShotPrompt?.release(promptTurn);incomingSignal?.removeEventListener('abort',relay);if(active.get(data.chat_session_id)===preparation)active.delete(data.chat_session_id); }
+      } catch(error){flow('api_request_failed',{errorType:error?.name||'Error'});throw error;} finally { flow('api_request_released');window.__shellOneShotPrompt?.release(promptTurn);incomingSignal?.removeEventListener('abort',relay);if(active.get(data.chat_session_id)===preparation)active.delete(data.chat_session_id); }
     }
     if(path==='/api/v0/users/create_guest_challenge')return json({challenge:{algorithm:'local-api',challenge:'local',salt:'local',signature:'local',expire_at:Date.now()+60000,expire_after:60,difficulty:1}});
     if(path==='/api/v0/users/current'){
@@ -715,4 +737,3 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installButton,{once:true});else installButton();
 })();
-
