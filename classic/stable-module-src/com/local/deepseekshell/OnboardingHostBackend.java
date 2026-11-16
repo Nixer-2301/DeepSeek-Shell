@@ -37,15 +37,18 @@ final class OnboardingHostBackend implements InvocationHandler {
     if (name.equals("hashCode")) return System.identityHashCode(proxy);
     if (name.equals("equals")) return proxy == args[0];
     if (name.equals("openLogin")) {
-      if (!activity.isFinishing() && !activity.isDestroyed())
+      if (!activity.isFinishing() && !activity.isDestroyed()) {
+        activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE).edit()
+            .remove("official_confirmed").remove("validated_at").remove("username").commit();
         activity.startActivity(new Intent(activity, OnboardingLoginActivity.class));
+      }
       return null;
     }
     if (name.equals("currentWebLogin")) {
-      if (!activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE)
-          .getBoolean("official_confirmed", false)) return null;
+      android.content.SharedPreferences prefs = activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE);
+      if (!prefs.getBoolean("official_confirmed", false) || prefs.getLong("validated_at", 0L) <= 0) return null;
       return construct("temp.shell.nixer.WebLogin", new Class<?>[] {String.class},
-          "官网登录已确认");
+          prefs.getString("username", "DeepSeek 用户"));
     }
     if (name.equals("fetchModels")) {
       Object continuation = last(args);
@@ -103,8 +106,8 @@ final class OnboardingHostBackend implements InvocationHandler {
   }
 
   boolean isWebLoggedIn() {
-    if (activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE)
-        .getBoolean("official_confirmed", false)) return true;
+    android.content.SharedPreferences prefs = activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE);
+    if (prefs.getBoolean("official_confirmed", false) && prefs.getLong("validated_at", 0L) > 0) return true;
     try {
       java.lang.reflect.Field field = activity.getClass().getDeclaredField("vault");
       field.setAccessible(true);

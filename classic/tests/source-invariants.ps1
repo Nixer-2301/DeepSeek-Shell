@@ -28,9 +28,13 @@ Assert-True ($apkUpdate.Contains('getPackageArchiveInfo') -and $apkUpdate.Contai
 $main = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\MainActivity.smali")
 $onboarding = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\OnboardingOverlay.java")
 $onboardingBackend = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\OnboardingHostBackend.java")
+$onboardingLogin = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\OnboardingLoginActivity.java")
 $backupMigration = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\LegacyBackupMigration.java")
 Assert-True ($onboarding.Contains('config.optString("key"') -and $onboarding.Contains('OnboardingStartPolicy.shouldShow') -and $onboarding.Contains('putString("step", "SPLASH")')) "Blank install must enter onboarding welcome while configured installs are gated"
+Assert-True ($onboarding.Contains('!config.optString("key", "").trim().isEmpty()') -and $onboarding.Contains('.remove("model")')) "An unbound default API model must not be migrated as selected"
 Assert-True ($onboardingBackend.Contains('"account-session"') -and $onboardingBackend.Contains('"access_token"') -and $onboardingBackend.Contains('"refresh_token"')) "Official account detection must use stored session credentials"
+Assert-True ($onboardingLogin.Contains("/api/v0/users/current") -and $onboardingLogin.Contains("method:'GET'") -and $onboardingLogin.Contains("credentials:'same-origin'") -and $onboardingLogin.Contains('chat.is_muted') -and $onboardingLogin.Contains('mute_until')) "Official onboarding login must verify the read-only account and mute state"
+Assert-True (-not $onboardingLogin.Contains('我已登录，返回初始化') -and -not $onboardingLogin.Contains("method:'POST'")) "Login completion must be automatic and must never send a chat message"
 Assert-True ($backupMigration.Contains('hasLegacyBackup(Context context)') -and $backupMigration.Contains('!candidates(')) "Onboarding must skip when a legacy archive is discoverable"
 if ((Get-Content -Raw (Join-Path $source 'assets\skill-runtime.js')).Contains('ShellToolsAgent')) {
     foreach ($handler in @('MainActivity$d.smali','i1.smali')) {

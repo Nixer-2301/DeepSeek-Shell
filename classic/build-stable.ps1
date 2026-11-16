@@ -177,6 +177,10 @@ javac -encoding UTF-8 -source 8 -target 8 -d "$moduleBuild\test-classes" "$modul
 if ($LASTEXITCODE -ne 0) { throw "API model endpoint test compilation failed" }
 java -cp "$moduleBuild\test-classes" com.local.deepseekshell.ApiModelEndpointTest
 if ($LASTEXITCODE -ne 0) { throw "API model endpoint tests failed" }
+javac -encoding UTF-8 -source 8 -target 8 -cp "$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\OnboardingLoginEligibilityTest.java"
+if ($LASTEXITCODE -ne 0) { throw "Onboarding login eligibility test compilation failed" }
+java -cp "$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.OnboardingLoginEligibilityTest
+if ($LASTEXITCODE -ne 0) { throw "Onboarding login eligibility tests failed" }
 javac -encoding UTF-8 -source 8 -target 8 -cp "$androidJar;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\SkillStoreJvmTest.java"
 if ($LASTEXITCODE -ne 0) { throw "SKILL JVM test compilation failed" }
 java -cp "$androidJar;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.SkillStoreJvmTest

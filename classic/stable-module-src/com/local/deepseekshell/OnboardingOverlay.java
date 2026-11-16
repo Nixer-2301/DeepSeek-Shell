@@ -117,7 +117,9 @@ final class OnboardingOverlay {
     String endpoint = config.optString("endpoint", "").trim();
     String model = config.optString("model", "").trim();
     if (!endpoint.isEmpty()) edit.putString("base_url", endpoint);
-    if (!model.isEmpty()) edit.putString("model", model);
+    if (!endpoint.isEmpty() && !model.isEmpty() && !config.optString("key", "").trim().isEmpty())
+      edit.putString("model", model);
+    else edit.remove("model");
     if (legacy.getBoolean("completed", false)) edit.putBoolean("done", true);
     edit.apply();
   }
@@ -127,7 +129,7 @@ final class OnboardingOverlay {
     SharedPreferences.Editor edit = library.edit().putInt("schema", 4);
     if (show) {
       edit.putBoolean("done", false).putString("step", "SPLASH").putBoolean("web", false)
-          .remove("web_username");
+          .remove("web_username").remove("model");
     } else {
       edit.putBoolean("done", true);
     }
