@@ -225,10 +225,31 @@ try {
     $coreJar = Join-Path $onboardingDexDir "androidx-core-filtered.jar"
     & jar cf $coreJar -C $coreFiltered .
     if ($LASTEXITCODE -ne 0) { throw "AndroidX Core filtered jar creation failed" }
+    $coreRSourceDir = Join-Path $onboardingDexDir "core-r-source"
+    $coreRPackageDir = Join-Path $coreRSourceDir "androidx\core"
+    $coreRClassesDir = Join-Path $onboardingDexDir "core-r-classes"
+    New-Item -ItemType Directory -Force -Path $coreRPackageDir,$coreRClassesDir | Out-Null
+    $resourceXml = [xml](Get-Content -Raw (Join-Path $SourceDir "res\values\public.xml"))
+    $coreRSource = [System.Text.StringBuilder]::new()
+    [void]$coreRSource.AppendLine("package androidx.core;")
+    [void]$coreRSource.AppendLine("public final class R { public static final class id {")
+    foreach ($resource in $resourceXml.resources.public) {
+        if ($resource.type -ne "id" -or $resource.name -notmatch '^[A-Za-z_$][A-Za-z0-9_$]*$') { continue }
+        [void]$coreRSource.AppendLine("public static int $($resource.name) = $($resource.id);")
+    }
+    [void]$coreRSource.AppendLine("} }")
+    $coreRJava = Join-Path $coreRPackageDir "R.java"
+    [IO.File]::WriteAllText($coreRJava, $coreRSource.ToString(), [Text.UTF8Encoding]::new($false))
+    & javac -encoding UTF-8 -source 8 -target 8 -d $coreRClassesDir $coreRJava
+    if ($LASTEXITCODE -ne 0) { throw "AndroidX Core R$id compatibility class compilation failed" }
+    $coreRJar = Join-Path $onboardingDexDir "androidx-core-r.jar"
+    & jar cf $coreRJar -C $coreRClassesDir .
+    if ($LASTEXITCODE -ne 0) { throw "AndroidX Core R$id compatibility jar creation failed" }
     $onboardingInputs = @(
         "$onboardingVendor\Temp-shell-v5-classes.jar",
         "$onboardingVendor\onboarding-R.jar",
         $coreJar,
+        $coreRJar,
         "$onboardingVendor\kotlinx-coroutines-core-1.9.0.dex",
         "$onboardingVendor\kotlinx-coroutines-android-1.9.0.dex"
     )

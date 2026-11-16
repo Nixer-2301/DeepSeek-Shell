@@ -3,6 +3,7 @@ package com.local.deepseekshell;
 import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.view.View;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.lang.reflect.Proxy;
@@ -25,8 +26,9 @@ final class OnboardingOverlay {
     OnboardingHostBackend backend = new OnboardingHostBackend(activity);
     JSONObject config = config(activity);
     boolean hasApiKey = !config.optString("key", "").trim().isEmpty();
-    boolean showOnboarding = OnboardingStartPolicy.shouldShow(backend.isWebLoggedIn(), hasApiKey,
-        LegacyBackupMigration.hasLegacyBackup(activity));
+    boolean hasOfficialSession = backend.isWebLoggedIn();
+    boolean hasLegacyBackup = LegacyBackupMigration.hasLegacyBackup(activity);
+    boolean showOnboarding = OnboardingStartPolicy.shouldShow(hasOfficialSession, hasApiKey, hasLegacyBackup);
     prepareOnboardingState(activity, showOnboarding);
     try {
       OnboardingResourceIds.initialize(activity);
@@ -45,8 +47,13 @@ final class OnboardingOverlay {
           .newInstance(activity, backendProxy, listener);
       State state = new State(overlay, backend);
       synchronized (INSTANCES) { INSTANCES.put(activity, state); }
-      if ((Boolean) invoke(overlay, "isPending")) activity.runOnUiThread(() -> run(overlay, "show"));
-    } catch (Exception error) {
+      boolean pending = (Boolean) invoke(overlay, "isPending");
+      if (pending) activity.getWindow().getDecorView().post(() -> {
+        if (!activity.isFinishing() && !activity.isDestroyed()) {
+          run(overlay, "show");
+        }
+      });
+    } catch (Throwable error) {
       android.util.Log.e("ShellOnboarding", "初始化界面加载失败", error);
     }
   }
@@ -59,8 +66,25 @@ final class OnboardingOverlay {
   static void onResume(Activity activity) {
     State state = instance(activity);
     if (state == null) return;
+    if (Boolean.TRUE.equals(invoke(state.overlay, "isPending")) && !isAttached(state.overlay)) {
+      run(state.overlay, "hide");
+      activity.getWindow().getDecorView().post(() -> {
+        if (!activity.isFinishing() && !activity.isDestroyed()) run(state.overlay, "show");
+      });
+    }
     state.backend.completeMarketLogin();
     run(state.overlay, "refreshLoginState");
+  }
+
+  private static boolean isAttached(Object overlay) {
+    try {
+      Field field = overlay.getClass().getDeclaredField("root");
+      field.setAccessible(true);
+      Object root = field.get(overlay);
+      return root instanceof View && ((View) root).getParent() != null;
+    } catch (Exception ignored) {
+      return false;
+    }
   }
 
   static void onDestroy(Activity activity) {

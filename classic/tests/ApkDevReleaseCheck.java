@@ -114,6 +114,7 @@ class ApkDevReleaseCheck {
                     if(name.equals("classes3.dex")) {
                         for(String klass:new String[]{"Ltemp/shell/nixer/OnboardingOverlay;","Ltemp/shell/nixer/OnboardingBackend;",
                                 "Ltemp/shell/nixer/R$drawable;","Landroidx/core/view/ViewCompat;",
+                                "Landroidx/core/R$id;",
                                 "Landroidx/core/view/WindowInsetsCompat;","Lkotlinx/coroutines/CoroutineScope;",
                                 "Lkotlinx/coroutines/Dispatchers;"})
                             require(currentClasses.contains(klass),"Onboarding library/runtime class missing: "+klass);
