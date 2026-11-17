@@ -79,6 +79,8 @@ node "$PSScriptRoot\tests\api-resume-compat.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Stream resume compatibility regression failed" }
 node "$PSScriptRoot\tests\official-resume.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official stream resume regression failed" }
+node "$PSScriptRoot\tests\official-fast-seed.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official fast preinjection regression failed" }
 node "$PSScriptRoot\tests\renderer-empty-store.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Renderer persistence regression failed" }
 node "$PSScriptRoot\tests\reasoning-projection.test.js"

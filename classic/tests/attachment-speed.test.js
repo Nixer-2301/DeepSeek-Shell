@@ -14,10 +14,11 @@ function official(){
 }
 async function parallelSeed(){
  const a=official();await a.send('首轮并行上传');
- const seed=a.calls.find(c=>c.call==='official'&&c.body.prompt===P.seedInstruction);
- assert(seed,'seed request sent');assert.deepEqual(seed.body.ref_file_ids.map(id=>a.files.get(id).file_name),P.seedFilenames,'seed files keep their fixed order');
+ const requests=a.calls.filter(c=>c.call==='official');
+ assert.equal(requests.length,1,'first turn and setup files share one completion request');
+ const seed=requests[0];assert.equal(seed.body.prompt,'首轮并行上传');
+ assert.deepEqual(seed.body.ref_file_ids.map(id=>a.files.get(id).file_name),P.seedFilenames,'setup files keep their fixed order');
  assert.equal(a.stats.uploads,3);assert(a.stats.max>=3,'template, commands and memory upload concurrently (max in flight '+a.stats.max+')');
- const user=a.calls.filter(c=>c.call==='official').at(-1);assert.equal(user.body.prompt,'首轮并行上传');
 }
 async function prewarmed(){
  const a=official();
@@ -27,7 +28,8 @@ async function prewarmed(){
  await wait(80);const before=a.stats.uploads,started=Date.now();
  await a.send('预传后首轮');
  assert.equal(a.stats.uploads,before,'send reuses each warmed upload instead of uploading again');
- const seed=a.calls.find(c=>c.call==='official'&&c.body.prompt===P.seedInstruction);
+ const seed=a.calls.find(c=>c.call==='official'&&c.body.prompt==='预传后首轮');
+ assert.equal(a.calls.filter(c=>c.call==='official').length,1,'prewarmed first turn uses one completion request');
  assert.deepEqual(seed.body.ref_file_ids.map(id=>a.files.get(id).file_name),P.seedFilenames);
  assert(Date.now()-started<40,'no upload delay remains on the send path');
  // A warmed file is consumed once: the next new conversation uploads (or warms) fresh copies.

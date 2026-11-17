@@ -330,6 +330,7 @@
             requiredFiles:P.seedFilenames.slice(1),
             extraFiles:()=>{if(typeof window.__shellSeedFiles!=='function')throw Error('SKILL 与记忆初始化尚未就绪，原消息未发送');return window.__shellSeedFiles(scope+'|'+data.chat_session_id);},
             uploadExtra:(extra,signal)=>uploadSeed(extra.content,transport.headers,signal,extra.name),
+            fastSeed:true,
             prepareSeed:async(file,text,signal)=>{const headers=await proof('/api/v0/chat/completion',transport.headers,signal);await authorize();return headers;},
             recover:(record,signal)=>recoverRecord(data.chat_session_id,record,transport.headers,signal),
             seed:(file,text,signal,headers,onReady,files)=>sendSeed(data,file,headers,signal,onReady,files)
