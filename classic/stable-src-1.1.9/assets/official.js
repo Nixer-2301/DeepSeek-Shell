@@ -38,7 +38,7 @@
   });}
   function privateHeaders(source){const h=new Headers();for(const [k,v]of new Headers(source||{}))if(k==='authorization'||k.startsWith('x-client-'))h.set(k,v);return h;}
   function clearPending(){document.getElementById('shell-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
-  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;}
+  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;if(next)scheduleQuotaBanner();}
   async function ensureScope(headers,signal){
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader))return scope;
@@ -583,6 +583,50 @@
   function currentChat(){
     try{return decodeURIComponent(/^\/a\/chat\/s\/([^/]+)\/?$/.exec(location.pathname)?.[1]||'');}catch{return '';}
   }
+  const quotaPage=()=>currentChat()||(/^\/(?:a\/chat\/?)?$/.test(location.pathname)?'':null);
+  let bannerTimer,bannerObserver,bannerPath;
+  function scheduleQuotaBanner(){
+    if(!host.continuationConsent||bannerTimer!=null)return;
+    bannerTimer=setTimeout(()=>{bannerTimer=null;scanQuotaBanner();},80);
+  }
+  function scanQuotaBanner(){
+    const id=quotaPage();
+    bannerPath=location.pathname;
+    if(!scope||id===null||!document.body||!document.createTreeWalker||persistenceError)return;
+    const key=scope+'|'+id;
+    if(archive.continuations?.[key]||archive.continuationQuota?.[key])offerLocalBranch(id);
+    const root=document.getElementById('root')||document.body;
+    const walker=document.createTreeWalker(root,4); // SHOW_TEXT
+    for(let node; (node=walker.nextNode());){
+      if(!/服务器|使用|额度/.test(node.nodeValue||''))continue;
+      const el=node.parentElement;
+      if(!el||!el.getClientRects().length||el.closest('script,style,textarea,[contenteditable],dialog,.ds-markdown,.ds-message,[data-message-id],[data-message-role],[data-virtual-list-item-key],[aria-hidden="true"]')||
+        (typeof getComputedStyle==='function'&&getComputedStyle(el).visibility==='hidden'))continue;
+      for(let card=el,depth=0;card&&depth<3&&card!==root;card=card.parentElement,depth++){
+        if(card.childElementCount>8)break;
+        const notice=String(card.textContent||'').replace(/\s+/g,'');
+        if(notice.length>180)break;
+        if(!/^服务器繁忙[，,]使用额度已达上限[，,]将于.{1,48}恢复[。.]?$/.test(notice))continue;
+        const previous=archive.continuationQuota?.[key],at=P.quotaResetAt(notice,Date.now(),false);
+        if(!at)continue;
+        if(previous?.at!==at&&!previous?.pending){
+          recordQuota(id,null,notice,at);
+          try{host.officialAccountObservation?.('quota');}catch{}
+        }else offerLocalBranch(id);
+        return;
+      }
+    }
+  }
+  function watchQuotaBanner(){
+    if(!host.continuationConsent||!document.body||!document.createTreeWalker||bannerObserver)return;
+    bannerObserver=new MutationObserver(records=>{
+      if(bannerPath!==location.pathname||records.some(row=>row.type==='characterData'
+        ?/服务器|使用|额度|将于/.test(row.target.parentElement?.textContent||'')
+        :Array.from(row.addedNodes||[]).some(node=>/服务器|使用额度|额度已达|将于/.test(node.textContent||''))))scheduleQuotaBanner();
+    });
+    bannerObserver.observe(document.getElementById('root')||document.body,{childList:true,subtree:true,characterData:true});
+    scheduleQuotaBanner();
+  }
   function quotaNotice(value,notice=''){
     try{
       const body=typeof value==='string'?JSON.parse(value):value;
@@ -608,10 +652,10 @@
     }catch{}
     if(pending)recordQuota(binding.session,pending,notice);
   }
-  function recordQuota(id,pending,notice){
+  function recordQuota(id,pending,notice,at=P.quotaResetAt(notice)){
     const account=scope,key=account+'|'+id;
     const quotas=archive.continuationQuota||={};
-    const previous=quotas[key],at=P.quotaResetAt(notice);
+    const previous=quotas[key];
     quotas[key]={at,pending,...(previous?.enabled?{enabled:true}:{})};
     const checkpoint=archive.quotaProbeByAccount?.[account];
     if(checkpoint?.at>=at)delete checkpoint.verified;
@@ -621,19 +665,23 @@
     setTimeout(()=>{if(account===scope)offerLocalBranch(id,quotas[key]?.pending);},300);
   }
   function offerLocalBranch(id,pending=null){
-    if(!host.continuationConsent||!scope||currentChat()!==id||!document.body)return;
+    if(!host.continuationConsent||!scope||quotaPage()!==id||!document.body)return;
     const key=scope+'|'+id;
     const quota=archive.continuationQuota?.[key];
     pending=quota?.pending||pending;
-    const label=pending&&!archive.continuations?.[key]?'用当前配置的 API 继续聊天':'查看 API 续聊';
+    const label=(pending||quota)&&!archive.continuations?.[key]?'用当前配置的 API 继续聊天':'查看 API 续聊';
     if(localBranchEntry?.key===key){
-      if(pending){localBranchEntry.pending=pending;localBranchEntry.button.textContent=label;}
+      if(pending)localBranchEntry.pending=pending;
+      localBranchEntry.button.textContent=label;
       return;
     }
-    localBranchEntry?.button.remove();
+    if(localBranchEntry){
+      localBranchEntry.button.remove();
+      quotaProbe?.abort();quotaPrompt?.close();localBranchPanel?.close();
+    }
     const button=document.createElement('button');
     button.type='button';button.textContent=label;
-    button.style.cssText='position:fixed;right:14px;top:calc(env(safe-area-inset-top,0px) + 58px);z-index:2147483500;border:0;background:#315fef;color:white;padding:8px 12px;border-radius:16px;font:13px system-ui';
+    button.style.cssText='position:fixed;left:14px;top:calc(env(safe-area-inset-top,0px) + 58px);z-index:2147483500;border:0;background:#315fef;color:white;padding:8px 12px;border-radius:16px;font:13px system-ui';
     const entry={id,key,account:scope,button,pending};localBranchEntry=entry;
     button.onclick=async()=>{
       if(button.disabled)return;
@@ -644,7 +692,7 @@
     document.body.append(button);
     function track(){
       if(localBranchEntry!==entry)return;
-      if(entry.account!==scope||currentChat()!==id){button.remove();localBranchEntry=null;quotaProbe?.abort();quotaPrompt?.close();localBranchPanel?.close();return;}
+      if(entry.account!==scope||quotaPage()!==id){button.remove();localBranchEntry=null;quotaProbe?.abort();quotaPrompt?.close();localBranchPanel?.close();return;}
       maybeCheckQuota(entry);
       setTimeout(track,5000);
     }
@@ -652,14 +700,14 @@
   }
   async function openLocalBranch(entry){
     if(localBranchPanel?.open)return;
-    const current=()=>{if(scope!==entry.account||currentChat()!==entry.id)throw Error('请回到原账号和会话');};
+    const current=()=>{if(scope!==entry.account||quotaPage()!==entry.id)throw Error('请回到原账号和会话');};
     const headers=()=>{current();if(resumeHeaders?.scope!==scope||!resumeHeaders?.headers)throw Error('官网账号尚未就绪，请刷新');return new Headers(resumeHeaders.headers);};
     await ready;current();
     if(persistenceError)throw Error('本机存档尚未就绪，请重启后重试');
     archive.continuations||={};
     let branch=archive.continuations[entry.key];
     if(!branch||(entry.pending&&branch.messages.length&&!branch.delivery&&(branch.offset||0)>=returnText(branch).length)){
-      const history=await readHistory(entry.id,headers());current();
+      const history=entry.id?await readHistory(entry.id,headers()):{chat_session:{current_message_id:null},chat_messages:[]};current();
       const meta=P.copy(history.chat_session);
       const activeToolIds=new Set(Object.values(archive.toolTraces||{}).filter(r=>r.account===scope&&r.session===entry.id).flatMap(r=>r.hiddenIds||[]));
       const chain=new Map(history.chat_messages.map(row=>[row.message_id,row])),seen=new Set(),files=new Set();
@@ -714,7 +762,7 @@
     const showRow=(role,text)=>{const row=document.createElement('div');row.style.cssText='padding:9px 12px;margin:6px 0;border-radius:14px;white-space:pre-wrap;background:'+(role==='user'?'#315fef18':'#8881');row.textContent=(role==='user'?'你':'API 回复')+'\n'+text;thread.append(row);thread.scrollTop=thread.scrollHeight;return row;};
     const draw=()=>{thread.replaceChildren();for(const row of branch.messages)showRow(row.role,row.content);};
     const files=()=>branch.files||[];
-    const describe=()=>branch.base.length+' 条官网正文，'+files().length+' 个文本附件。'+(branch.missing?.length?'另有 '+branch.missing.length+' 个附件没有可读取的本机文本；可手动补充。':'')+' 续聊记录保存在本机。';
+    const describe=()=>branch.base.length+' 条官网正文，'+files().length+' 个文本附件。'+(branch.missing?.length?'另有 '+branch.missing.length+' 个附件没有可读取的本机文本；可手动补充。':'')+' 续聊记录保存在本机。'+(!entry.id?' 此处是新对话，没有可带回的原官网会话。':'');
     let cancel;
     const close=action('关闭',()=>{cancel?.();dialog.close();});title.append(close);
     const attach=action('补充文本附件',()=>fileInput.click());
@@ -773,7 +821,7 @@
     entry.openRestore=restore.onclick;
     const sync=()=>{send.disabled=localBranchBusy||!!branch.delivery;attach.disabled=localBranchBusy;restore.disabled=localBranchBusy||returnText(branch).length<=(branch.offset||0);};
     const quota=archive.continuationQuota?.[entry.key];
-    if(quota){
+    if(quota&&entry.id){
       const label=quota.enabled?'关闭自动探活':'开启自动探活（会新建测试对话）';
       const probe=action(label,async()=>{
         if(localBranchBusy||quotaProbe)return;
@@ -793,13 +841,15 @@
       probe.title='到预计恢复时间后，用单独的官网测试对话发送一条消息和固定小附件，可能占用额度。';
       box.append(probe);
     }
-    actions.append(attach,send,restore);box.append(title,status,thread,input,fileInput,actions);
+    actions.append(attach,send);if(entry.id)actions.append(restore);
+    box.append(title,status,thread,input,fileInput,actions);
     dialog.addEventListener('close',()=>{cancel?.();dialog.remove();if(localBranchPanel===dialog)localBranchPanel=null;},{once:true});
     status.textContent=describe();draw();sync();document.body.append(dialog);dialog.showModal();
   }
   const returnText=branch=>branch.messages.map(row=>(row.role==='user'?'用户\n':'助手\n')+row.content+'\n\n'
     +(row.files||[]).map(file=>'[附件 '+file.name+']\n'+file.text+'\n\n').join('')).join('');
   async function maybeCheckQuota(entry){
+    if(!entry.id)return;
     const quota=archive.continuationQuota?.[entry.key],branch=archive.continuations?.[entry.key];
     if(!quota||!branch||returnText(branch).length<=(branch.offset||0)||document.hidden||quotaPrompt?.open)return;
     if(entry.account!==scope||entry.id!==currentChat()||localBranchBusy||officialTransports.size||running.size||toolRuns.size)return;
@@ -1171,5 +1221,9 @@
   finishPrepare=diagnosticStage('turn_attachments',finishPrepare);
   persist=diagnosticStage('local_archive_save',persist);
   window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
+  window.addEventListener('pageshow',scheduleQuotaBanner);
+  window.addEventListener('popstate',scheduleQuotaBanner);
+  ready.then(watchQuotaBanner);
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watchQuotaBanner,{once:true});
   ready.catch(()=>notify('增强设置读取失败，未覆盖本机数据；聊天增强暂不可用'));
 })();

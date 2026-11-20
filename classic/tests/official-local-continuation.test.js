@@ -17,6 +17,7 @@ const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:
 const sse=(...frames)=>new Response(frames.join(''),{headers:{'Content-Type':'text/event-stream'}});
 const offerLabel='用当前配置的 API 继续聊天', restoreLabel='额度恢复后带回官网';
 const quotaNotice='服务器繁忙，使用额度已达上限，将于明天 01:00 恢复';
+const homeNotice='服务器繁忙，使用额度已达上限，将于 2026 年 11 月 21 日 01:00 恢\n复';
 (async()=>{
   const history=[
     {message_id:1,parent_id:null,role:'USER',status:'FINISHED',fragments:[P.fragment('REQUEST','source question'),{type:'FILE',files:[]}]},
@@ -198,5 +199,59 @@ const quotaNotice='服务器繁忙，使用额度已达上限，将于明天 01:
   assert.equal(P.quotaResetAt(quotaNotice,at-7200000),at);
   assert.equal(P.quotaResetAt('quota_exhausted',at-1000),at);
   assert.equal(P.quotaResetAt('服务器繁忙，使用额度已达上限，将于11月21日 02:30恢复',at-7200000),at+5400000);
-  console.log('official local continuation: quota template, consent, recovery probe, preview and verified delta-only return passed');
+
+  const home=environment(true);
+  home.context.location.pathname='/';
+  home.context.Date=class extends Date{static now(){return at-7200000;}};
+  home.context.document.body=new Node('body');
+  home.context.document.documentElement={hasAttribute:()=>false};
+  home.context.document.createElement=tag=>new Node(tag);
+  home.context.matchMedia=()=>({matches:false});
+  home.context.setTimeout=a.context.setTimeout;
+  let onMutation;
+  home.context.MutationObserver=class {constructor(callback){onMutation=callback;}observe(){}disconnect(){}};
+  const banner=new Node('div');
+  banner.textContent=homeNotice;
+  banner.getClientRects=()=>[{}];
+  let inMessage=true;
+  banner.closest=()=>inMessage?banner:null;
+  const textNode={nodeValue:'额度已达上限，',parentElement:{getClientRects:()=>[{}],closest:()=>inMessage?banner:null,textContent:'额度已达上限，',parentElement:banner}};
+  home.context.document.createTreeWalker=()=>{let first=true;return {nextNode(){if(!first)return null;first=false;return textNode;}};};
+  let homeGrant;
+  home.host.continuationConsent=async messages=>{homeGrant=P.copy(messages);return 'official-cont-home';};
+  await home.window.fetch(new Request('https://chat.deepseek.com/api/v0/users/current',{headers:{authorization:'fixture-only'}}));
+  await new Promise(resolve=>setTimeout(resolve,120));
+  assert(!home.context.document.body.find(offerLabel),'a quotation in a message is not an official banner');
+  inMessage=false;
+  onMutation([{type:'characterData',target:textNode}]);
+  await new Promise(resolve=>setTimeout(resolve,120));
+  const homeOffer=home.context.document.body.find(offerLabel);
+  assert(homeOffer,'a visible quota card on the home page works without a completion request or session ID');
+  await homeOffer.onclick();
+  assert.equal(home.saved.continuationQuota['fixture-account|'].at,at);
+  home.context.document.body.find('输入消息').value='standalone API question';
+  await home.context.document.body.find('发送至 API').onclick();
+  assert.deepEqual(homeGrant,[{role:'user',content:'standalone API question'}]);
+  assert.equal(home.calls.length,1,'only the configured API is called on the home path');
+  assert(!home.context.document.body.find(restoreLabel),'no return target is invented on the home page');
+
+  const existing=environment(true,{fetch:async input=>{
+    const url=new URL(input instanceof Request?input.url:input,'https://chat.deepseek.com');
+    if(url.pathname==='/api/v0/chat/history_messages')return json(P.envelope({chat_session:{id:'fixture',current_message_id:2},chat_messages:history.slice(0,2)}));
+  }});
+  Object.assign(existing.context.document,{body:new Node('body'),documentElement:{hasAttribute:()=>false},createElement:tag=>new Node(tag),createTreeWalker:home.context.document.createTreeWalker});
+  existing.context.Date=home.context.Date;
+  existing.context.matchMedia=home.context.matchMedia;
+  existing.context.setTimeout=a.context.setTimeout;
+  let existingGrant;
+  existing.host.continuationConsent=async messages=>{existingGrant=P.copy(messages);return 'official-cont-existing';};
+  await existing.window.fetch(new Request('https://chat.deepseek.com/api/v0/users/current',{headers:{authorization:'fixture-only'}}));
+  await new Promise(resolve=>setTimeout(resolve,120));
+  await existing.context.document.body.find(offerLabel).onclick();
+  existing.context.document.body.find('输入消息').value='follow-up';
+  await existing.context.document.body.find('发送至 API').onclick();
+  assert.deepEqual(existingGrant,[{role:'user',content:'source question'},{role:'assistant',content:'source answer'},{role:'user',content:'follow-up'}]);
+  assert(existing.context.document.body.find(restoreLabel));
+  assert.equal(P.quotaResetAt('服务器繁忙，使用额度已达上限，将于 2026 年 11 月 21 日 02:30 恢\n复',at-7200000,false),at+5400000);
+  console.log('official local continuation: home and existing banners, quota template, consent, recovery probe and verified delta-only return passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

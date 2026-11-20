@@ -288,10 +288,10 @@
     }
     return end;
   }
-  function quotaResetAt(notice,now=Date.now()){
+  function quotaResetAt(notice,now=Date.now(),fallback=true){
     // Website quota times are shown in China time. Fall back to the next 01:00 there.
     const shift=8*3600000, local=new Date(now+shift), parts=[local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate()];
-    const match=/将于\s*(?:(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})(?:日)?\s*|(明天|今日|今天)\s*)?(\d{1,2})[:：](\d{2})/u.exec(String(notice||''));
+    const match=/将于(?:(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})(?:日)?|(明天|今日|今天))?(\d{1,2})[:：](\d{2})/u.exec(String(notice||'').replace(/\s+/g,''));
     const at=(year,month,day,hour,minute)=>Date.UTC(year,month,day,hour,minute)-shift;
     if(match){
       const [,year,month,day,relative,h,m]=match;
@@ -301,6 +301,7 @@
         if(!month&&!relative&&date+86400000>now)return date+86400000;
       }
     }
+    if(!fallback)return 0;
     const next=at(...parts,1,0);
     return next>now?next:next+86400000;
   }
