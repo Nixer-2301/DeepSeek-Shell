@@ -5,8 +5,9 @@ import android.content.Intent;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Parcel;
-import android.widget.Button;
-import android.widget.RadioGroup;
+import android.widget.TextView;
+import android.app.Dialog;
+import android.os.Looper;
 import java.io.ByteArrayOutputStream;
 import java.io.ByteArrayInputStream;
 import java.lang.ref.WeakReference;
@@ -40,6 +41,9 @@ public class DataExportTest {
     public static class Owner extends Activity {
         final Vault vault = new Vault();
         final String dataScope = "fixture-scope";
+        final boolean api = false;
+        public void B1(android.webkit.ValueCallback<String> callback) { callback.onReceiveValue("false"); }
+        public void k4(boolean api) { }
     }
     public static class MissingVaultOwner extends Activity { }
     private final java.util.List<Activity> activities = new java.util.ArrayList<>();
@@ -70,10 +74,17 @@ public class DataExportTest {
         activities.add(controller.get()); return controller;
     }
     private ShadowActivity shadow(DataManagementActivity a) { return Shadow.extract(a); }
+    private TextView text(android.view.View root,String label) {
+        return LocalToolsTest.views(root,TextView.class).stream().filter(v->label.contentEquals(v.getText())).findFirst().get();
+    }
     private Intent choose(DataManagementActivity a,String buttonText,boolean json) {
-        if(!json) LocalToolsTest.views(a.getWindow().getDecorView(),RadioGroup.class).get(0).check(2);
-        Button button=LocalToolsTest.views(a.getWindow().getDecorView(),Button.class).stream().filter(v->buttonText.equals(v.getText().toString())).findFirst().get();
-        button.performClick(); return shadow(a).getNextStartedActivity();
+        android.view.View root=a.getWindow().getDecorView();
+        String opposingFormat=json?"导出格式 · TXT":"导出格式 · JSON";
+        LocalToolsTest.views(root,TextView.class).stream().filter(v->opposingFormat.contentEquals(v.getText())).findFirst().ifPresent(TextView::performClick);
+        android.view.View button=text(root,buttonText);
+        while(!button.isClickable()&&button.getParent() instanceof android.view.View)button=(android.view.View)button.getParent();
+        if(button.isEnabled())button.performClick();
+        return shadow(a).getNextStartedActivity();
     }
     private String deliver(DataManagementActivity a) {
         Uri uri=Uri.parse("content://export-fixture/"+System.nanoTime());
@@ -88,8 +99,9 @@ public class DataExportTest {
         Intent launch=new Intent().putExtra(DataManagementActivity.EXTRA_IMPORT_SINGLE,true);
         ActivityController<DataManagementActivity> controller=Robolectric.buildActivity(DataManagementActivity.class,launch).setup();
         activities.add(controller.get());
+        text(controller.get().getWindow().getDecorView(),"选择档案导入").performClick();
         Intent picker=shadow(controller.get()).getNextStartedActivity();
-        assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.getAction());assertEquals("application/json",picker.getType());
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.getAction());assertEquals("*/*",picker.getType());
         return controller.get();
     }
 
@@ -98,6 +110,16 @@ public class DataExportTest {
         ShadowContentResolver resolver=Shadow.extract(activity.getContentResolver());
         resolver.registerInputStream(uri,new ByteArrayInputStream(payload.getBytes(StandardCharsets.UTF_8)));
         activity.onActivityResult(9218,Activity.RESULT_OK,new Intent().setData(uri));
+        Dialog preview=null;
+        for(int attempt=0;attempt<100;attempt++){
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
+            preview=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            if(preview!=null&&preview.isShowing())break;
+            Thread.sleep(10);
+        }
+        assertNotNull("preview did not open",preview);
+        assertTrue("preview is not attached",preview.isShowing());
+        text(preview.getWindow().getDecorView(),"确认导入").performClick();
     }
 
     @Test public void importsSingleApiConversationWithFreshIdAndPreservesExistingSessions() throws Exception {

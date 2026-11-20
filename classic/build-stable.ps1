@@ -127,6 +127,8 @@ node "$PSScriptRoot\tests\onboarding-gecko-login.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Gecko onboarding login regression failed" }
 node "$PSScriptRoot\tests\continuation-context.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Continuation context regression failed" }
+node "$PSScriptRoot\tests\official-local-continuation.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official local continuation regression failed" }
 node "$PSScriptRoot\tests\official-skill-attachment.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official Skill attachment regression failed" }
 node "$PSScriptRoot\tests\protocol-guard.test.js"
