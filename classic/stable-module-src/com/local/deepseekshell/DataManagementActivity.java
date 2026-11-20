@@ -109,7 +109,7 @@ public final class DataManagementActivity extends Activity {
             if(vault==null||!(rawScope instanceof String)||((String)rawScope).isEmpty()) throw new IllegalStateException("主数据尚未就绪");
             String scope=(String)rawScope;
             String api = LegacyBackupMigration.readText(vault,"api-sessions-"+scope);
-            String official = LegacyBackupMigration.readText(vault,"official-retention-"+scope);
+            String official = LegacyBackupMigration.readText(vault,"official-retention-"+OfficialAccounts.archiveScope(owner,scope));
             if (api != null && !api.trim().isEmpty()) apiArchive = new JSONObject(api);
             if (official != null && !official.trim().isEmpty()) officialArchive = new JSONObject(official);
             JSONObject rows = apiArchive.optJSONObject("sessions");
@@ -396,7 +396,7 @@ public final class DataManagementActivity extends Activity {
     private void importOfficialConversation(JSONObject incoming,String conversationId) throws Exception {
         Activity owner=AboutContent.dataOwner();
         if(owner==null)throw new IllegalStateException("应用数据尚未就绪");
-        String scope=dataScope(owner),key="official-retention-"+scope;
+        String scope=dataScope(owner),key="official-retention-"+OfficialAccounts.archiveScope(owner,scope);
         JSONObject current=readArchive(owner,key,"records");
         JSONObject currentRecords=current.getJSONObject("records"),clean=sanitize(incoming);
         for(Iterator<String> it=clean.keys();it.hasNext();) {

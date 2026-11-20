@@ -20,6 +20,7 @@ public final class SkillBridge {
 
     /** Gecko uses the existing ShellNative request/reply channel instead of addJavascriptInterface. */
     public static boolean handleMessage(Activity activity, JSONObject request, Object callback) {
+        if (OfficialAccounts.observe(activity, request)) return true;
         if (ContinuationConsent.handle(activity, request, callback)) return true;
         if (SpeechApiBridge.handleMessage(activity, request, callback)) return true;
         if (ToolRunService.handleMessage(activity, request, callback)) return true;

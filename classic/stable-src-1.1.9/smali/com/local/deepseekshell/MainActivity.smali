@@ -2230,6 +2230,11 @@
     .line 28
     .line 29
     :cond_0
+    if-nez p5, :shell_archive_namespace_ready
+    move-object/from16 v8, p6
+    invoke-static {v1, v8}, Lcom/local/deepseekshell/OfficialAccounts;->archivePartition(Ljava/lang/String;Lorg/json/JSONObject;)Ljava/lang/String;
+    move-result-object v1
+    :shell_archive_namespace_ready
     new-instance v7, Lorg/json/JSONObject;
 
     .line 30
@@ -18966,6 +18971,7 @@
     return-void
 
     :shell_skill_bridge_continue
+    invoke-static {v1, v7, v6}, Lcom/local/deepseekshell/OfficialAccounts;->tagArchive(Landroid/app/Activity;Lorg/json/JSONObject;Z)V
     const-string v0, "settings"
 
     .line 60
@@ -22570,6 +22576,8 @@
     move-object v3, v5
 
     .line 134
+    invoke-static {v2, v3, v4}, Lcom/local/deepseekshell/OfficialAccounts;->browserScope(Landroid/content/Context;Ljava/lang/String;Z)Ljava/lang/String;
+    move-result-object v3
     move-object v5, v7
 
     .line 135

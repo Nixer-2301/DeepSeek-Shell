@@ -114,7 +114,8 @@ public class AboutGroupsTest {
         assertNotNull(UiMotionTest.described(decor,"提交问题反馈"));
         TextView export=LocalToolsTest.views(decor,TextView.class).stream().filter(v->"数据管理：导出聊天记录".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())).findFirst().get();
         export.performClick();assertEquals(DataManagementActivity.class.getName(),owner.last.getComponent().getClassName());
-        dialog.dismiss();assertEquals("设置目录，七个入口",root.getContentDescription());assertEquals(8,root.getChildCount());
+        dialog.dismiss();assertEquals("设置目录，八个入口",root.getContentDescription());assertEquals(9,root.getChildCount());
+        assertNotNull(UiMotionTest.described(root,"设置：官网账号"));
         assertTrue(LocalToolsTest.views(root,android.view.View.class).stream().anyMatch(v->"设置：捐赠名单".contentEquals(v.getContentDescription()==null?"":v.getContentDescription())));
         ((LinearLayout)root.getChildAt(0)).getChildAt(0).performClick();assertEquals(2,root.getChildCount());assertEquals(-1,root.indexOfChild(legacy));
         owner.finish();

@@ -50,6 +50,10 @@
   resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call})),settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
   window.ShellHost.continuationConsent=messages=>local('continuation-consent',{messages});
+  window.ShellHost.officialAccountObservation=kind=>{
+    if(kind!=='quota'&&kind!=='quota-cleared')return;
+    ShellNative.postMessage(JSON.stringify({id:'official-status-'+documentNonce+'-'+(++sequence),action:'official-account-observation',kind}));
+  };
   window.ShellHost.toolImage=async image_id=>JSON.parse(await local('local-tool-image',{image_id})||'{}');
   window.ShellHost.stickerImage=async sticker_id=>JSON.parse(await local('local-tool-sticker-image',{sticker_id})||'{}');
   const toolRuns=new Map();

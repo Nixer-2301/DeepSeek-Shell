@@ -14,7 +14,12 @@
   (window.rspackChunk_deepseek_chat ||= []).push([['shell-preinjection-runtime'],{},runtime=>{officialRuntime=runtime;}]);
   const ready=host.load().then(c=>{config=c&&typeof c==='object'?c:{};if(config.serverPromptsOnly||config.managedPromptsOnly){config.prompt='';config.promptDelivery='file-first';}if(!P.emptyLocalData(config.data)){if(config.data.schema!==1||!config.data.records||typeof config.data.records!=='object'||Array.isArray(config.data.records))throw Error('保留数据格式不兼容');archive=config.data;archive.prompts ||= {};}archive.preinjections||={};archive.memoryRevisions||={};archive.withdrawnRevisionsSent||={};preinjection=new P.Preinjection(archive.preinjections,persist,host.usage?event=>host.usage(event):null);return config;}).catch(error=>{persistenceError=true;config={};archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}};preinjection=new P.Preinjection(archive.preinjections,persist,null);host.notice?.('本机保留数据暂时无法读取，原数据未被覆盖；请重启应用后重试','warning');return config;});
   window.__shellOfficialScope=()=>scope||'';
-  window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy;
+  const officialTransports=new Set();
+  function enterOfficialTransport(){
+    const id={};officialTransports.add(id);
+    return ()=>officialTransports.delete(id);
+  }
+  window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy||officialTransports.size>0;
   let noticeTimer;
   function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice){el?.remove?.();host.notice(text,temporary?'info':kind);return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:2500);}
   function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(()=>notify('本机保存失败，请勿清除数据'));return pending;}
@@ -579,6 +584,7 @@
   }
   function offerAfterLimit(binding,status,value){
     if(binding.operation!=='/api/v0/chat/completion'||binding.scope!==scope||!quotaBlocked(status,value))return;
+    if(scope)try{host.officialAccountObservation?.('quota');}catch{}
     offerLocalBranch(binding.session,typeof binding.originalDraft==='string'?binding.originalDraft:'');
   }
   function offerLocalBranch(id,draft=''){
@@ -830,7 +836,10 @@
         if(binding.memoryRevision){archive.memoryRevisions[binding.memoryRevision.key]=binding.memoryRevision.revision;persist().catch(()=>notify('记忆版本保存失败，下轮会重送记忆'));}
         if(binding.withdrawnRevision){archive.withdrawnRevisionsSent[binding.withdrawnRevision.key]=binding.withdrawnRevision.signature;persist().catch(()=>notify('撤回原文状态保存失败，下轮会重送'));}
         if(window.ShellToolsAgent&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){const initialRaw=P.messageText(reducer.root.response),initialParsed=P.ToolProtocol.parse(initialRaw);if(initialParsed.hasProtocol)diagnostic('visible_tool_response_complete',{phase:'visible_response',messageId,messageStatus:reducer.root.response?.status||'UNKNOWN',hasProtocol:initialParsed.hasProtocol,hasTool:initialParsed.hasTool,hasFinal:initialParsed.hasFinal,pending:initialParsed.pending,parseError:!!initialParsed.error,tagNames:diagnosticTags(initialRaw),callCount:initialParsed.calls.length,stepCount:initialParsed.steps.length});toolWork=officialToolTurn(binding,messageId,initialRaw)||null;}
-        if(binding.scope===scope&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'}))Promise.resolve(toolWork).catch(()=>{}).finally(()=>setTimeout(()=>warmNext(null),0));
+        if(binding.scope===scope&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){
+          if(scope&&binding.operation==='/api/v0/chat/completion')try{host.officialAccountObservation?.('quota-cleared');}catch{}
+          Promise.resolve(toolWork).catch(()=>{}).finally(()=>setTimeout(()=>warmNext(null),0));
+        }
         else setTimeout(()=>window.__shellSkillHandle?.(P.messageText(reducer.root.response),'official:'+binding.session+':'+messageId),250);
       }
       if(ended&&binding.seedKey&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){preinjection.complete(binding.seedKey).then(()=>notify('预设已发送',true),()=>notify('保存状态失败，请核对历史'));}
@@ -888,8 +897,13 @@
       }
       return response;
     }
-    const request=new Request(input,init),body=await request.clone().text(),binding=await prepare(url,body,{headers:request.headers,signal:request.signal});
-    if(binding.replay)return new Response(binding.replay,{headers:{'Content-Type':'text/event-stream'}});
+    const releaseTransport=enterOfficialTransport();
+    let request,binding;
+    try{request=new Request(input,init);const body=await request.clone().text();binding=await prepare(url,body,{headers:request.headers,signal:request.signal});}
+    catch(error){releaseTransport();throw error;}
+    if(binding.replay){releaseTransport();return new Response(binding.replay,{headers:{'Content-Type':'text/event-stream'}});}
+    const releaseBinding=binding.release;
+    binding.release=()=>{releaseTransport();releaseBinding?.();};
     const headers=new Headers(request.headers);if(binding.headers)for(const[k,v]of binding.headers)headers.set(k,v);
     // GET resume requests carry their identifiers in the URL. Supplying even
     // an empty body makes Request throw before it can reach the official site.
@@ -916,29 +930,30 @@
             clearInterval(this.keepalive);this.keepalive=setInterval(()=>{if(epoch!==this.epoch||!this.deferred){clearInterval(this.keepalive);return;}this.output+=KEEPALIVE;fire('readystatechange');fire('progress');},KEEPALIVE_MS);
             this.parser.complete().then(tail=>{
             clearInterval(this.keepalive);if(epoch!==this.epoch)return;this.output+=tail;
-            fire('readystatechange');fire('progress');this.readyState=4;fire('readystatechange');fire('load');fire('loadend');this.binding?.release?.();
-          }).catch(()=>{clearInterval(this.keepalive);if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;for(const t of ['readystatechange','error','loadend']){const e=new Event(t);this.dispatchEvent(e);this['on'+t]?.(e);}this.binding?.release?.();});}
+            fire('readystatechange');fire('progress');this.readyState=4;fire('readystatechange');fire('load');fire('loadend');this.binding?.release?.();this.releaseTransport?.();
+          }).catch(()=>{clearInterval(this.keepalive);if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;for(const t of ['readystatechange','error','loadend']){const e=new Event(t);this.dispatchEvent(e);this['on'+t]?.(e);}this.binding?.release?.();this.releaseTransport?.();});}
           return;
         }
         const event=type==='progress'?new ProgressEvent(type,{loaded:e.loaded,total:e.total,lengthComputable:e.lengthComputable}):new Event(type);
         if(type==='loadend'&&this.binding)offerAfterLimit(this.binding,this.real.status,this.jsonOutput||this.output);
         if(type==='loadend'&&this.url?.origin===location.origin&&this.url.pathname==='/api/v0/file/upload_file'&&this.real.status===200)
           cacheUploadedText(this.uploadAccount,this.requestBody,this.response).catch(()=>{});
-        if(['loadend','error','abort','timeout'].includes(type)){if(!this.binding?.skillDelivery?.item.sent)this.binding?.skillDelivery?.reject(Error('Skill 消息未确认，请核对历史后重试'));this.binding?.release?.();}
+        if(['loadend','error','abort','timeout'].includes(type)){if(!this.binding?.skillDelivery?.item.sent)this.binding?.skillDelivery?.reject(Error('Skill 消息未确认，请核对历史后重试'));this.binding?.release?.();this.releaseTransport?.();}
         this.dispatchEvent(event);if(typeof this['on'+type]==='function')this['on'+type](event);
       });
     }
-    open(method,url,async=true,user,password){this.abortController?.abort();this.binding?.release?.();this.epoch++;this.deferred=false;this.headers=new Headers();this.virtual=false;this.failed=false;this.httpLogged=false;this.transportProgress=0;this.jsonOutput=null;this.url=urlOf(url);this.binding=null;this.parser=null;this.output='';this.seen=0;this.async=async;this.real.open(method,this.url?fullHistoryUrl(this.url).href:url,async,user,password);}
+    open(method,url,async=true,user,password){this.abortController?.abort();this.binding?.release?.();this.releaseTransport?.();this.releaseTransport=null;this.epoch++;this.deferred=false;this.headers=new Headers();this.virtual=false;this.failed=false;this.httpLogged=false;this.transportProgress=0;this.jsonOutput=null;this.url=urlOf(url);this.binding=null;this.parser=null;this.output='';this.seen=0;this.async=async;this.real.open(method,this.url?fullHistoryUrl(this.url).href:url,async,user,password);}
     send(body){
       const epoch=this.epoch;
       const dispatch=(body,overrides)=>{const headers=new Headers(this.headers);if(overrides)for(const[k,v]of overrides)headers.set(k,v);for(const[k,v]of headers)this.real.setRequestHeader(k,v);this.real.send(body);};
       this.requestBody=body;
       this.uploadAccount=scope;
-      const fail=error=>{if(epoch!==this.epoch)return;this.failed=true;this.readyState=4;diagnostic('official_transport_error',{flowId:this.binding?.flowId,errorType:error?.name||'Error'});notify(error.message);for(const type of ['readystatechange','error','loadend']){const event=new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);}};
+      const fail=error=>{if(epoch!==this.epoch)return;this.releaseTransport?.();this.failed=true;this.readyState=4;diagnostic('official_transport_error',{flowId:this.binding?.flowId,errorType:error?.name||'Error'});notify(error.message);for(const type of ['readystatechange','error','loadend']){const event=new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);}};
       if(!isChat(this.url)){if(this.url?.pathname==='/api/v0/chat/stop_stream')stop(body);const send=expectedScope=>{if(epoch!==this.epoch)return;this.expectedScope=expectedScope;dispatch(body);};if(projectedPath(this.url)){this.abortController=new AbortController();ensureScope(this.headers,this.abortController.signal).then(send,fail);}else send(scope);return;}
       if(!this.async){throw Error('增强功能不支持同步聊天请求');}
+      this.releaseTransport=enterOfficialTransport();
       this.abortController=new AbortController();
-      prepare(this.url,body,{headers:this.headers,signal:this.abortController.signal}).then(binding=>{if(epoch!==this.epoch){binding.release?.();return;}this.binding=binding;if(binding.replay){this.replay(binding.replay);return;}dispatch(binding.body,binding.headers);},fail);
+      prepare(this.url,body,{headers:this.headers,signal:this.abortController.signal}).then(binding=>{if(epoch!==this.epoch){binding.release?.();return;}this.binding=binding;if(binding.replay){this.releaseTransport?.();this.replay(binding.replay);return;}dispatch(binding.body,binding.headers);}).catch(fail);
     }
     replay(text){this.virtual=true;const epoch=this.epoch,fire=type=>{const event=type==='progress'?new ProgressEvent(type,{loaded:this.output.length,lengthComputable:false}):new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);};fire('loadstart');this.readyState=2;fire('readystatechange');if(epoch!==this.epoch)return;this.output=text;this.readyState=3;fire('readystatechange');fire('progress');if(epoch!==this.epoch)return;this.readyState=4;fire('readystatechange');fire('load');fire('loadend');}
     process(){
@@ -954,7 +969,7 @@
     get responseType(){return this.real.responseType;}set responseType(v){this.real.responseType=v;}get timeout(){return this.real.timeout;}set timeout(v){this.real.timeout=v;}
     get withCredentials(){return this.real.withCredentials;}set withCredentials(v){this.real.withCredentials=v;}
     setRequestHeader(k,v){this.headers.append(k,v);}getAllResponseHeaders(){return this.virtual?'content-type: text/event-stream\r\n':this.real.getAllResponseHeaders();}getResponseHeader(k){return this.virtual?(k.toLowerCase()==='content-type'?'text/event-stream':null):this.real.getResponseHeader(k);}overrideMimeType(v){this.real.overrideMimeType(v);}
-    abort(){this.epoch++;this.abortController?.abort();this.binding?.release?.();this.real.abort();}
+    abort(){this.epoch++;this.abortController?.abort();this.binding?.release?.();this.releaseTransport?.();this.real.abort();}
   }
   for(const [k,v] of Object.entries({UNSENT:0,OPENED:1,HEADERS_RECEIVED:2,LOADING:3,DONE:4})){EnhancedXHR[k]=v;EnhancedXHR.prototype[k]=v;}
   window.XMLHttpRequest=EnhancedXHR;

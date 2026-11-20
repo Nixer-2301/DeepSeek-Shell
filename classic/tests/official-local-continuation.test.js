@@ -20,6 +20,8 @@ const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:
     {message_id:2,parent_id:1,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments('source answer','private reasoning')}
   ];
   let officialRequests=0;
+  let releaseQuota;
+  const quotaResponse=new Promise(resolve=>{releaseQuota=resolve;});
   const returned=[];
   const a=environment(true,{fetch:async(input,init)=>{
     const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init);
@@ -27,7 +29,7 @@ const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:
     if(path==='/api/v0/chat/history_messages')return json(P.envelope({chat_session:{id:'fixture',current_message_id:history.at(-1).message_id},chat_messages:history}));
     if(path!=='/api/v0/chat/completion')return null;
     if(++officialRequests===1)return json({message:'too many concurrent connections'},429);
-    if(officialRequests===2)return json({error:{code:'quota_exceeded'}},429);
+    if(officialRequests===2)return quotaResponse;
     const body=await req.json();returned.push(body);
     const id=history.at(-1).message_id+1;
     history.push({message_id:id,parent_id:body.parent_message_id,role:'USER',status:'FINISHED',ref_file_ids:body.ref_file_ids,fragments:[P.fragment('REQUEST',body.prompt)]});
@@ -41,13 +43,22 @@ const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:
   a.context.matchMedia=()=>({matches:false});
   a.context.setTimeout=(fn,ms)=>{const timer=setTimeout(fn,ms);timer.unref();return timer;};
   let authorized;
+  const statusEvents=[];
+  a.host.officialAccountObservation=event=>statusEvents.push(event);
   a.host.continuationConsent=async messages=>{authorized=JSON.parse(JSON.stringify(messages));return 'official-cont-test';};
   await a.window.fetch(new Request('https://chat.deepseek.com/api/v0/users/current',{headers:{authorization:'fixture-only'}}));
   await a.send('too fast',2);await tick();
   assert(!a.context.document.body.find('API 续聊'));
-  await a.send('local question',2);await tick();
+  assert.deepEqual(statusEvents,[]);
+  assert.equal(a.window.__shellOfficialBusy(),false);
+  const pending=a.send('local question',2);
+  await tick();assert.equal(a.window.__shellOfficialBusy(),true);
+  releaseQuota(json({error:{code:'quota_exceeded'}},429));
+  await pending;await tick();
   const offer=a.context.document.body.find('API 续聊');
   assert(offer);
+  assert.deepEqual(statusEvents,['quota']);
+  assert.equal(a.window.__shellOfficialBusy(),false);
   offer.onclick();await tick();
   assert.equal(a.context.document.body.find('输入消息').value,'local question');
   assert.equal(a.calls.length,0);

@@ -194,6 +194,10 @@ javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes" -d "$moduleBuild\t
 if ($LASTEXITCODE -ne 0) { throw "DeepSeek history import test compilation failed" }
 java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.DeepSeekHistoryImportTest
 if ($LASTEXITCODE -ne 0) { throw "DeepSeek history import tests failed" }
+javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes;$androidJar" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\OfficialAccountsTest.java"
+if ($LASTEXITCODE -ne 0) { throw "Official accounts test compilation failed" }
+java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes;$androidJar" com.local.deepseekshell.OfficialAccountsTest
+if ($LASTEXITCODE -ne 0) { throw "Official accounts tests failed" }
 javac -encoding UTF-8 -source 8 -target 8 -cp "$androidJar;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\SkillStoreJvmTest.java"
 if ($LASTEXITCODE -ne 0) { throw "SKILL JVM test compilation failed" }
 java -cp "$androidJar;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.SkillStoreJvmTest

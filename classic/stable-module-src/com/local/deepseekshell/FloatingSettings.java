@@ -31,9 +31,10 @@ final class FloatingSettings {
         entry(owner,parent,"SKILL","管理本地技能",size,()->{dismiss(owner);owner.startActivity(new Intent(owner,SkillManagerActivity.class));});
         entry(owner,parent,"外观与背景","背景与颜色",size,()->{if(appearance!=null)appearance.performClick();});
         entry(owner,parent,"API 与内核","连接、模型与上下文",size,()->{if(api!=null)api.performClick();});
+        entry(owner,parent,"官网账号","独立登录与手动切换",size,()->{dismiss(owner);OfficialAccounts.show(owner);});
         entry(owner,parent,"关于","版本、更新与数据管理",size,()->openAbout(owner));
         entry(owner,parent,"捐赠名单","感谢支持 DeepSeek Shell 的用户",size,()->openDonors(owner));
-        parent.setContentDescription("设置目录，七个入口");update(owner,parent);animate(parent,true);
+        parent.setContentDescription("设置目录，八个入口");update(owner,parent);animate(parent,true);
     }
     private static void openAbout(Activity owner){
         dismiss(owner);
