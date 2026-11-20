@@ -262,6 +262,32 @@
   const sameRequest=(a,b)=>JSON.stringify(canonical(a))===JSON.stringify(canonical(b));
   const firstInput=request=>({session:request.chat_session_id,parent:request.parent_message_id??null,prompt:request.prompt,files:request.ref_file_ids||[]});
   const messageText=message=>(message?.fragments||[]).filter(f=>['REQUEST','RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)).map(f=>f.content||'').join('');
+  function continuationContext(messages,current){
+    const index=new Map(messages.map(message=>[message.message_id,message])),visited=new Set(),branch=[];
+    while(current!=null){
+      const row=index.get(current);
+      if(!row||visited.has(current))throw Error('无法确认当前会话分支，请刷新后重试');
+      visited.add(current);
+      const user=row.role==='USER',assistant=row.role==='ASSISTANT';
+      if(!user&&!assistant)throw Error('无法识别当前会话消息');
+      const parts=Array.isArray(row.fragments)?row.fragments:[];
+      const content=parts.filter(part=>part.type===(user?'REQUEST':'RESPONSE')&&typeof part.content==='string').map(part=>part.content).join('');
+      if(content.trim()&&(user||['FINISHED','INCOMPLETE'].includes(row.status)&&!parts.some(part=>part.type==='TEMPLATE_RESPONSE')))
+        branch.unshift({role:user?'user':'assistant',content});
+      current=row.parent_id;
+    }
+    return branch;
+  }
+  function continuationChunkEnd(text,limit=50000){
+    if(!Number.isInteger(limit)||limit<4||limit>51200)throw Error('分片大小无效');
+    let end=0,bytes=0;
+    for(const character of text){
+      const code=character.codePointAt(0),width=code<128?1:code<2048?2:code<65536?3:4;
+      if(bytes+width>limit)break;
+      end+=character.length;bytes+=width;
+    }
+    return end;
+  }
   const messageFiles=message=>[...new Set([...(message.ref_file_ids||[]),...(message.fragments||[]).filter(f=>f.type==='FILE').flatMap(f=>(f.files||[]).map(file=>file.id))])];
   const completedMessage=message=>message?.role==='ASSISTANT'&&message.status==='FINISHED'&&!!messageText(message).trim();
   function initializationReceipt(messages,record){
@@ -618,5 +644,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, completedMessage, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, completedMessage, continuationContext, continuationChunkEnd, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });

@@ -63,8 +63,8 @@ public final class AboutContent {
             try { owner.startActivity(new Intent(owner, DataManagementActivity.class)); }
             catch (RuntimeException error) { Toast.makeText(owner, "无法打开数据管理：" + error.getMessage(), Toast.LENGTH_SHORT).show(); }
         });
-        TextView importRecord = MarketUi.action(activity, "导入单条聊天记录", false);
-        importRecord.setContentDescription("数据管理：导入单条聊天记录");
+        TextView importRecord = MarketUi.action(activity, "导入聊天记录", false);
+        importRecord.setContentDescription("数据管理：导入聊天记录");
         LinearLayout.LayoutParams importParams = new LinearLayout.LayoutParams(-1, -2);
         importParams.topMargin = MarketUi.dp(activity, 8);
         layout.addView(importRecord, importParams);

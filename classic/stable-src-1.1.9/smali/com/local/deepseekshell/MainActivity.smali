@@ -14741,6 +14741,33 @@
     return-object v0
 .end method
 
+.method public enterOnboardingOfficialMode()V
+    .locals 1
+    iget-boolean v0, p0, Lcom/local/deepseekshell/MainActivity;->api:Z
+    if-eqz v0, :done
+    const/4 v0, 0x0
+    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->k4(Z)V
+    :done
+    return-void
+.end method
+
+.method public probeOnboardingGeckoLogin(Landroid/webkit/ValueCallback;)V
+    .locals 3
+    iget-boolean v0, p0, Lcom/local/deepseekshell/MainActivity;->api:Z
+    if-nez v0, :no_bridge
+    iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->embedded:Lcom/local/deepseekshell/e0;
+    if-eqz v0, :no_bridge
+    const-string v1, "onboarding-login-status"
+    const/4 v2, 0x0
+    invoke-virtual {v0, v1, v2, p1}, Lcom/local/deepseekshell/e0;->O(Ljava/lang/String;Lorg/json/JSONObject;Landroid/webkit/ValueCallback;)V
+    return-void
+
+    :no_bridge
+    const/4 v0, 0x0
+    invoke-interface {p1, v0}, Landroid/webkit/ValueCallback;->onReceiveValue(Ljava/lang/Object;)V
+    return-void
+.end method
+
 .method public B1(Landroid/webkit/ValueCallback;)V
     .locals 2
     .annotation system Ldalvik/annotation/Signature;
@@ -19737,7 +19764,11 @@
     move-wide v2, v4
 
     .line 430
-    if-eqz v6, :cond_14
+    if-nez v6, :shell_stream_allowed
+    invoke-static {v1, v7}, Lcom/local/deepseekshell/ContinuationConsent;->consume(Landroid/app/Activity;Lorg/json/JSONObject;)Z
+    move-result v0
+    if-eqz v0, :cond_14
+    :shell_stream_allowed
 
     .line 431
     .line 432
@@ -24260,7 +24291,7 @@
     .line 208
     invoke-virtual {p0, v1}, Lcom/local/deepseekshell/MainActivity;->F1(Z)V
 
-    invoke-static {p0}, Lcom/local/deepseekshell/OnboardingOverlay;->maybeShow(Landroid/app/Activity;)V
+    # Dev-6 temporarily uses the existing website entry instead of first-run onboarding.
 
     .line 209
     .line 210

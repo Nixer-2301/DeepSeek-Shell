@@ -38,6 +38,10 @@ final class OnboardingHostBackend implements InvocationHandler {
     if (name.equals("equals")) return proxy == args[0];
     if (name.equals("openLogin")) {
       if (!activity.isFinishing() && !activity.isDestroyed()) {
+        if (usesGecko()) {
+          OnboardingOverlay.openGeckoLogin(activity);
+          return null;
+        }
         activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE).edit()
             .remove("official_confirmed").remove("validated_at").remove("username").commit();
         activity.startActivity(new Intent(activity, OnboardingLoginActivity.class));
@@ -46,7 +50,7 @@ final class OnboardingHostBackend implements InvocationHandler {
     }
     if (name.equals("currentWebLogin")) {
       android.content.SharedPreferences prefs = activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE);
-      if (!prefs.getBoolean("official_confirmed", false) || prefs.getLong("validated_at", 0L) <= 0) return null;
+      if (!hasValidatedLogin(prefs)) return null;
       return construct("temp.shell.nixer.WebLogin", new Class<?>[] {String.class},
           prefs.getString("username", "DeepSeek 用户"));
     }
@@ -107,7 +111,7 @@ final class OnboardingHostBackend implements InvocationHandler {
 
   boolean isWebLoggedIn() {
     android.content.SharedPreferences prefs = activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE);
-    if (prefs.getBoolean("official_confirmed", false) && prefs.getLong("validated_at", 0L) > 0) return true;
+    if (hasValidatedLogin(prefs)) return true;
     try {
       java.lang.reflect.Field field = activity.getClass().getDeclaredField("vault");
       field.setAccessible(true);
@@ -121,6 +125,22 @@ final class OnboardingHostBackend implements InvocationHandler {
     } catch (Exception ignored) {
       return false;
     }
+  }
+
+  private boolean usesGecko() {
+    try { return Boolean.TRUE.equals(activity.getClass().getMethod("i4").invoke(activity)); }
+    catch (ReflectiveOperationException e) { throw new IllegalStateException(e); }
+  }
+
+  private boolean hasValidatedLogin(android.content.SharedPreferences prefs) {
+    return prefs.getBoolean("official_confirmed", false) && prefs.getLong("validated_at", 0L) > 0
+        && prefs.getBoolean("validated_in_gecko", false) == usesGecko();
+  }
+
+  boolean recordGeckoLogin(String username) {
+    return activity.getSharedPreferences(SESSION, Context.MODE_PRIVATE).edit()
+        .putBoolean("official_confirmed", true).putBoolean("validated_in_gecko", true)
+        .putLong("validated_at", System.currentTimeMillis()).putString("username", username).commit();
   }
 
   private void saveApiConfig(String baseUrl, String apiKey, String modelId) throws Exception {

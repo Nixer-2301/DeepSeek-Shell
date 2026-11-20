@@ -123,6 +123,10 @@ node "$PSScriptRoot\tests\official-diagnostics.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official diagnostics regression failed" }
 node "$PSScriptRoot\tests\model-flow-diagnostics.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Model flow diagnostics regression failed" }
+node "$PSScriptRoot\tests\onboarding-gecko-login.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Gecko onboarding login regression failed" }
+node "$PSScriptRoot\tests\continuation-context.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Continuation context regression failed" }
 node "$PSScriptRoot\tests\official-skill-attachment.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official Skill attachment regression failed" }
 node "$PSScriptRoot\tests\protocol-guard.test.js"
@@ -183,6 +187,11 @@ javac -encoding UTF-8 -source 8 -target 8 -cp "$moduleBuild\classes" -d "$module
 if ($LASTEXITCODE -ne 0) { throw "Onboarding login eligibility test compilation failed" }
 java -cp "$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.OnboardingLoginEligibilityTest
 if ($LASTEXITCODE -ne 0) { throw "Onboarding login eligibility tests failed" }
+$jsonFixture = "$moduleBuild\test-deps\json-20240303.jar"
+javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\DeepSeekHistoryImportTest.java"
+if ($LASTEXITCODE -ne 0) { throw "DeepSeek history import test compilation failed" }
+java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.DeepSeekHistoryImportTest
+if ($LASTEXITCODE -ne 0) { throw "DeepSeek history import tests failed" }
 javac -encoding UTF-8 -source 8 -target 8 -cp "$androidJar;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\SkillStoreJvmTest.java"
 if ($LASTEXITCODE -ne 0) { throw "SKILL JVM test compilation failed" }
 java -cp "$androidJar;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.SkillStoreJvmTest

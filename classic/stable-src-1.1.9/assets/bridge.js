@@ -26,7 +26,7 @@
     const trace=!action.startsWith('tool-diagnostic');
     if(trace)flow('bridge_start',{phase:action,contextCount:Array.isArray(data?.messages)?data.messages.length:0});
     if(callback){pending.set(id,{callback,action,started:flowNow(),chunks:0});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);if(trace)flow('bridge_error',{phase:action,errorType:error.name});throw error;}return id;}
-    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);if(trace)flow('bridge_timeout',{phase:action});reject(Error('本机通道超时，未重试'));},['load','web-search-consent'].includes(action)?120000:15000);pending.set(id,{resolve,reject,timer,action,started:flowNow()});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);clearTimeout(timer);if(trace)flow('bridge_error',{phase:action,errorType:error.name});reject(error);}});
+    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);if(trace)flow('bridge_timeout',{phase:action});reject(Error('本机通道超时，未重试'));},['load','web-search-consent','continuation-consent'].includes(action)?120000:15000);pending.set(id,{resolve,reject,timer,action,started:flowNow()});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);clearTimeout(timer);if(trace)flow('bridge_error',{phase:action,errorType:error.name});reject(error);}});
   }
   ShellNative.onmessage=e=>{let value;try{value=JSON.parse(e.data);}catch{return;}if(value.id==='dss-native-diagnostic'&&value.type==='diagnostic'){flow(value.event,value.data||{});return;}const p=pending.get(value.id);if(!p)return;
     if(p.action&&!p.action.startsWith('tool-diagnostic')){if(value.type==='data')p.chunks++;if(value.type!=='data'||p.chunks===1||p.chunks%50===0)flow('bridge_reply',{phase:p.action,durationMs:Math.round(flowNow()-p.started),chunkCount:p.chunks||0,httpStatus:Number.isInteger(value.httpStatus)?value.httpStatus:undefined,completed:['end','error','cancel'].includes(value.type),errorType:value.type==='error'?'NativeError':'None'});}
@@ -49,6 +49,7 @@
   },attachmentInfo:async files=>(await send('attachment-info',{files})).files,retryAttachment:async file=>(await send('attachment-retry',{file})).file,
   resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call})),settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
+  window.ShellHost.continuationConsent=messages=>local('continuation-consent',{messages});
   window.ShellHost.toolImage=async image_id=>JSON.parse(await local('local-tool-image',{image_id})||'{}');
   window.ShellHost.stickerImage=async sticker_id=>JSON.parse(await local('local-tool-sticker-image',{sticker_id})||'{}');
   const toolRuns=new Map();

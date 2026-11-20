@@ -5,12 +5,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.content.Intent;
 import android.net.Uri;
-import android.view.Gravity;
-import android.view.View;
-import android.widget.Button;
 import android.widget.LinearLayout;
-import android.widget.RadioButton;
-import android.widget.RadioGroup;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -38,7 +33,8 @@ public final class DataManagementActivity extends Activity {
     static final String EXTRA_IMPORT_SINGLE = "import_single_conversation";
     private static final int MAX_IMPORT_BYTES = 64 * 1024 * 1024;
     private final ArrayList<JSONObject> sessions = new ArrayList<>();
-    private RadioGroup format;
+    private boolean exportAsJson = true;
+    private LinearLayout list;
     private JSONObject apiArchive = new JSONObject();
     private JSONObject officialArchive = new JSONObject();
     private boolean archivesLoaded;
@@ -49,10 +45,7 @@ public final class DataManagementActivity extends Activity {
 
     private int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     private TextView text(String value, int size, int color) {
-        TextView view = new TextView(this); view.setText(value); view.setTextSize(size); view.setTextColor(color); return view;
-    }
-    private Button button(String value) {
-        Button view = new Button(this); view.setText(value); view.setAllCaps(false); view.setTextSize(14); return view;
+        return MarketUi.text(this,value,size,color);
     }
 
     @Override protected void onCreate(Bundle state) {
@@ -69,34 +62,45 @@ public final class DataManagementActivity extends Activity {
         }
         loadArchives();
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(18),dp(14),dp(18),dp(18));
-        root.addView(text("导出聊天记录", 22, Color.rgb(28,31,37)), new LinearLayout.LayoutParams(-1,dp(42)));
-        root.addView(text("选择一个会话，或导出当前数据空间的全部本地会话（含不同 API 连接）。官网模式仅包含本机保存的恢复片段，并非完整云端记录。连接配置不会导出；聊天正文按原内容保留，请留意其中的敏感信息。", 13, Color.rgb(104,110,120)), new LinearLayout.LayoutParams(-1,-2));
-        format = new RadioGroup(this); format.setOrientation(RadioGroup.HORIZONTAL); format.setPadding(0,dp(12),0,dp(8));
-        RadioButton json = new RadioButton(this); json.setText("JSON"); json.setId(1); json.setChecked(true);
-        RadioButton txt = new RadioButton(this); txt.setText("TXT"); txt.setId(2); format.addView(json,new RadioGroup.LayoutParams(0,dp(48),1)); format.addView(txt,new RadioGroup.LayoutParams(0,dp(48),1)); root.addView(format);
-        ScrollView scroll = new ScrollView(this); LinearLayout list = new LinearLayout(this); list.setOrientation(LinearLayout.VERTICAL);
-        Button all = button("导出全部会话"); all.setContentDescription("导出全部聊天记录"); all.setEnabled(archivesLoaded); all.setOnClickListener(v -> prepareAndChoose(null)); list.addView(all,new LinearLayout.LayoutParams(-1,dp(48)));
+        root.addView(text("数据管理", 22, MarketUi.TEXT), new LinearLayout.LayoutParams(-1,dp(42)));
+        TextView open = MarketUi.action(this,"选择档案导入",true);
+        open.setOnClickListener(v -> chooseImportFile());
+        root.addView(open);
+        root.addView(text("支持 Shell 单会话 JSON 和 DeepSeek 会话 JSON／v3 ZIP。官方档案追加到当前 API 连接，不覆盖旧记录。",13,MarketUi.MUTED), MarketUi.spaced(this,-2,10));
+        TextView format = MarketUi.chip(this,"导出格式 · JSON",36);
+        format.setOnClickListener(v -> {exportAsJson=!exportAsJson;format.setText(exportAsJson?"导出格式 · JSON":"导出格式 · TXT");});
+        root.addView(format,MarketUi.spaced(this,-2,12));
+        ScrollView scroll = new ScrollView(this); list = MarketUi.vertical(this);
+        renderExportList();
+        scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
+        UiMotion.enterPage(this,root);
+    }
+
+    private void renderExportList() {
+        list.removeAllViews();
+        list.addView(text("导出本机记录。官网只包含本机恢复片段，不是完整云端历史。",13,MarketUi.MUTED),MarketUi.spaced(this,-2,12));
+        TextView all = MarketUi.action(this,"导出全部会话",false); all.setContentDescription("导出全部聊天记录"); all.setEnabled(archivesLoaded); all.setOnClickListener(v -> prepareAndChoose(null)); list.addView(all,MarketUi.spaced(this,-2,8));
         if (!archivesLoaded) list.addView(text(archiveError,14,Color.rgb(104,110,120)),new LinearLayout.LayoutParams(-1,-2));
         else if (sessions.isEmpty()) list.addView(text("暂无可单独导出的会话；导出全部仍会保留本地记录（如有）。",14,Color.rgb(104,110,120)),new LinearLayout.LayoutParams(-1,dp(56)));
         for (JSONObject item : sessions) {
-            final String id = item.optString("id"); Button row = button(item.optString("title","未命名会话")); row.setContentDescription("导出会话："+id); row.setGravity(Gravity.CENTER_VERTICAL|Gravity.START); row.setOnClickListener(v -> prepareAndChoose(id));
-            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(-1,dp(48)); p.topMargin=dp(8); list.addView(row,p);
+            final String id = item.optString("id");
+            LinearLayout row = MarketUi.row(this,item.optString("title","未命名会话"),id.startsWith("official:")?"官网恢复片段":"API 会话",15);
+            row.setContentDescription("导出会话："+item.optString("title","未命名会话"));
+            row.setOnClickListener(v -> prepareAndChoose(id)); list.addView(row,MarketUi.spaced(this,-2,8));
         }
-        scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
-        UiMotion.enterPage(this,root);
-        if (getIntent().getBooleanExtra(EXTRA_IMPORT_SINGLE, false)) chooseImportFile();
     }
 
     private void chooseImportFile() {
         Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
         intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/json");
-        intent.putExtra(Intent.EXTRA_TITLE, "选择单条聊天记录 JSON");
+        intent.setType("*/*");
+        intent.putExtra(Intent.EXTRA_TITLE, "选择聊天记录 JSON 或 ZIP");
         startActivityForResult(intent, OPEN_FILE);
     }
 
     private void loadArchives() {
         Activity owner = AboutContent.dataOwner();
+        sessions.clear(); apiArchive=new JSONObject(); officialArchive=new JSONObject();
         archivesLoaded=false;
         archiveError="本机主数据尚未就绪，请返回后重试";
         if (owner == null) return;
@@ -156,7 +160,7 @@ public final class DataManagementActivity extends Activity {
         if(!archivesLoaded) { Toast.makeText(this,archiveError,Toast.LENGTH_LONG).show(); return; }
         try {
             discardPending();
-            pendingJson = format.getCheckedRadioButtonId() != 2;
+            pendingJson = exportAsJson;
             JSONObject out = new JSONObject(); out.put("schema",1); out.put("exported_at",new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",Locale.US).format(new Date())); out.put("source","DeepSeek Shell");
             JSONObject rows = apiArchive.optJSONObject("sessions"), selected = new JSONObject();
             JSONObject official = officialArchive.optJSONObject("records"), officialSelected = new JSONObject();
@@ -235,13 +239,7 @@ public final class DataManagementActivity extends Activity {
         super.onActivityResult(requestCode,resultCode,data);
         if(requestCode==OPEN_FILE) {
             if(resultCode!=RESULT_OK||data==null||data.getData()==null)return;
-            try {
-                String payload=readImport(data.getData());
-                importSingle(payload);
-                Toast.makeText(this,"已导入单条聊天记录",Toast.LENGTH_SHORT).show();
-            } catch(Exception error) {
-                Toast.makeText(this,"导入失败："+safeError(error),Toast.LENGTH_LONG).show();
-            }
+            previewImport(data.getData());
             return;
         }
         if(requestCode!=CREATE_FILE)return;
@@ -255,15 +253,98 @@ public final class DataManagementActivity extends Activity {
         finally{discardPending();}
     }
 
-    private String readImport(Uri uri) throws Exception {
-        try(InputStream input=getContentResolver().openInputStream(uri)) {
-            if(input==null)throw new IllegalStateException("无法读取所选文件");
-            java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
-            byte[] buffer=new byte[8192];int count,total=0;
-            while((count=input.read(buffer))!=-1){total+=count;if(total>MAX_IMPORT_BYTES)throw new IllegalArgumentException("文件超过 64 MiB");bytes.write(buffer,0,count);}
-            return new String(bytes.toByteArray(),StandardCharsets.UTF_8);
-        }
+    private boolean importing;
+    private void previewImport(Uri uri) {
+        if (importing) return;
+        importing=true;
+        Thread worker=new Thread(() -> {
+            try (InputStream source=getContentResolver().openInputStream(uri)) {
+                if(source==null)throw new IllegalStateException("无法读取所选文件");
+                java.io.BufferedInputStream input=new java.io.BufferedInputStream(source);
+                input.mark(4);
+                boolean zip=input.read()=='P'&&input.read()=='K'&&input.read()==3&&input.read()==4;
+                input.reset();
+                Object parsed=zip?DeepSeekHistoryImport.read(input):DeepSeekHistoryImport.json(readBytes(input));
+                JSONObject legacy=parsed instanceof JSONObject&&((JSONObject)parsed).optInt("schema",-1)==1?(JSONObject)parsed:null;
+                JSONArray rows=zip?(JSONArray)parsed:legacy==null?DeepSeekHistoryImport.fromJson(parsed):null;
+                runOnUiThread(() -> {importing=false;if(!isFinishing()&&!isDestroyed())showImportPreview(rows,legacy);});
+            } catch(Exception error) {
+                runOnUiThread(() -> {importing=false;if(!isFinishing()&&!isDestroyed())toast("导入失败：无法读取有效的聊天档案");});
+            }
+        },"shell-chat-import");
+        worker.start();
     }
+
+    private byte[] readBytes(InputStream input) throws Exception {
+        java.io.ByteArrayOutputStream bytes=new java.io.ByteArrayOutputStream();
+        byte[] buffer=new byte[8192];int count,total=0;
+        while((count=input.read(buffer))!=-1){total+=count;if(total>MAX_IMPORT_BYTES)throw new IllegalArgumentException("文件超过 64 MiB");bytes.write(buffer,0,count);}
+        return bytes.toByteArray();
+    }
+
+    private void showImportPreview(JSONArray rows,JSONObject legacy) {
+        Activity owner=AboutContent.dataOwner();
+        if(owner==null||owner.isDestroyed()){toast("应用数据尚未就绪");return;}
+        final String scope,connection;
+        try {scope=dataScope(owner);connection=rows==null?"":activeConnection(owner);}
+        catch(Exception error){toast(safeError(error));return;}
+        LinearLayout body=MarketUi.vertical(this);
+        int pad=dp(18);body.setPadding(pad,pad,pad,pad);
+        body.addView(text(rows==null?"导入一个 Shell 会话。":
+                "追加 "+rows.length()+" 条会话到当前 API 连接。不覆盖既有记录，不上传档案，仅导入消息正文。",14,MarketUi.MUTED));
+        if(rows!=null)for(int i=0;i<Math.min(rows.length(),20);i++){
+            JSONObject row=rows.optJSONObject(i);
+            body.addView(MarketUi.row(this,row.optString("title","未命名会话"),row.optJSONArray("messages").length()+" 条消息",14),MarketUi.spaced(this,-2,6));
+        }
+        if(rows!=null&&rows.length()>20) body.addView(text("以及其他 "+(rows.length()-20)+" 条会话",13,MarketUi.MUTED));
+        TextView confirm=MarketUi.action(this,"确认导入",true);
+        body.addView(confirm,MarketUi.spaced(this,-2,14));
+        android.app.Dialog dialog=ShellPage.show(this,"预览导入",body);
+        confirm.setOnClickListener(view -> {
+            confirm.setEnabled(false);
+            android.webkit.ValueCallback<String> commit=busy -> {
+                if(isFinishing()||!dialog.isShowing())return;
+                try {
+                    if(owner!=AboutContent.dataOwner()||!"false".equals(busy)||!scope.equals(dataScope(owner))
+                            ||rows!=null&&!connection.equals(activeConnection(owner)))
+                        throw new IllegalStateException("请先停止生成，并确认数据空间和 API 连接未切换");
+                    if(rows==null)importSingle(legacy.toString());
+                    else mergeApiRows(owner,scope,connection,rows);
+                    boolean api=Boolean.TRUE.equals(field(owner,"api"));
+                    if(api||rows==null)owner.getClass().getMethod("k4",boolean.class).invoke(owner,api);
+                    dialog.dismiss();loadArchives();renderExportList();toast("聊天记录已导入");
+                } catch(Exception error){confirm.setEnabled(true);toast(safeError(error));}
+            };
+            try{owner.getClass().getMethod("B1",android.webkit.ValueCallback.class).invoke(owner,commit);}
+            catch(Exception error){confirm.setEnabled(true);toast("暂时无法检查发送状态");}
+        });
+    }
+
+    private String activeConnection(Activity owner) throws Exception {
+        JSONObject config=(JSONObject)field(owner,"config");
+        for(String key:new String[]{"endpoint","key","model"})
+            if(config.optString(key).trim().isEmpty())throw new IllegalStateException("请先配置可用的 API 连接");
+        return (String)owner.getClass().getMethod("L1").invoke(owner);
+    }
+
+    private void mergeApiRows(Activity owner,String scope,String connection,JSONArray rows) throws Exception {
+        String key="api-sessions-"+scope;
+        JSONObject archive=readArchive(owner,key,"sessions");
+        JSONObject target=archive.getJSONObject("sessions");
+        long counter=Math.max(0,archive.optLong("counter",0));
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            JSONArray messages=row.getJSONArray("messages");
+            for(int j=0;j<messages.length();j++)counter=Math.max(counter,messages.getJSONObject(j).getLong("message_id"));
+            String id="shell-import-"+java.util.UUID.randomUUID();
+            target.put(id,new JSONObject(row.toString()).put("id",id).put("connection",connection));
+        }
+        if(counter>=9007199254740000L)throw new IllegalArgumentException("档案消息编号超出可用范围");
+        archive.put("counter",counter);
+        LegacyBackupMigration.writeText(field(owner,"vault"),key,archive.toString());
+    }
+
+    private void toast(String value){Toast.makeText(this,value,Toast.LENGTH_LONG).show();}
 
     private void importSingle(String payload) throws Exception {
         JSONObject archive=new JSONObject(payload);
@@ -304,6 +385,10 @@ public final class DataManagementActivity extends Activity {
         do { importedId="shell-import-"+Long.toString(System.currentTimeMillis(),36)+"-"+Long.toString((long)(Math.random()*Long.MAX_VALUE),36); } while(currentSessions.has(importedId));
         source.put("id",importedId);
         if(source.optString("title","").isEmpty())source.put("title","导入的聊天记录");
+        long counter=Math.max(0,current.optLong("counter",0));
+        for(int i=0;i<messages.length();i++)counter=Math.max(counter,messages.getJSONObject(i).optLong("message_id",0));
+        if(counter>=9007199254740000L)throw new IllegalArgumentException("档案消息编号超出可用范围");
+        current.put("counter",counter);
         currentSessions.put(importedId,source);
         LegacyBackupMigration.writeText(field(owner,"vault"),key,current.toString());
     }

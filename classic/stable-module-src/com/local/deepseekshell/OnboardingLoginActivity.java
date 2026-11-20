@@ -145,6 +145,7 @@ public final class OnboardingLoginActivity extends Activity {
         finishingFromValidation = true;
         getSharedPreferences(PREFS, MODE_PRIVATE).edit()
             .putBoolean("official_confirmed", true)
+            .putBoolean("validated_in_gecko", false)
             .putString("username", result.optString("username", "DeepSeek 用户"))
             .putLong("validated_at", System.currentTimeMillis())
             .commit();

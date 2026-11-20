@@ -3,6 +3,7 @@ package com.local.deepseekshell;
 import android.app.Activity;
 import android.content.Context;
 import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 import android.os.Handler;
 import android.os.Looper;
 import org.json.JSONArray;
@@ -50,7 +51,11 @@ public final class ToolDiagnostics {
     static boolean isEnabled(Context context) {
         try {
             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
-            return isEnabledIdentity(context.getPackageName(), info.versionName);
+            if (isEnabledIdentity(context.getPackageName(), info.versionName)) return true;
+            if (!"com.nixer.deepseekshell.dev".equals(context.getPackageName())) return false;
+            android.os.Bundle metadata = context.getPackageManager()
+                    .getApplicationInfo(context.getPackageName(), PackageManager.GET_META_DATA).metaData;
+            return metadata != null && metadata.getBoolean("com.nixer.deepseekshell.DSS_DEBUG", false);
         } catch (Exception ignored) {
             return false;
         }
