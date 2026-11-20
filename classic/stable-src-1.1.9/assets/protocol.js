@@ -644,5 +644,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, completedMessage, continuationContext, continuationChunkEnd, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationChunkEnd, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });
