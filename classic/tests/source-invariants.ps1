@@ -36,6 +36,7 @@ Assert-True ($onboardingBackend.Contains('"account-session"') -and $onboardingBa
 Assert-True ($onboardingLogin.Contains("/api/v0/users/current") -and $onboardingLogin.Contains("method:'GET'") -and $onboardingLogin.Contains("credentials:'same-origin'") -and $onboardingLogin.Contains('chat.is_muted') -and $onboardingLogin.Contains('mute_until')) "Official onboarding login must verify the read-only account and mute state"
 Assert-True (-not $onboardingLogin.Contains('我已登录，返回初始化') -and -not $onboardingLogin.Contains("method:'POST'")) "Login completion must be automatic and must never send a chat message"
 Assert-True ($backupMigration.Contains('hasLegacyBackup(Context context)') -and $backupMigration.Contains('!candidates(')) "Onboarding must skip when a legacy archive is discoverable"
+Assert-True ($backupMigration.Contains('invoke(a,"k4",new Class<?>[]{boolean.class},Boolean.TRUE.equals(field(a,"api")))')) "Granting storage permission must not switch the active renderer to API mode"
 if ((Get-Content -Raw (Join-Path $source 'assets\skill-runtime.js')).Contains('ShellToolsAgent')) {
     foreach ($handler in @('MainActivity$d.smali','i1.smali')) {
         $route = Get-Content -Raw (Join-Path $source ('smali\com\local\deepseekshell\' + $handler))

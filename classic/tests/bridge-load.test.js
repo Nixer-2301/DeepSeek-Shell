@@ -10,4 +10,21 @@ async function fixture(drop){
  const config=await pending;assert.equal(config.data.toolTraces.saved.phase,'done');assert.equal(requests.length,drop?2:1);
  assert(requests.every(r=>r.action==='load'),'no messages, tool calls or save retries');
 }
-fixture(false).then(()=>fixture(true)).then(()=>console.log('bridge load: normal single read, lost-first-reply recovery, archive preserved, no write retries passed')).catch(e=>{console.error(e);process.exitCode=1;});
+function startupFixture(href, token, shown=false){
+ const redirected=[], session=new Map(shown?[['shell-official-login-shown','1']]:[]);
+ const native={postMessage:()=>assert.fail('Startup must not send a request')};
+ const window={ShellNative:native,location:{href,replace:path=>redirected.push(path)},
+   localStorage:{getItem:key=>key==='userToken'?token:null},
+   sessionStorage:{getItem:key=>session.get(key),setItem:(key,value)=>session.set(key,value)}};
+ const context={window,ShellNative:native,crypto:require('node:crypto').webcrypto,Uint8Array};
+ vm.runInNewContext(source,context);
+ if(redirected.length)assert.equal(session.get('shell-official-login-shown'),'1');
+ return redirected;
+}
+assert.deepEqual(startupFixture('https://chat.deepseek.com/',null),['/sign_in']);
+assert.deepEqual(startupFixture('https://chat.deepseek.com/','{"value":"test-token"}'),[]);
+assert.deepEqual(startupFixture('https://chat.deepseek.com/',null,true),[]);
+assert.deepEqual(startupFixture('https://chat.deepseek.com/sign_in',null),[]);
+assert.deepEqual(startupFixture('https://chat.deepseek.com/a/chat/s/existing',null),[]);
+assert.deepEqual(startupFixture('https://appassets.androidplatform.net/',null),[]);
+fixture(false).then(()=>fixture(true)).then(()=>console.log('bridge load: official login routing, normal reads and lost-first-reply recovery passed')).catch(e=>{console.error(e);process.exitCode=1;});

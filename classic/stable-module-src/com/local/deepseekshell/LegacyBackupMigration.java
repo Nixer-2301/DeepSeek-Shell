@@ -41,7 +41,7 @@ public final class LegacyBackupMigration {
           prefs(a).edit().putBoolean("awaiting_access",false).commit();
           synchronized(LegacyBackupMigration.class){attempted=false;}
           // A new document discards any pre-permission empty snapshot, not user data.
-          invoke(a,"k4",new Class<?>[]{boolean.class},true);
+          invoke(a,"k4",new Class<?>[]{boolean.class},Boolean.TRUE.equals(field(a,"api")));
         }
         return;
       }

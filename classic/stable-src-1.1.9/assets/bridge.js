@@ -1,5 +1,16 @@
 (function(){
   if(window.ShellHost || !window.ShellNative)return;
+  // DeepSeek can render a guest composer at / before deciding to sign in.
+  // Reuse the current browser partition; never change or copy its credentials.
+  try {
+    if(window.location.href==='https://chat.deepseek.com/' &&
+       !window.localStorage.getItem('userToken') &&
+       !window.sessionStorage.getItem('shell-official-login-shown')){
+      window.sessionStorage.setItem('shell-official-login-shown','1');
+      window.location.replace('/sign_in');
+      return;
+    }
+  } catch (_) { /* If storage is unavailable, let the website handle sign-in. */ }
   const pending=new Map();let sequence=0;
   const flowNow=()=>globalThis.performance?.now?.()??Date.now();
   let flowEnabled=false,flowId='',flowStart=flowNow(),flowLines=[],flowBody,flowPaint=0;

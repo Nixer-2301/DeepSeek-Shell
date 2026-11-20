@@ -72,6 +72,7 @@
 
 .field private z:Ljava/lang/String;
 
+.field private startupStatus:Lcom/local/deepseekshell/GeckoStartupStatus;
 
 # direct methods
 .method public constructor <init>(Landroid/content/Context;Ljava/lang/String;ZLcom/local/deepseekshell/i1;Ljava/lang/String;Lcom/local/deepseekshell/e0$g;)V
@@ -244,6 +245,10 @@
     .line 77
     .line 78
     invoke-virtual {p0, p4, p1}, Landroid/view/ViewGroup;->addView(Landroid/view/View;Landroid/view/ViewGroup$LayoutParams;)V
+
+    new-instance v0, Lcom/local/deepseekshell/GeckoStartupStatus;
+    invoke-direct {v0, p0}, Lcom/local/deepseekshell/GeckoStartupStatus;-><init>(Landroid/widget/FrameLayout;)V
+    iput-object v0, p0, Lcom/local/deepseekshell/e0;->startupStatus:Lcom/local/deepseekshell/GeckoStartupStatus;
 
     .line 79
     .line 80
@@ -1895,11 +1900,25 @@
 .end method
 
 .method public static bridge synthetic z(Lcom/local/deepseekshell/e0;Z)V
-    .locals 0
+    .locals 1
 
     .line 1
     iput-boolean p1, p0, Lcom/local/deepseekshell/e0;->y:Z
 
+    if-eqz p1, :paint_done
+    iget-boolean p1, p0, Lcom/local/deepseekshell/e0;->q:Z
+    if-eqz p1, :paint_done
+    iget-object v0, p0, Lcom/local/deepseekshell/e0;->z:Ljava/lang/String;
+    invoke-direct {p0, v0}, Lcom/local/deepseekshell/e0;->e0(Ljava/lang/String;)Z
+    move-result p1
+    if-eqz p1, :paint_done
+    iget-object v0, p0, Lcom/local/deepseekshell/e0;->startupStatus:Lcom/local/deepseekshell/GeckoStartupStatus;
+    if-eqz v0, :paint_done
+    invoke-virtual {p0, v0}, Landroid/view/ViewGroup;->removeView(Landroid/view/View;)V
+    const/4 v0, 0x0
+    iput-object v0, p0, Lcom/local/deepseekshell/e0;->startupStatus:Lcom/local/deepseekshell/GeckoStartupStatus;
+
+    :paint_done
     .line 2
     .line 3
     return-void
