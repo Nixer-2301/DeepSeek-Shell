@@ -16,6 +16,7 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,35));
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 const sse=(...frames)=>new Response(frames.join(''),{headers:{'Content-Type':'text/event-stream'}});
 const offerLabel='用当前配置的 API 继续聊天', restoreLabel='额度恢复后带回官网';
+const quotaNotice='服务器繁忙，使用额度已达上限，将于明天 01:00 恢复';
 (async()=>{
   const history=[
     {message_id:1,parent_id:null,role:'USER',status:'FINISHED',fragments:[P.fragment('REQUEST','source question'),{type:'FILE',files:[]}]},
@@ -33,7 +34,7 @@ const offerLabel='用当前配置的 API 继续聊天', restoreLabel='额度恢�
     if(++officialRequests===1)return json({message:'too many concurrent connections'},429);
     if(officialRequests===2)return json({},402);
     if(officialRequests===3)return quotaResponse;
-    if(officialRequests===4)return sse(P.frame('error',{error:{code:'quota_exhausted'}}),P.frame('close',{}));
+    if(officialRequests===4)return sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}}}),P.frame('close',{}));
     const body=await req.json();returned.push(body);
     const id=history.at(-1).message_id+1;
     history.push({message_id:id,parent_id:body.parent_message_id,role:'USER',status:'FINISHED',ref_file_ids:body.ref_file_ids,fragments:[P.fragment('REQUEST',body.prompt)]});
@@ -68,7 +69,7 @@ const offerLabel='用当前配置的 API 继续聊天', restoreLabel='额度恢�
   const pending=a.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/completion',{method:'POST',headers:{authorization:'fixture-only'},body:JSON.stringify({chat_session_id:'fixture',parent_message_id:2,prompt:'local question',ref_file_ids:[pendingFile]})})).then(response=>response.text());
   await tick();assert.equal(a.window.__shellOfficialBusy(),true);
   history.push({message_id:3,parent_id:2,role:'USER',status:'FINISHED',ref_file_ids:[pendingFile],fragments:[P.fragment('REQUEST','local question')]});
-  releaseQuota(sse(P.frame('toast',{type:'error',content:'当前对话额度已用完'}),P.frame('error',{code:'quota_exhausted'}),P.frame('close',{})));
+  releaseQuota(sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}}}),P.frame('close',{})));
   await pending;await tick();
   const offer=a.context.document.body.find(offerLabel);
   assert(offer);
@@ -123,5 +124,79 @@ const offerLabel='用当前配置的 API 继续聊天', restoreLabel='额度恢�
   b.host.continuationConsent=()=>assert.fail('Displaying the button must never send');
   await b.send('quota JSON',2);await tick();
   assert(b.context.document.body.find(offerLabel));
-  console.log('official local continuation: quota detection, consent, save, delta-only return and verified downsize passed');
+  const reloaded=environment(true,{fetch:async input=>{
+    const url=new URL(input instanceof Request?input.url:input,'https://chat.deepseek.com');
+    if(url.pathname==='/api/v0/chat/history_messages')return json(P.envelope({chat_session:{id:'fixture',current_message_id:4},chat_messages:[
+      ...history.slice(0,3),{message_id:4,parent_id:3,role:'ASSISTANT',status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}
+    ]}));
+  }});
+  reloaded.context.document.body=new Node('body');
+  reloaded.context.document.createElement=tag=>new Node(tag);
+  reloaded.context.setTimeout=a.context.setTimeout;
+  reloaded.host.continuationConsent=()=>assert.fail('Reload must not send');
+  await reloaded.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}}));
+  await tick();
+  assert(reloaded.context.document.body.find(offerLabel),'saved template notice restores the button without a new send');
+
+  const key='fixture-account|fixture',at=Date.parse('2026-11-20T17:00:00Z');
+  let now=at-1000,created=0,probeSent=0,probeMarker;
+  const probeTimers=[];
+  const c=environment(true,{fetch:async(input,init)=>{
+    const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init);
+    const path=new URL(req.url).pathname;
+    if(path==='/api/v0/chat_session/create'){created++;return json(P.envelope({chat_session:{id:'probe-only'}}));}
+    if(path==='/api/v0/file/upload_file'){
+      const form=await req.formData(),file=form.get('file');
+      assert.equal(file.name,'Shell-额度探活.txt');probeMarker=await file.text();
+      return json(P.envelope({id:'test-file'}));
+    }
+    if(path==='/api/v0/file/fetch_files')return json(P.envelope({files:[{id:'test-file',status:'SUCCESS'}]}));
+    if(path==='/api/v0/chat/completion'){
+      const body=await req.json();
+      assert.equal(body.chat_session_id,'probe-only');
+      assert.deepEqual(body.ref_file_ids,['test-file']);
+      assert(!JSON.stringify(body).includes('unpublished text'));
+      probeSent++;
+      return sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:P.fragments(probeMarker)}}}),P.frame('close',{}));
+    }
+  }});
+  c.config.data.continuations={[key]:{base:[],messages:[{role:'user',content:'unpublished text'},{role:'assistant',content:'API answer'}],offset:0}};
+  c.config.data.continuationQuota={[key]:{at}};
+  c.context.Date=class extends Date{static now(){return now;}};
+  c.context.document.body=new Node('body');
+  c.context.document.documentElement={hasAttribute:()=>false};
+  c.context.document.createElement=tag=>new Node(tag);
+  c.context.matchMedia=()=>({matches:false});
+  c.context.setTimeout=(fn,ms)=>{
+    if(ms===1000||ms===5000){probeTimers.push(fn);return 0;}
+    return a.context.setTimeout(fn,ms);
+  };
+  c.host.continuationConsent=()=>assert.fail('No API or disclosure from the probe');
+  await c.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}}));
+  await tick();
+  await c.context.document.body.find('查看 API 续聊').onclick();
+  await c.context.document.body.find('开启自动探活（会新建测试对话）').onclick();
+  assert.equal(created,0,'opt-in does not probe before recovery time');
+  now=at+1000;
+  c.context.document.hidden=true;
+  probeTimers.shift()();
+  assert.equal(created,0,'hidden page must not send');
+  c.context.document.hidden=false;
+  probeTimers.shift()();
+  await tick();
+  assert.equal(created,1);assert.equal(probeSent,1);
+  assert(c.saved.quotaProbeByAccount['fixture-account'].verified);
+  assert(c.context.document.body.find('继续用 API'));
+  await c.context.document.body.find('回到官网').onclick();
+  assert(c.context.document.body.find('确认发送本段'));
+  assert.equal(probeSent,1,'asking to return only opens a preview');
+  assert.equal(c.saved.continuations[key].offset,0);
+  probeTimers.shift()();
+  await tick();
+  assert.equal(created,1,'at most one probe per account and reset window');
+
+  assert.equal(P.quotaResetAt(quotaNotice,at-7200000),at);
+  assert.equal(P.quotaResetAt('quota_exhausted',at-1000),at);
+  assert.equal(P.quotaResetAt('服务器繁忙，使用额度已达上限，将于11月21日 02:30恢复',at-7200000),at+5400000);
+  console.log('official local continuation: quota template, consent, recovery probe, preview and verified delta-only return passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

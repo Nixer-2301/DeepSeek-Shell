@@ -19,7 +19,7 @@
     const id={};officialTransports.add(id);
     return ()=>officialTransports.delete(id);
   }
-  window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy||officialTransports.size>0;
+  window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy||officialTransports.size>0||!!quotaProbe;
   let noticeTimer;
   function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice){el?.remove?.();host.notice(text,temporary?'info':kind);return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:2500);}
   function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(()=>notify('本机保存失败，请勿清除数据'));return pending;}
@@ -38,7 +38,7 @@
   });}
   function privateHeaders(source){const h=new Headers();for(const [k,v]of new Headers(source||{}))if(k==='authorization'||k.startsWith('x-client-'))h.set(k,v);return h;}
   function clearPending(){document.getElementById('shell-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
-  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();resumeHeaders=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;}
+  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;}
   async function ensureScope(headers,signal){
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader))return scope;
@@ -540,7 +540,7 @@
       if(scope&&headers&&new Headers(headers).has('authorization'))resumeHeaders={scope,headers:privateHeaders(headers)};
       if(scope&&url.pathname==='/api/v0/chat_session/create'&&business?.chat_session?.id){refreshToolView(business.chat_session.id);warmNext(business.chat_session.id);}
       if(url.pathname==='/api/v0/chat/history_messages'&&scope&&business?.chat_session&&Array.isArray(business.chat_messages)){
-        const id=business.chat_session.id;
+        const id=business.chat_session.id,rawHead=business.chat_session.current_message_id;
         window.ShellConversationMemory?.register(scope+'|'+id,business.chat_session.title||'官网对话 '+id.slice(0,8),'official').catch(()=>{});
         const record=sessionRecord(id),raw=P.copy(business.chat_messages),seed=P.initializationReceipt(raw,record);
         if(record&&seed){record.seedRequestId=seed.requestId;if(seed.parent)record.parent=seed.parent;if(!record.title){const user=P.projectInitialization(raw,record).find(m=>m.role==='USER');record.title=(record.original?.prompt||P.messageText(user)).trim().slice(0,40)||'附件会话';}save();}
@@ -552,7 +552,15 @@
         }
         business.chat_messages=toolProjection(id,P.projectInitialization(business.chat_messages,record),business.chat_session);
         business.chat_session=displaySession(business.chat_session,record,raw);
-        if(archive.continuations?.[scope+'|'+id])setTimeout(()=>{if(scope===expectedScope)offerLocalBranch(id);},25);
+        const key=scope+'|'+id;
+        if(!archive.continuationQuota?.[key]){
+          const last=raw.find(row=>row.message_id===rawHead);
+          const notice=last?.role==='ASSISTANT'?quotaNotice(null,quotaTemplate(last)):'';
+          const user=notice&&raw.find(row=>row.message_id===last.parent_id&&row.role==='USER');
+          if(user)recordQuota(id,{draft:P.messageText(user),parent:user.parent_id??null,files:P.messageFiles(user)},notice);
+        }
+        if(archive.continuations?.[key]||archive.continuationQuota?.[key])
+          setTimeout(()=>{if(scope===expectedScope)offerLocalBranch(id);},25);
         if(business.cache_control&&business.cache_control!=='REPLACE')throw Error('需要完整会话历史');
         business.cache_control='REPLACE';
         if(record?.original&&!['done'].includes(record.phase)&&!running.has(scope+'|'+id))showPending(id,record,!business.chat_messages.length);
@@ -570,25 +578,27 @@
   }
   function rememberRename(url,body){if(!scope||!['/api/v0/chat_session/update','/api/v0/chat_session/update_title'].includes(url?.pathname))return;try{const data=JSON.parse(body),record=sessionRecord(data.chat_session_id);if(record&&typeof data.title==='string'){record.userTitle=data.title.slice(0,200);save();}}catch{}}
 
-  let localBranchPanel,localBranchEntry,localBranchBusy=false;
+  let localBranchPanel,localBranchEntry,localBranchBusy=false,quotaPrompt,quotaProbe;
   const quotaEvents=new Set(['error','failed','toast']);
   function currentChat(){
     try{return decodeURIComponent(/^\/a\/chat\/s\/([^/]+)\/?$/.exec(location.pathname)?.[1]||'');}catch{return '';}
   }
-  function quotaBlocked(value,notice=''){
+  function quotaNotice(value,notice=''){
     try{
       const body=typeof value==='string'?JSON.parse(value):value;
-      return [notice,body?.code,body?.msg,body?.message,body?.data?.biz_code,body?.data?.biz_msg,body?.error?.code,body?.error?.message]
-        .some(field=>typeof field==='string'&&(/^(?:quota[_-](?:exceeded|exhausted|limit_reached)|(?:insufficient|exceeded)[_-]quota|usage[_-]limit[_-](?:reached|exceeded))$/i.test(field.trim())
-          ||/(?:\bquota\s+(?:exceeded|exhausted)\b|\busage limit (?:reached|exceeded)\b|(?:已达|达到|超过).{0,12}(?:额度|次数)(?:上限|限制)|额度.{0,8}(?:用完|用尽|耗尽|不足)|(?:用完|用尽|耗尽).{0,8}额度)/i.test(field)));
-    }catch{return false;}
+      return [notice,typeof body==='string'?body:'',body?.msg,body?.message,body?.data?.biz_msg,body?.error?.message,body?.code,body?.data?.biz_code,body?.error?.code]
+        .find(field=>typeof field==='string'&&(/^(?:quota[_-](?:exceeded|exhausted|limit_reached)|(?:insufficient|exceeded)[_-]quota|usage[_-]limit[_-](?:reached|exceeded))$/i.test(field.trim())
+          ||/(?:\bquota\s+(?:exceeded|exhausted)\b|\busage limit (?:reached|exceeded)\b|(?:额度|次数)(?:已达|已到达|达到|超过)(?:了)?(?:上限|限制)|(?:已达|达到|超过).{0,12}(?:额度|次数)(?:上限|限制)|额度.{0,8}(?:用完|用尽|耗尽|不足)|(?:用完|用尽|耗尽).{0,8}额度)/i.test(field)))||'';
+    }catch{return '';}
   }
+  const quotaBlocked=value=>!!quotaNotice(value);
+  const quotaTemplate=response=>(response?.fragments||[]).filter(f=>f.type==='TEMPLATE_RESPONSE').map(f=>f.content||'').join('');
   function streamQuota(event,value){
-    if(!quotaEvents.has(event))return false;
-    return typeof value==='string'?quotaBlocked(null,value):quotaBlocked(value,value?.content);
+    if(!quotaEvents.has(event))return '';
+    return typeof value==='string'?quotaNotice(null,value):quotaNotice(value,value?.content);
   }
-  function offerAfterLimit(binding,blocked){
-    if(!blocked||!host.continuationConsent||binding.quotaHit||binding.operation!=='/api/v0/chat/completion'||!scope||binding.scope!==scope)return;
+  function offerAfterLimit(binding,notice){
+    if(!notice||!host.continuationConsent||binding.quotaHit||binding.operation!=='/api/v0/chat/completion'||!scope||binding.scope!==scope)return;
     binding.quotaHit=true;
     try{host.officialAccountObservation?.('quota');}catch{}
     let pending;
@@ -596,12 +606,26 @@
       const sent=JSON.parse(binding.body);
       pending={draft:typeof binding.originalDraft==='string'?binding.originalDraft:'',parent:sent.parent_message_id??null,files:sent.ref_file_ids||[]};
     }catch{}
-    offerLocalBranch(binding.session,pending);
+    if(pending)recordQuota(binding.session,pending,notice);
+  }
+  function recordQuota(id,pending,notice){
+    const account=scope,key=account+'|'+id;
+    const quotas=archive.continuationQuota||={};
+    const previous=quotas[key],at=P.quotaResetAt(notice);
+    quotas[key]={at,pending,...(previous?.enabled?{enabled:true}:{})};
+    const checkpoint=archive.quotaProbeByAccount?.[account];
+    if(checkpoint?.at>=at)delete checkpoint.verified;
+    save();
+    offerLocalBranch(id,pending);
+    // The site sometimes changes the SPA route only after the last stream frame.
+    setTimeout(()=>{if(account===scope)offerLocalBranch(id,quotas[key]?.pending);},300);
   }
   function offerLocalBranch(id,pending=null){
     if(!host.continuationConsent||!scope||currentChat()!==id||!document.body)return;
     const key=scope+'|'+id;
-    const label=pending?'用当前配置的 API 继续聊天':'查看 API 续聊';
+    const quota=archive.continuationQuota?.[key];
+    pending=quota?.pending||pending;
+    const label=pending&&!archive.continuations?.[key]?'用当前配置的 API 继续聊天':'查看 API 续聊';
     if(localBranchEntry?.key===key){
       if(pending){localBranchEntry.pending=pending;localBranchEntry.button.textContent=label;}
       return;
@@ -620,8 +644,9 @@
     document.body.append(button);
     function track(){
       if(localBranchEntry!==entry)return;
-      if(entry.account!==scope||currentChat()!==id){button.remove();localBranchEntry=null;localBranchPanel?.close();return;}
-      setTimeout(track,1000);
+      if(entry.account!==scope||currentChat()!==id){button.remove();localBranchEntry=null;quotaProbe?.abort();quotaPrompt?.close();localBranchPanel?.close();return;}
+      maybeCheckQuota(entry);
+      setTimeout(track,5000);
     }
     setTimeout(track,1000);
   }
@@ -667,6 +692,10 @@
       }
       current();
       entry.pending=null;
+      if(archive.continuationQuota?.[entry.key]?.pending){
+        delete archive.continuationQuota[entry.key].pending;
+        save();
+      }
     }
     if(localBranchPanel?.open)return;
     const dialog=document.createElement('dialog');localBranchPanel=dialog;
@@ -705,7 +734,7 @@
     };
     const send=action('发送至 API',async()=>{
       const text=input.value.trim()?input.value:'请参阅附件内容';
-      if((!input.value.trim()&&!(branch.draftHasFiles&&files().length&&!branch.messages.length))||localBranchBusy||branch.delivery)return;
+      if((!input.value.trim()&&!(branch.draftHasFiles&&files().length&&!branch.messages.length))||localBranchBusy||quotaProbe||branch.delivery)return;
       localBranchBusy=true;send.disabled=restore.disabled=attach.disabled=true;
       try{
         current();if(running.size||toolRuns.size||officialTransports.size)throw Error('请先结束官网正在进行的回复');
@@ -741,15 +770,104 @@
       finally{localBranchBusy=false;sync();}
     });
     const restore=action('额度恢复后带回官网',()=>previewRestore(branch,entry,headers,dialog,status,sync).catch(error=>{status.textContent=error.message;}));
+    entry.openRestore=restore.onclick;
     const sync=()=>{send.disabled=localBranchBusy||!!branch.delivery;attach.disabled=localBranchBusy;restore.disabled=localBranchBusy||returnText(branch).length<=(branch.offset||0);};
+    const quota=archive.continuationQuota?.[entry.key];
+    if(quota){
+      const label=quota.enabled?'关闭自动探活':'开启自动探活（会新建测试对话）';
+      const probe=action(label,async()=>{
+        if(localBranchBusy||quotaProbe)return;
+        probe.disabled=true;
+        try{
+          current();
+          const currentQuota=archive.continuationQuota[entry.key];
+          currentQuota.enabled=!currentQuota.enabled;
+          try{await persist();}catch(error){currentQuota.enabled=!currentQuota.enabled;throw error;}
+          const enabled=currentQuota.enabled;
+          probe.textContent=enabled?'关闭自动探活':'开启自动探活（会新建测试对话）';
+          status.textContent=enabled?'到预计恢复时间后，在此官网对话打开时自动检查。测试会另开一条官网对话，不发送你的聊天记录。':describe();
+          maybeCheckQuota(entry);
+        }catch(error){status.textContent=error.message;}
+        finally{probe.disabled=false;}
+      });
+      probe.title='到预计恢复时间后，用单独的官网测试对话发送一条消息和固定小附件，可能占用额度。';
+      box.append(probe);
+    }
     actions.append(attach,send,restore);box.append(title,status,thread,input,fileInput,actions);
     dialog.addEventListener('close',()=>{cancel?.();dialog.remove();if(localBranchPanel===dialog)localBranchPanel=null;},{once:true});
     status.textContent=describe();draw();sync();document.body.append(dialog);dialog.showModal();
   }
   const returnText=branch=>branch.messages.map(row=>(row.role==='user'?'用户\n':'助手\n')+row.content+'\n\n'
     +(row.files||[]).map(file=>'[附件 '+file.name+']\n'+file.text+'\n\n').join('')).join('');
+  async function maybeCheckQuota(entry){
+    const quota=archive.continuationQuota?.[entry.key],branch=archive.continuations?.[entry.key];
+    if(!quota||!branch||returnText(branch).length<=(branch.offset||0)||document.hidden||quotaPrompt?.open)return;
+    if(entry.account!==scope||entry.id!==currentChat()||localBranchBusy||officialTransports.size||running.size||toolRuns.size)return;
+    const checkpoint=archive.quotaProbeByAccount?.[entry.account];
+    const verified=checkpoint?.at===quota.at&&checkpoint.verified;
+    if(quota.enabled&&verified&&!quota.dismissed){
+      const dialog=document.createElement('dialog');quotaPrompt=dialog;
+      dialog.setAttribute('aria-label','官网额度已恢复');
+      const dark=document.documentElement.hasAttribute('data-shell-dark')||matchMedia('(prefers-color-scheme:dark)').matches;
+      dialog.style.cssText='width:min(82vw,420px);border:0;border-radius:22px;padding:18px;font:14px/1.5 system-ui;background:'+(dark?'#202124;color:#f1f1f4':'#fff;color:#23272f');
+      const text=document.createElement('p');text.textContent='官网已成功读取测试附件并回复。要把 API 续聊内容带回原对话吗？';
+      const dismiss=()=>{quota.dismissed=true;save();dialog.close();};
+      const action=(label,fn)=>{const b=document.createElement('button');b.type='button';b.textContent=label;b.style.cssText='border:0;border-radius:12px;padding:8px 12px;margin:4px;background:#315fef;color:white';b.onclick=fn;return b;};
+      dialog.append(text,action('继续用 API',dismiss),action('回到官网',async()=>{
+        dismiss();
+        if(!localBranchPanel?.open)await entry.button.onclick();
+        if(entry.account===scope&&entry.id===currentChat()&&localBranchPanel?.open)await entry.openRestore?.();
+      }));
+      dialog.addEventListener('cancel',event=>{event.preventDefault();dismiss();});
+      dialog.addEventListener('close',()=>{dialog.remove();if(quotaPrompt===dialog)quotaPrompt=null;},{once:true});
+      document.body.append(dialog);dialog.showModal();
+      return;
+    }
+    if(!quota.enabled||checkpoint?.at>=quota.at||Date.now()<quota.at||quotaProbe||!officialRuntime||resumeHeaders?.scope!==scope||persistenceError)return;
+    const ctrl=new AbortController();quotaProbe=ctrl;
+    const timer=setTimeout(()=>ctrl.abort(),120000);
+    const expectedHeaders=resumeHeaders,epoch=identityEpoch;
+    const guard=()=>{
+      check(ctrl.signal);
+      if(entry.account!==scope||entry.id!==currentChat()||epoch!==identityEpoch||archive.continuationQuota?.[entry.key]!==quota||!quota.enabled||document.hidden||officialTransports.size)throw Error('自动探活已停止');
+    };
+    try{
+      const probes=archive.quotaProbeByAccount||={};
+      const attempt={at:quota.at};probes[entry.account]=attempt;
+      try{await persist();}catch(error){if(checkpoint)probes[entry.account]=checkpoint;else delete probes[entry.account];throw error;}
+      guard();
+      const auth=new Headers(expectedHeaders.headers),headers=new Headers(auth);headers.set('content-type','application/json');
+      const test=await business('/api/v0/chat_session/create',headers,ctrl.signal,'{}');guard();
+      const session=test?.chat_session?.id;
+      if(typeof session!=='string'||!session||session===entry.id)throw Error('官网未建立独立测试会话');
+      const marker='SHELL-PROBE-'+crypto.randomUUID();
+      const file=await uploadToolFile(new File([marker],'Shell-额度探活.txt',{type:'text/plain'}),auth,ctrl.signal);guard();
+      const path='/api/v0/chat/completion',signed=await proof(path,auth,ctrl.signal);guard();
+      const response=await nativeFetch(location.origin+path,{method:'POST',headers:signed,credentials:'same-origin',redirect:'error',signal:ctrl.signal,
+        body:JSON.stringify({chat_session_id:session,parent_message_id:null,prompt:'请只回复附件中的一行文字。',ref_file_ids:[file.id],thinking_enabled:false,search_enabled:false})});
+      if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream'))return;
+      const reducer=new P.OfficialReducer();let stopped=false,blocked=false;
+      const parser=new P.SseReader(e=>{
+        let value;try{value=JSON.parse(e.data);}catch{value=e.data;}
+        if(streamQuota(e.event,value))blocked=true;
+        if(e.event==='finish'||e.event==='close')stopped=true;
+        if((e.event==='message'||e.event==='delta')&&value&&typeof value==='object'&&Object.hasOwn(value,'v'))reducer.apply(value);
+      });
+      const reader=response.body.getReader(),decoder=new TextDecoder();
+      try{for(;;){const part=await reader.read();guard();parser.feed(decoder.decode(part.value,{stream:!part.done}));if(part.done)break;}}
+      finally{await reader.cancel().catch(()=>{});}
+      const answer=reducer.root.response;
+      if(!blocked&&stopped&&answer?.status==='FINISHED'&&!answer.fragments?.some(f=>['TEMPLATE_RESPONSE','PARTIAL_FILE_READ'].includes(f.type))&&P.messageText(answer).trim()===marker){
+        attempt.verified=true;
+        try{await persist();}catch(error){delete attempt.verified;throw error;}
+        try{host.officialAccountObservation?.('quota-cleared');}catch{}
+      }
+    }catch{/* No repeat on ambiguous or failed probes; the manual return stays available. */}
+    finally{clearTimeout(timer);if(quotaProbe===ctrl)quotaProbe=null;}
+    if(archive.quotaProbeByAccount?.[entry.account]?.verified)maybeCheckQuota(entry);
+  }
   async function previewRestore(branch,entry,headers,dialog,status,sync){
-    if(localBranchBusy)return;
+    if(localBranchBusy||quotaProbe)return;
     const limit=branch.delivery?.limit||branch.limit||50000;
     const text=returnText(branch).slice(branch.offset||0);
     if(!text)return;
@@ -771,7 +889,7 @@
       catch{status.textContent='无法保存分片设置，未发送';preview.close();}
     };
     send.onclick=async()=>{
-      if(localBranchBusy)return;
+      if(localBranchBusy||quotaProbe)return;
       localBranchBusy=true;send.disabled=back.disabled=smaller.disabled=true;sync();
       const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),210000);
       try{
@@ -799,10 +917,15 @@
             throw Error('官网未确认接受这一段（HTTP '+result.status+'），未自动重试。');
           }
           let quota=false,accepted=false;
+          const reducer=new P.OfficialReducer();
           const reader=result.body.getReader(),decoder=new TextDecoder(),parser=new P.SseReader(e=>{
             let value;try{value=JSON.parse(e.data);}catch{value=e.data;}
             if(e.event==='ready')accepted=true;
             if(streamQuota(e.event,value))quota=true;
+            if((e.event==='message'||e.event==='delta')&&value&&typeof value==='object'&&Object.hasOwn(value,'v')){
+              reducer.apply(value);
+              if(quotaNotice(null,quotaTemplate(reducer.root.response)))quota=true;
+            }
           });
           try{for(;;){const part=await reader.read();headers();parser.feed(decoder.decode(part.value,{stream:!part.done}));if(part.done)break;}}
           finally{await reader.cancel().catch(()=>{});}
@@ -900,6 +1023,7 @@
       if(ended&&config.retention&&!retention.revisions.length&&(reducer.root.response?.fragments||[]).some(f=>f.type==='TEMPLATE_RESPONSE'))notify('防撤回未成功：未收到可保留内容');
       if((e.event==='message'||e.event==='delta')&&data&&typeof data==='object'&&Object.hasOwn(data,'v')){
         try{reducer.apply(data);}catch{uncertain=true;output+=P.frame(e.event==='message'?'delta':e.event,data);notify('防撤回未确认：响应格式已变化');return;}
+        if(!binding.quotaHit)offerAfterLimit(binding,quotaNotice(null,quotaTemplate(reducer.root.response)));
         // Our extra retention snapshots change the frontend's inherited path.
         // Explicitly resolve EVERY subsequent original top-level delta using
         // the independent server parser state to prevent cross-frame corruption.
@@ -964,7 +1088,7 @@
     const options=['GET','HEAD'].includes(request.method)?{headers}:{body:binding.body,headers};
     let response;try{check(request.signal);diagnostic('official_http_start',{flowId:binding.flowId,phase:'model_http',method:request.method,requestPath:url.pathname.split('/').at(-1)});response=await nativeFetch(new Request(request,options));diagnostic('official_http_response',{flowId:binding.flowId,phase:'model_http',httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-binding.diagnosticStarted});}catch(error){diagnostic('official_http_error',{flowId:binding.flowId,phase:'model_http',errorType:error?.name||'Error'});binding.skillDelivery?.reject(error);binding.release?.();throw error;}
     if(binding.release&&response.body){const read=response.body.getReader();response=new Response(new ReadableStream({async pull(controller){try{const p=await read.read();if(p.done){binding.release();controller.close();}else controller.enqueue(p.value);}catch(error){binding.release();controller.error(error);}},cancel(){binding.release();return read.cancel();}}),{status:response.status,statusText:response.statusText,headers:response.headers});}else binding.release?.();
-    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){diagnostic('official_stream_rejected',{flowId:binding.flowId,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other'});binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));if(host.continuationConsent&&binding.operation==='/api/v0/chat/completion'&&response.headers.get('content-type')?.includes('application/json'))response.clone().json().then(value=>offerAfterLimit(binding,quotaBlocked(value))).catch(()=>{});return response;}
+    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){diagnostic('official_stream_rejected',{flowId:binding.flowId,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other'});binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));if(host.continuationConsent&&binding.operation==='/api/v0/chat/completion'&&response.headers.get('content-type')?.includes('application/json'))response.clone().json().then(value=>offerAfterLimit(binding,quotaNotice(value))).catch(()=>{});return response;}
     const parser=capture(binding),decoder=new TextDecoder(),encoder=new TextEncoder();
     // Tool rounds produce no model bytes for a while; SSE comments keep the renderer's idle watchdog alive.
     let streamChunks=0;const stream=response.body.pipeThrough(new TransformStream({transform(chunk,controller){if(++streamChunks===1||streamChunks%50===0)diagnostic('official_transport_chunk',{flowId:binding.flowId,chunkCount:streamChunks,responseBytes:chunk.byteLength});controller.enqueue(encoder.encode(parser.feed(decoder.decode(chunk,{stream:true}))));},async flush(controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode())));const keepalive=parser.waiting?setInterval(()=>{try{controller.enqueue(encoder.encode(KEEPALIVE));}catch{}},KEEPALIVE_MS):null;try{controller.enqueue(encoder.encode(await parser.complete()));diagnostic('official_renderer_stream_closed',{flowId:binding.flowId,chunkCount:streamChunks,durationMs:Date.now()-binding.diagnosticStarted});}finally{if(keepalive)clearInterval(keepalive);}}}));
@@ -989,7 +1113,7 @@
           return;
         }
         const event=type==='progress'?new ProgressEvent(type,{loaded:e.loaded,total:e.total,lengthComputable:e.lengthComputable}):new Event(type);
-        if(type==='loadend'&&this.binding&&!this.parser)offerAfterLimit(this.binding,quotaBlocked(this.jsonOutput||this.output));
+        if(type==='loadend'&&this.binding&&!this.parser)offerAfterLimit(this.binding,quotaNotice(this.jsonOutput||this.output));
         if(type==='loadend'&&this.url?.origin===location.origin&&this.url.pathname==='/api/v0/file/upload_file'&&this.real.status===200)
           cacheUploadedText(this.uploadAccount,this.requestBody,this.response).catch(()=>{});
         if(['loadend','error','abort','timeout'].includes(type)){if(!this.binding?.skillDelivery?.item.sent)this.binding?.skillDelivery?.reject(Error('Skill 消息未确认，请核对历史后重试'));this.binding?.release?.();this.releaseTransport?.();}
@@ -1046,6 +1170,6 @@
   attachWithdrawn=diagnosticStage('attach_retained_text',attachWithdrawn);
   finishPrepare=diagnosticStage('turn_attachments',finishPrepare);
   persist=diagnosticStage('local_archive_save',persist);
-  window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
+  window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
   ready.catch(()=>notify('增强设置读取失败，未覆盖本机数据；聊天增强暂不可用'));
 })();

@@ -288,6 +288,22 @@
     }
     return end;
   }
+  function quotaResetAt(notice,now=Date.now()){
+    // Website quota times are shown in China time. Fall back to the next 01:00 there.
+    const shift=8*3600000, local=new Date(now+shift), parts=[local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate()];
+    const match=/将于\s*(?:(?:(\d{4})[-/年])?(\d{1,2})[-/月](\d{1,2})(?:日)?\s*|(明天|今日|今天)\s*)?(\d{1,2})[:：](\d{2})/u.exec(String(notice||''));
+    const at=(year,month,day,hour,minute)=>Date.UTC(year,month,day,hour,minute)-shift;
+    if(match){
+      const [,year,month,day,relative,h,m]=match;
+      if(+h<24&&+m<60&&(!month||(+month>=1&&+month<=12&&+day>=1&&+day<=31))){
+        const date=at(year?+year:parts[0],month?+month-1:parts[1],day?+day:parts[2]+(relative==='明天'?1:0),+h,+m);
+        if(date>now&&date-now<=48*3600000)return date;
+        if(!month&&!relative&&date+86400000>now)return date+86400000;
+      }
+    }
+    const next=at(...parts,1,0);
+    return next>now?next:next+86400000;
+  }
   const messageFiles=message=>[...new Set([...(message.ref_file_ids||[]),...(message.fragments||[]).filter(f=>f.type==='FILE').flatMap(f=>(f.files||[]).map(file=>file.id))])];
   const completedMessage=message=>message?.role==='ASSISTANT'&&message.status==='FINISHED'&&!!messageText(message).trim();
   function initializationReceipt(messages,record){
@@ -644,5 +660,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationChunkEnd, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });
