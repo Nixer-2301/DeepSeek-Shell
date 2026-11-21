@@ -3,6 +3,7 @@ package com.local.deepseekshell;
 import android.app.Activity;
 import android.app.Dialog;
 import android.content.SharedPreferences;
+import android.os.Build;
 import android.os.SystemClock;
 import android.os.Environment;
 import android.util.AtomicFile;
@@ -10,12 +11,14 @@ import android.view.MotionEvent;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import java.io.File;
+import java.io.FileNotFoundException;
 import java.io.FileOutputStream;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.util.Iterator;
 import java.util.UUID;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executors;
@@ -37,8 +40,8 @@ public final class ContinuationConsent {
 
     static boolean handle(Activity activity, JSONObject request, Object callback) {
         String action=request.optString("action");
-        if ("continuation-archive".equals(action)) {
-            EXPORTS.execute(() -> exportArchive(request,callback));
+        if ("continuation-archive".equals(action)||"continuation-archive-read".equals(action)) {
+            EXPORTS.execute(() -> continuationArchive(request,callback,action.endsWith("-read")));
             return true;
         }
         if ("continuation-check".equals(action)) {
@@ -174,22 +177,59 @@ public final class ContinuationConsent {
         reply(callback,request,token);
     }
 
-    private static synchronized void exportArchive(JSONObject request,Object callback) {
+    private static boolean archiveKey(String key,String account) {
+        return key.startsWith(account+"|")&&key.substring(account.length()+1).matches("[^|]{0,160}");
+    }
+
+    private static void continuationArchive(JSONObject request,Object callback,boolean read) {
         FileOutputStream output=null;
         AtomicFile file=null;
         try {
-            JSONObject data=request.getJSONObject("data");
-            if(data.optInt("schema")!=1||data.optJSONObject("conversations")==null)throw new IllegalArgumentException();
+            String account=request.getString("account");
+            if(!account.matches("[^|]{1,160}"))throw new IllegalArgumentException();
+            if(Build.VERSION.SDK_INT>=30&&!Environment.isExternalStorageManager())throw new IllegalStateException();
             File documents=Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+            File path=new File(documents,"DeepSeek-Shell-API-continuations.json");
+            file=new AtomicFile(path);
+            JSONObject data;
+            try {data=new JSONObject(new String(file.readFully(),StandardCharsets.UTF_8));}
+            catch(FileNotFoundException missing){
+                if(path.exists()||new File(path.getPath()+".bak").exists())throw missing;
+                data=new JSONObject().put("schema",1).put("conversations",new JSONObject());
+            }
+            if(data.optInt("schema")!=1)throw new IllegalArgumentException();
+            JSONObject conversations=data.getJSONObject("conversations");
+            if(read){
+                JSONObject scoped=new JSONObject();
+                for(Iterator<String> keys=conversations.keys();keys.hasNext();){
+                    String key=keys.next();if(archiveKey(key,account))scoped.put(key,conversations.get(key));
+                }
+                reply(callback,request,scoped.toString());return;
+            }
+            JSONObject updates=request.getJSONObject("conversations");
+            for(Iterator<String> keys=updates.keys();keys.hasNext();){
+                String key=keys.next();
+                if(!archiveKey(key,account))throw new IllegalArgumentException();
+                JSONObject record=updates.getJSONObject(key);
+                JSONObject branch=record.getJSONObject("branch");
+                if(record.optJSONArray("messages")==null||branch.has("approval")||branch.has("approvalKey"))throw new IllegalArgumentException();
+                conversations.put(key,record);
+            }
+            JSONArray deleted=request.getJSONArray("removed");
+            for(int i=0;i<deleted.length();i++){
+                String key=deleted.getString(i);
+                if(!archiveKey(key,account))throw new IllegalArgumentException();
+                conversations.remove(key);
+            }
             if(!documents.isDirectory()&&!documents.mkdirs())throw new IllegalStateException();
-            file=new AtomicFile(new File(documents,"DeepSeek-Shell-API-continuations.json"));
             output=file.startWrite();
-            output.write(data.toString(2).getBytes(StandardCharsets.UTF_8));
+            output.write(data.toString().getBytes(StandardCharsets.UTF_8));
             file.finishWrite(output);output=null;
             reply(callback,request,"Documents/DeepSeek-Shell-API-continuations.json");
         } catch(Exception error) {
             if(file!=null&&output!=null)file.failWrite(output);
-            fail(callback,request,"文档目录写入失败，聊天记录仍保存在应用内，请检查文件管理权限");
+            fail(callback,request,read?"无法读取 API 接管记录，请检查文档目录和文件权限"
+                :"文档目录写入失败，聊天记录仍保存在应用内，请检查文件管理权限");
         }
     }
 

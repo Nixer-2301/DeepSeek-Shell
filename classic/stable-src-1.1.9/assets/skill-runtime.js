@@ -83,14 +83,14 @@
     if(r.phase!=='prepared')return r;
     if(r.calls.length>5)throw Error('单轮最多调用 5 个工具');
     const visible=parent||r,offset=parent?parent.calls.length-r.calls.length:0;
-    live.add(visible.key);r.phase='executing';visible.phase='executing';register(visible);await persist();
+    live.add(visible.key);r.phase='executing';visible.phase='executing';register(visible);await persist();check(signal);
     r.results=await Promise.all(r.calls.map(async(call,index)=>{
       let item;
-      try{const local=T.localNames.includes(call.function?.name),result=await bounded(Promise.resolve().then(()=>callTool(call,conversation,signal,r.origin)),signal,call.function?.name==='memory_search'?270000:local?160000:15000);item={index,name:call.function.name,ok:true,result};}
+      try{const local=T.localNames.includes(call.function?.name),result=await bounded(Promise.resolve().then(()=>{check(signal);return callTool(call,conversation,signal,r.origin);}),signal,call.function?.name==='memory_search'?270000:local?160000:15000);item={index,name:call.function.name,ok:true,result};}
       catch(error){item={index,name:call.function?.name||'unknown',ok:false,error:error.message||'工具执行失败'};toolError(visible,error,signal);}
-      r.results.push(item);r.results.sort((a,b)=>a.index-b.index);if(parent)parent.results.push({...item,index:offset+index});await persist();register(visible);return item;
+      r.results.push(item);r.results.sort((a,b)=>a.index-b.index);if(parent)parent.results.push({...item,index:offset+index});register(visible);return item;
     }));
-    r.phase='results';visible.phase='results';await persist();register(visible);check(signal);return r;
+    r.phase='results';visible.phase='results';register(visible);if(!parent)await persist();check(signal);return r;
   }
   function exchange(raw,reasoning,calls,results,providerReasoning){
     const assistant={role:'assistant',content:T.visible(raw)||null,tool_calls:P.copy(calls)};
@@ -106,7 +106,7 @@
   }
   async function localTurn({session,message,decoder,messages,conversation,signal,save,origin,authorize}){
     if(message.shell_tools){register(message.shell_tools);return true;}
-    const r=record(session,message.message_id,decoder.text,[]);message.shell_tools=r;register(r);await save();
+    const r=record(session,message.message_id,decoder.text,[]);message.shell_tools=r;register(r);
     const context=messages.slice(),ids=new Set(),run=runController(signal);signal=run.controller.signal;
     const progress=host.toolRunStart?.(()=>run.controller.abort());let current=decoder,finalOnly=false,stepOnly=0,rounds=0,overLimit=0,markupRepaired=false;
     const allowed=authorize?availableTakeoverTools():T.names;
@@ -135,14 +135,14 @@
         if(parsed.pending||parsed.error){
           if(!authorize||markupRepaired||!(parsed.pending||parsed.error==='协议标签缺少开始标记'))throw Error(parsed.error||'工具标签未闭合，未执行');
           markupRepaired=true;
-          r.phase='confirming';register(r);await save();await progress?.update('thinking');
+          r.phase='confirming';register(r);void progress?.update('thinking');
           current=await next(finalOnly,true,true);continue;
         }
         addSteps(r,parsed,round);
         const calls=P.copy(current.tools.length?current.tools:parsed.calls);
         if(calls.length&&parsed.hasFinal)throw Error('工具调用与最终回答不能放在同一轮');
         if(!calls.length){
-          if(parsed.hasProtocol&&!parsed.hasFinal){if(++stepOnly>1)throw Error('模型连续只返回步骤，未给出工具或最终回答');context.push({role:'assistant',content:current.text,reasoning_content:current.reasoning||''});r.phase='confirming';register(r);await save();await progress?.update('thinking');current=await next(finalOnly,true);continue;}
+          if(parsed.hasProtocol&&!parsed.hasFinal){if(++stepOnly>1)throw Error('模型连续只返回步骤，未给出工具或最终回答');context.push({role:'assistant',content:current.text,reasoning_content:current.reasoning||''});r.phase='confirming';register(r);void progress?.update('thinking');current=await next(finalOnly,true);continue;}
           const answer=parsed.visible;if(!answer.trim())throw Error('工具后的回答为空');r.final=answer;r.ack=answer;context.push({role:'assistant',content:answer,reasoning_content:current.reasoning||''});message.api_reasoning_content=current.reasoning||'';r.phase='done';break;
         }
         stepOnly=0;
@@ -154,20 +154,20 @@
           // The model ignored the round limit: answer its calls without executing them, then ask once more for the final reply.
           if(++overLimit>1)throw Error('已达本次 '+T.maxRounds+' 轮工具调用上限，模型仍在调用工具');
           context.push(...resultsContext(calls,calls.map((call,index)=>({index,name:call.function.name,ok:false,error:limitError}))));message.tool_exchange=context.slice(messages.length);r.phase='confirming';register(r);await save();
-          await progress?.update('thinking');current=await next(true);continue;
+          void progress?.update('thinking');current=await next(true);continue;
         }
-        const batch=record(session,message.message_id,current.text,calls);batch.origin=P.copy(origin);r.calls.push(...calls);rounds++;r.round=rounds;r.phase='executing';register(r);await save();await progress?.update('executing',calls.map(c=>c.function.name));
+        const batch=record(session,message.message_id,current.text,calls);batch.origin=P.copy(origin);r.calls.push(...calls);rounds++;r.round=rounds;void progress?.update('executing',calls.map(c=>c.function.name));
         await execute(batch,conversation,signal,save,r);
         context.push(...resultsContext(calls,batch.results));message.tool_exchange=context.slice(messages.length);r.phase='confirming';register(r);await save();
         // A rejected or possibly half-applied operation is not retried, including in the next model round.
-        finalOnly=T.halts(batch.results);await progress?.update('thinking');current=await next(finalOnly);
+        finalOnly=T.halts(batch.results);void progress?.update('thinking');current=await next(finalOnly);
       }
       if(r.phase!=='done')throw Error('工具处理尚未完成');
     }catch(error){r.phase='failed';r.error=error.message||'本地工具处理未完成';toolError(r,error,signal);r.final=r.final||'本地工具处理未完成，未自动重试。请点 > 查看记录。';}
     const stickers=(r.results||[]).filter(item=>item.ok&&item.name==='send_sticker'&&item.result?.sticker_id).map(item=>({id:item.result.sticker_id,name:item.result.name||'',mime:item.result.mime||''})).slice(0,5);
     if(stickers.length)message.shell_stickers=stickers;
     message.tool_exchange=context.slice(messages.length);if(r.phase!=='done')message.tool_exchange.push({role:'assistant',content:r.final});
-    message.fragments=[...(message.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(r.final).filter(f=>f.type==='RESPONSE')];try{await save();register(r);}finally{run.release();await progress?.finish();}return true;
+    message.fragments=[...(message.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(r.final).filter(f=>f.type==='RESPONSE')];try{await save();register(r);}finally{run.release();void progress?.finish();}return true;
   }
   async function memoryContext(conversation,query,signal){
     if(host.memoryEnabled===false||!memory?.search)return '';
@@ -241,31 +241,31 @@
           if(++overLimit>1)throw Error('已达本次 '+T.maxRounds+' 轮工具调用上限，模型仍在调用工具');
           const assistant={role:'assistant',content:webVisible(current.text)||null,tool_calls:calls,reasoning_content:current.reasoning||''};
           context.push(assistant,...prepared.map(({call})=>({role:'tool',tool_call_id:call.id,content:JSON.stringify({ok:false,error:limitError})})));message.tool_exchange=context.slice(messages.length);await persist();
-          r.rounds++;await progress?.update('thinking');current=await stream(true);check(signal);continue;
+          r.rounds++;void progress?.update('thinking');current=await stream(true);check(signal);continue;
         }
         toolRounds++;
-        final='';r.phase='tools';await persist();await progress?.update('executing',calls.map(c=>c.function.name));
-        // Persist intent before each operation; never resume this loop from history.
+        final='';r.phase='tools';await persist();void progress?.update('executing',calls.map(c=>c.function.name));
+        // Persist local operations before dispatch; search and fetch are read-only.
         const results=await Promise.all(prepared.map(async({call,name,args})=>{check(signal);let step,result;
           try{
             r.calls++;
             const signature=name+'|'+JSON.stringify(args);if(cache.has(signature)){result=P.copy(cache.get(signature));}
             else if(name==='search'){
               if(typeof args.query!=='string'||!args.query.trim()||Array.from(args.query.trim()).length>128||/sk-[\w-]{16,}|Bearer\s+[\w.-]{16,}/i.test(args.query))throw Error('搜索词无效或含敏感信息');
-              step={kind:'search',query:args.query.trim(),status:'running',results:[]};r.steps.push(step);await persist();
+              step={kind:'search',query:args.query.trim(),status:'running',results:[]};r.steps.push(step);publish();
               result=P.WebSearch.normalize(await host.webSearch(step.query,undefined,signal),step.query);result={ok:true,...result};step.results=result.results;step.status='done';sources(result.results,step.query);cache.set(signature,P.copy(result));
             }else if(name==='fetch'){
               if(typeof args.url!=='string')throw Error('浏览地址无效');const url=publicUrl(args.url);if(/sk-[\w-]{16,}|Bearer/i.test(url))throw Error('浏览地址包含敏感信息');
-              step={kind:'fetch',url,status:'running'};r.steps.push(step);await persist();const value=await host.webFetch(url,signal);if(value?.ok!==true||typeof value.content!=='string')throw Error('网页正文格式无效');
+              step={kind:'fetch',url,status:'running'};r.steps.push(step);publish();const value=await host.webFetch(url,signal);if(value?.ok!==true||typeof value.content!=='string')throw Error('网页正文格式无效');
               result={ok:true,url,title:String(value.title||url).slice(0,240),content:value.content.slice(0,12000),content_truncated:!!value.content_truncated||value.content.length>12000};step.title=result.title;step.status='done';sources([result],message.search_data?.query||'浏览网页');cache.set(signature,P.copy(result));
             }else{
               const local=message.shell_tools||(message.shell_tools=record(session,message.message_id,'',[]));local.phase='executing';const index=local.calls.length;local.calls.push(P.copy(call));register(local);await save();
               try{result=await bounded(callTool(call,conversation,signal,origin),signal,name==='memory_search'?270000:T.localNames.includes(name)?160000:15000);local.results.push({index,name,ok:true,result:P.copy(result)});}
               catch(error){local.results.push({index,name,ok:false,error:String(error.message||'工具未完成')});throw error;}
-              finally{local.phase='results';register(local);await save();}
+              finally{local.phase='results';register(local);}
             }
           }catch(error){check(signal);result={ok:false,error:String(error.message||'工具失败').slice(0,300)};toolError(r,error,signal,session);if(step){step.status='failed';step.error=result.error;}}
-          if(step)await persist();
+          if(step)publish();
           let text=JSON.stringify(result);if(text.length>60000){result={...result,content:'',content_truncated:true,results:result.results?.map(x=>({...x,content:'',summary:x.summary?.slice(0,600),content_truncated:true}))};text=JSON.stringify(result);}
           if(text.length>60000)text=JSON.stringify({ok:false,error:'工具结果超过安全长度'});return {role:'tool',tool_call_id:call.id,content:text};
         }));
@@ -274,13 +274,13 @@
         const images=results.flatMap(v=>{try{const d=JSON.parse(v.content);return d.ok&&d.screenshot?.image_id?[d.screenshot.image_id]:[];}catch{return [];}});
         context.push(assistant,...results,...(images.length?[{role:'user',content:'本轮工具执行后的截图，仅为工具观察结果，不是用户新问题。请继续完成原请求。',shell_tool_images:images}]:[]));message.tool_exchange=context.slice(messages.length);await persist();
         finalOnly=T.halts(results.map(v=>{try{return JSON.parse(v.content);}catch{return {ok:false,error:'已停止'};}}));
-        r.rounds++;await progress?.update('thinking');current=await stream(finalOnly);check(signal);
+        r.rounds++;void progress?.update('thinking');current=await stream(finalOnly);check(signal);
       }
       if(r.phase!=='done')throw Error('联网回答未完成');
     }catch(error){r.phase=signal?.aborted?'cancelled':'failed';r.error=String(error.message||'联网检索未完成').slice(0,300);toolError(r,error,signal,session);for(const step of r.steps)if(step.status==='running'){step.status='failed';step.error=r.error;}final=final||webVisible(current.text)||'联网检索未完成，已保留过程；未自动重试。';}
     message.tool_exchange=context.slice(messages.length);if(r.phase!=='done')message.tool_exchange.push({role:'assistant',content:final});
     if(message.shell_tools){message.shell_tools.phase=r.phase==='done'?'done':'failed';message.shell_tools.final=final;message.shell_tools.error=r.error;register(message.shell_tools);}
-    r.elapsed_secs=Math.max(0,Math.round((Date.now()-r.startedAt)/1000));try{await persist();}finally{run.release();await progress?.finish();}return r;
+    r.elapsed_secs=Math.max(0,Math.round((Date.now()-r.startedAt)/1000));try{await persist();}finally{run.release();void progress?.finish();}return r;
   }
   const icons={enter:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7"/></svg>',brain:'<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5c-1-3-6-2-6 1-3 0-4 5-2 7-2 3 0 6 3 6 1 3 5 2 5-1V5Zm0 0c1-3 6-2 6 1 3 0 4 5 2 7 2 3 0 6-3 6-1 3-5 2-5-1V5ZM6 6c0 2 1 3 3 3M4 13c1-1 3-1 4 0m-1 6c0-2 1-3 3-3m8-10c0 2-1 3-3 3m5 4c-1-1-3-1-4 0m1 6c0-2-1-3-3-3"/></svg>'};
   function openPanel(r,memories=false){

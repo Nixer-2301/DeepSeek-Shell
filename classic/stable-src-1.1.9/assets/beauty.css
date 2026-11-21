@@ -49,8 +49,9 @@ html[data-shell-beauty="claude"] [data-shell-claude-composer] .ds-button--primar
 html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded]{padding-bottom:54px}
 html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] > ._24fad49{margin-inline:4px;max-height:128px!important}
 html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] textarea{overflow-y:auto!important}
-html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] .ds-toggle-button{width:clamp(82px,24vw,100px);gap:4px}
-html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] .ds-toggle-button::after{max-width:4em;opacity:1}
+html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] ._58b31c9{flex:0 1 auto;min-width:0}
+html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] .ds-toggle-button{flex-shrink:1;min-width:36px;width:clamp(82px,24vw,100px);gap:4px}
+html[data-shell-beauty="claude"] [data-shell-claude-composer][data-shell-claude-expanded] .ds-toggle-button::after{max-width:4em;opacity:1;text-overflow:ellipsis}
 html:is([data-shell-beauty="claude"],[data-shell-beauty="chatgpt"]) [data-shell-beauty-row]{padding:0;min-height:0;margin:16px 0 12px}
 html:is([data-shell-beauty="claude"],[data-shell-beauty="chatgpt"]) [data-shell-beauty-row]::before,html:is([data-shell-beauty="claude"],[data-shell-beauty="chatgpt"]) [data-shell-beauty-row]::after{display:none}
 html:is([data-shell-beauty="claude"],[data-shell-beauty="chatgpt"]) [data-shell-beauty-bubble]{font-size:16px;line-height:1.75}

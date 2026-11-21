@@ -22,15 +22,17 @@ async function rounds(){
  assert(requests.every(r=>r.messages.some(m=>m.reasoning_content==='provider plan context')));
 }
 async function barrier(){
- const a=environment(),resolved=[],gates=[];let requested=false;
+ const a=environment(),resolved=[],gates=[],progress=[];let requested=false,saves=0;
+ a.host.toolRunStart=()=>({update:phase=>{progress.push(phase);return new Promise(()=>{});},finish:()=>{progress.push('finish');return new Promise(()=>{});}});
  a.window.ShellSkills={prompt:async()=>'',list:()=>new Promise(resolve=>gates.push(()=>{resolved.push(gates.length);resolve('[]');}))};
  a.host.stream=(id,messages,cb)=>{requested=true;assert.equal(resolved.length,5);queueMicrotask(()=>{emit(cb,{content:'五个均已返回'},'stop');cb({type:'end'});});};
  vm.runInContext(fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),a.context);
  const message={message_id:22,fragments:[]},origin={message_id:21,content:'并行执行五项',attachment_ids:[]};
- const pending=a.window.ShellToolsAgent.apiTurn({session:'fixture',message,decoder:{text:'',tools:Array.from({length:5},(_,i)=>call('parallel-'+i))},messages:[],conversation:'api|fixture',save:async()=>{},origin});
- await new Promise(r=>setImmediate(r));assert.equal(gates.length,5);
- for(let i=0;i<4;i++)gates[i]();await new Promise(r=>setImmediate(r));assert.equal(requested,false);
- gates[4]();await pending;assert.equal(requested,true);assert.equal(message.shell_tools.phase,'done');
+ const pending=a.window.ShellToolsAgent.apiTurn({session:'fixture',message,decoder:{text:'',tools:Array.from({length:5},(_,i)=>call('parallel-'+i))},messages:[],conversation:'api|fixture',save:async()=>{saves++;},origin});
+ await new Promise(r=>setImmediate(r));assert.equal(gates.length,5);assert.equal(saves,1);
+ for(let i=0;i<4;i++)gates[i]();await new Promise(r=>setImmediate(r));assert.equal(requested,false);assert.equal(saves,1);
+ gates[4]();await pending;assert.equal(requested,true);assert.equal(message.shell_tools.phase,'done');assert.equal(saves,3);
+ assert.deepEqual(progress,['executing','thinking','finish']);
  const decoder=new P.ApiDecoder(()=>{});for(let i=0;i<5;i++)decoder.tool(i,'valid-'+i,'skill_list','{}');
  assert.throws(()=>decoder.tool(5,'sixth','skill_list','{}'),/5/);
  await trace('H3',{fiveLaunched:true,waitedForLast:true,phase:message.shell_tools.phase});

@@ -42,10 +42,18 @@ function ui(env){
   return {body,timers};
 }
 (async()=>{
-  let now=at-7200000,websiteCalls=0,apiContext,written,returnCalls=0;
+  let now=at-7200000,websiteCalls=0,apiContext,written,returnCalls=0,deleteOK=false;
+  const disk={'another-account|fixture':{messages:[{role:'user',content:'another account'}]}};
+  const writeArchive=async data=>{
+    for(const [key,value]of Object.entries(data.conversations))disk[key]=P.copy(value);
+    for(const key of data.removed)delete disk[key];
+    written=P.copy(data);
+  };
   const history=[user(1,null,'source question',['known','image']),assistant(2,1,P.fragments('source answer','private reasoning'))];
   const fixture=()=>environment(true,{fetch:async(input,init)=>{
     const request=input instanceof Request?input:new Request(new URL(input,api),init);
+    if(/\/chat_session\/delete(?:_all)?$/.test(new URL(request.url).pathname))
+      return json(deleteOK?P.envelope({}):{code:0,data:{biz_code:400}});
     if(new URL(request.url).pathname.endsWith('/history_messages'))
       return json(P.envelope({chat_session:{id:'fixture',current_message_id:history.at(-1).message_id},chat_messages:history}));
     if(!new URL(request.url).pathname.endsWith('/completion'))return null;
@@ -70,7 +78,7 @@ function ui(env){
   a.host.continuationConsent=async(messages,session,approval)=>{
     assert.equal(session,key);assert.equal(approval,'approval');apiContext=P.copy(messages);return 'official-cont-test';
   };
-  a.host.continuationArchive=async data=>{written=P.copy(data);};
+  a.host.continuationArchive=writeArchive;
   await a.window.fetch(new Request(api+'users/current',{headers}));
   await a.send('ordinary 429',2);await tick(40);
   assert(!body.find(offerLabel));
@@ -97,11 +105,33 @@ function ui(env){
   assert.equal(written.conversations[key].messages.length,2);
   assert(!JSON.stringify(written).includes('approval'));
   const rows=a.saved.continuations[key].rows;
-  const reload=fixture();ui(reload);reload.config.data=P.copy(a.saved);
+  const reload=fixture();ui(reload);
+  reload.host.continuationArchiveRead=async account=>{
+    assert.equal(account,'fixture-account');return P.copy(disk);
+  };
+  reload.host.continuationArchive=writeArchive;
   reload.host.continuationConsent=()=>assert.fail('History must not call the API');
   const projected=(await (await reload.window.fetch(historyRequest())).json()).data.biz_data;
   assert.equal(projected.chat_session.current_message_id,rows[1].message_id);
   assert.equal(P.messageText(projected.chat_messages.at(-1)),'fixture answer');
+  assert(!JSON.stringify(written).includes('approval'),'a fresh installation does not restore API authorization');
+  const legacy=fixture();ui(legacy);
+  legacy.host.continuationArchiveRead=async()=>({[key]:{messages:P.copy(disk[key].messages)}});
+  await (await legacy.window.fetch(historyRequest())).json();
+  await waitFor(()=>legacy.saved.continuations?.[key]?.rows?.length===2,'older transcript-only backups are recovered');
+  assert.equal(P.messageText(legacy.saved.continuations[key].rows.at(-1)),'fixture answer');
+
+  const deletion=new Request(api+'chat_session/delete',{method:'POST',headers,body:JSON.stringify({chat_session_ids:['fixture']})});
+  await reload.window.fetch(deletion.clone());
+  assert(disk[key],'an unsuccessful deletion leaves the durable record intact');
+  deleteOK=true;
+  const deleter=new reload.window.XMLHttpRequest();
+  deleter.open('POST',deletion.url);deleter.setRequestHeader('authorization',headers.authorization);
+  await new Promise((resolve,reject)=>{deleter.onload=resolve;deleter.onerror=reject;deleter.send(JSON.stringify({chat_session_ids:['fixture']}));});
+  await waitFor(()=>!disk[key],'a successful XHR deletion removes the document entry');
+  assert(disk['another-account|fixture'],'deletion is scoped to the logged-in account');
+  const historyAfterDeletion=(await (await reload.window.fetch(historyRequest())).json()).data.biz_data;
+  assert.equal(P.messageText(historyAfterDeletion.chat_messages.at(-1)),'source answer');
   const xhr=new a.window.XMLHttpRequest();
   xhr.open('POST',api+'chat/completion');xhr.setRequestHeader('authorization',headers.authorization);
   const next=new Promise((resolve,reject)=>{xhr.onload=()=>resolve(xhr.responseText);xhr.onerror=()=>reject(new Error('XHR failed'));});
@@ -130,6 +160,32 @@ function ui(env){
   await send(post('fixture',after.chat_session.current_message_id,'back on website'));
   assert.equal(websiteCalls,6);
   assert.equal(a.calls.length,2);
+
+  const startedId='just-started',startedKey='fixture-account|'+startedId;
+  let accepted=false,startedContext;
+  const started=environment(true,{fetch:async(input,init)=>{
+    const request=input instanceof Request?input:new Request(new URL(input,api),init);
+    const pathname=new URL(request.url).pathname;
+    if(pathname.endsWith('/chat_session/create'))return json(P.envelope({chat_session:{id:startedId}}));
+    if(pathname.endsWith('/history_messages'))return json(P.envelope({
+      chat_session:{id:startedId,current_message_id:accepted?2:null},
+      chat_messages:accepted?[user(1,null,'initial website question'),assistant(2,1,P.fragments('initial website answer'))]:[]
+    }));
+    if(!pathname.endsWith('/chat/completion'))return null;
+    assert(!accepted,'the takeover turn must not reach the website backend');accepted=true;
+    return sse(P.frame('ready',{request_message_id:1,response_message_id:2}),
+      P.frame('delta',{v:{response:assistant(2,1,P.fragments('initial website answer'))}}),P.frame('close',{}));
+  }});
+  ui(started);
+  started.host.continuationConsent=async messages=>{startedContext=P.copy(messages);return 'fixture-current';};
+  await started.window.fetch(new Request(api+'chat_session/create',{method:'POST',headers,body:'{}'}));
+  started.context.location.pathname='/a/chat/s/'+startedId;
+  assert((await (await started.window.fetch(post(startedId,null,'initial website question'))).text()).includes('initial website answer'));
+  assert(started.window.__shellOfficialTakeoverSettings({action:'activate',key:startedKey,approval:'fixture-approval'}));
+  await waitFor(()=>started.saved.continuations?.[startedKey]?.inline,'the current conversation enters takeover');
+  await (await started.window.fetch(post(startedId,null,'first follow-up through API'))).text();
+  assert.deepEqual(startedContext.filter(row=>row.role!=='system').map(row=>row.content),
+    ['initial website question','initial website answer','first follow-up through API']);
 
   const home=environment(true);home.context.location.pathname='/';
   home.context.Date=class extends Date{static now(){return at-7200000;}};
@@ -304,10 +360,10 @@ function ui(env){
     createTreeWalker:()=>({nextNode:()=>null}),
     createElement:tag=>tag==='canvas'?{getContext:()=>({drawImage(){}}),toDataURL:()=>preview}:normalElement(tag)
   });
-  let skillCount=0,apiRounds=0,grants=0;
+  let skillCount=0,apiRounds=0,grants=0,approvalChecks=0;
   direct.window.ShellSkills={prompt:async()=>'',list:async()=>{skillCount++;return '[]';}};
   direct.host.memoryEnabled=false;
-  direct.host.continuationCheck=async (conversation,automatic)=>{assert.equal(conversation,homeKey);assert.equal(automatic,undefined);return 'direct';};
+  direct.host.continuationCheck=async (conversation,automatic)=>{assert.equal(conversation,homeKey);assert.equal(automatic,undefined);approvalChecks++;return 'direct';};
   direct.host.continuationConsent=async (messages,conversation,approval)=>{
     assert.equal(conversation,homeKey);assert.equal(approval,'direct');
     const photo=direct.uploads[0].id;
@@ -325,16 +381,21 @@ function ui(env){
   await direct.window.fetch(new Request(api+'users/current',{headers}));
   await waitFor(()=>handlers.has('click'),'cold page installs the local send listener');
   await waitFor(()=>directBody.find(offerLabel),'cold page shows the quota takeover button');
-  await directBody.find(offerLabel).onclick();
+  const offer=directBody.find(offerLabel);
+  await Promise.all([offer.onclick(),offer.onclick()]);
+  assert.equal(approvalChecks,1,'rapidly repeating the takeover action must authorize once');
   const attachEvent={type:'change',target:picker,preventDefault(){},stopImmediatePropagation(){}};
   handlers.get('change')(attachEvent);
   await waitFor(()=>directBody.find('cold-start.png ×')?.children[0]?.src===preview,'the file picker shows an image preview');
   let sendBlocked=false;
-  handlers.get('click')({type:'click',target:sendButton,preventDefault(){},stopImmediatePropagation(){sendBlocked=true;}});
+  const sendEvent={type:'click',target:sendButton,preventDefault(){},stopImmediatePropagation(){sendBlocked=true;}};
+  handlers.get('click')(sendEvent);
+  handlers.get('click')(sendEvent);
   assert(sendBlocked,'the original website cannot receive this click');
   await waitFor(()=>!!directBody.find('图片已收到。'),'cold-start send renders the API answer after safe tool repair');
   assert.deepEqual(sitePaths,[],'the local compose path never dispatches website create, preflight, upload or completion');
   assert.equal(apiRounds,3);assert.equal(skillCount,1);
+  assert.equal(direct.saved.continuations[homeKey].rows.filter(row=>row.role==='USER').length,1);
   assert.equal(direct.saved.continuations[homeKey].rows[0].shellTakeoverOriginalFiles[0].preview,preview);
   assert(!JSON.stringify(direct.saved.continuations[homeKey].messages).includes(preview),'the exported transcript omits thumbnail bytes');
   assert.equal(directBody.find('cold-start.png').children[0].src,preview);
