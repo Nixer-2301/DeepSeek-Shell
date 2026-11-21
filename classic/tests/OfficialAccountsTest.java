@@ -1,4 +1,9 @@
 package com.local.deepseekshell;
+import android.content.SharedPreferences;
+import java.lang.reflect.Proxy;
+import java.util.HashMap;
+import java.util.Map;
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class OfficialAccountsTest {
@@ -17,6 +22,37 @@ public final class OfficialAccountsTest {
         eq("sign-in",OfficialAccounts.probeStatus("{\"state\":\"waiting\"}"));
         eq("unknown",OfficialAccounts.probeStatus("{\"state\":\"unavailable\"}"));
         eq("unknown",OfficialAccounts.probeStatus(null));
-        System.out.println("Official accounts: existing scope, API isolation, tagged archives and read-only status passed");
+        String other="fedcba9876543210fedcba9876543210";
+        Map<String,String> data=new HashMap<>();
+        data.put("slots",new JSONArray().put(new JSONObject().put("id",id).put("label","未登录"))
+            .put(new JSONObject().put("id",other).put("label","保留")).toString());
+        data.put("active",id);data.put("status."+id,"sign-in");data.put("quota."+id,"1");
+        SharedPreferences stored=preferences(data);
+        if(!OfficialAccounts.removeSlot(stored,id))throw new AssertionError("Unlogged slot was not deleted");
+        eq("primary",data.get("active"));
+        eq(other,new JSONArray(data.get("slots")).getJSONObject(0).getString("id"));
+        if(data.containsKey("status."+id)||data.containsKey("quota."+id))throw new AssertionError("Removed status was kept");
+        if(OfficialAccounts.removeSlot(stored,"primary")||OfficialAccounts.removeSlot(stored,id))
+            throw new AssertionError("Primary or already removed slot accepted");
+        if(!OfficialAccounts.removeSlot(stored,other))throw new AssertionError("Inactive slot was not deleted");
+        eq("primary",data.get("active"));eq("[]",data.get("slots"));
+        System.out.println("Official accounts: scope isolation, status, unlogged deletion and primary fallback passed");
+    }
+
+    private static SharedPreferences preferences(Map<String,String> values){
+        ClassLoader loader=OfficialAccountsTest.class.getClassLoader();
+        return (SharedPreferences)Proxy.newProxyInstance(loader,new Class<?>[]{SharedPreferences.class},(proxy,method,args)->{
+            if("getString".equals(method.getName()))return values.getOrDefault((String)args[0],(String)args[1]);
+            if(!"edit".equals(method.getName()))throw new AssertionError(method.getName());
+            Map<String,String> next=new HashMap<>(values);
+            return Proxy.newProxyInstance(loader,new Class<?>[]{SharedPreferences.Editor.class},(editor,action,params)->{
+                switch(action.getName()){
+                    case "putString": next.put((String)params[0],(String)params[1]);return editor;
+                    case "remove": next.remove(params[0]);return editor;
+                    case "commit": values.clear();values.putAll(next);return true;
+                    default: throw new AssertionError(action.getName());
+                }
+            });
+        });
     }
 }

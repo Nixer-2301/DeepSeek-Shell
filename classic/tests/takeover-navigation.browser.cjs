@@ -20,7 +20,7 @@ module.exports.run=async page=>{
         messages:[{role:'assistant',content:text}],
         rows:[{message_id:1000000002,parent_id:null,role:'ASSISTANT',status:'FINISHED',fragments:[{type:'RESPONSE',content:text}]}]}}};
     window.fixtureData=data;window.fixtureNotices=[];
-    window.ShellHost={load:async()=>({data}),save:async value=>{window.fixtureData=value;},continuationConsent:async()=>'',continuationEnd:async()=>{},notice:message=>fixtureNotices.push(message)};
+    window.ShellHost={load:async()=>({data}),save:async value=>{await new Promise(resolve=>setTimeout(resolve,300));window.fixtureData=value;},continuationConsent:async()=>'',continuationEnd:async()=>{},notice:message=>fixtureNotices.push(message)};
   },key);
   for(const asset of ['protocol.js','official.js'])await page.addScriptTag({content:await fs.readFile(path.join(assets,asset),'utf8')});
   await page.evaluate(()=>fetch('/api/v0/users/current',{headers:{authorization:'fixture'}}));
@@ -31,17 +31,21 @@ module.exports.run=async page=>{
   const pane=page.getByRole('region',{name:'API 续聊'});
   await pane.waitFor({timeout:1600});
   assert.match(await pane.innerText(),/本地历史/);
+  const action=page.locator('#card [data-shell-takeover-action]:not([data-shell-takeover-fallback])');
+  await action.waitFor();
   const regions=[];
   for(const size of [{width:320,height:680},{width:320,height:350},{width:390,height:760}]){
     await page.setViewportSize(size);
     await page.waitForTimeout(180);
-    const bounds=await pane.boundingBox(),input=await page.locator('textarea').boundingBox();
+    const bounds=await pane.boundingBox(),input=await page.locator('textarea').boundingBox(),offer=await action.boundingBox();
     assert(bounds.x>=0&&bounds.x+bounds.width<=size.width);
     assert(bounds.y>=56,'the reply pane cannot overlap the header');
     assert(bounds.y+bounds.height<=input.y,'the reply pane cannot cover the editor');
+    assert(bounds.y+bounds.height<=offer.y&&offer.y+offer.height<=input.y,'the takeover action fits between replies and editor');
     regions.push({size,pane:bounds});
   }
   await back.click();
+  await page.getByRole('button',{name:'正在返回…',exact:true}).waitFor();
   try{await pane.waitFor({state:'detached',timeout:1600});}
   catch(error){throw new Error(await page.evaluate(()=>fixtureNotices.join('；'))||error.message,{cause:error});}
   assert(await page.locator('textarea').isVisible(),'return still leaves the original editor');

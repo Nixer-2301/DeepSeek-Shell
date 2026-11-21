@@ -1,9 +1,11 @@
 package com.local.deepseekshell;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Dialog;
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.view.Gravity;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.ValueCallback;
 import android.webkit.WebView;
@@ -114,8 +116,18 @@ public final class OfficialAccounts {
                 String description=(activeNow?"正在使用 · ":"")+status(prefs,id);
                 LinearLayout card=MarketUi.row(owner,label,description,15);
                 card.setContentDescription(label+"，"+description);
-                content.addView(card,MarketUi.spaced(owner,-2,8));
                 if(gecko&&!activeNow)card.setOnClickListener(v->switchTo(owner,prefs,dialog,notice,id,null));
+                if(row==null)content.addView(card,MarketUi.spaced(owner,-2,8));
+                else{
+                    LinearLayout item=new LinearLayout(owner);item.setGravity(Gravity.CENTER_VERTICAL);
+                    item.addView(card,new LinearLayout.LayoutParams(0,-2,1));
+                    TextView remove=MarketUi.action(owner,"删除",false);
+                    remove.setContentDescription("删除 "+label);
+                    LinearLayout.LayoutParams button=new LinearLayout.LayoutParams(-2,-2);
+                    button.setMarginStart(MarketUi.dp(owner,8));item.addView(remove,button);
+                    remove.setOnClickListener(v->confirmRemoval(owner,prefs,dialog,content,notice,id,label));
+                    content.addView(item,MarketUi.spaced(owner,-2,8));
+                }
             }
             if(gecko&&!api){
                 TextView probe=MarketUi.action(owner,"检查当前账号状态",false);
@@ -225,6 +237,44 @@ public final class OfficialAccounts {
             if("waiting".equals(state.optString("state")))return "sign-in";
         }catch(Exception ignored){}
         return "unknown";
+    }
+
+    static boolean removeSlot(SharedPreferences prefs,String id) throws Exception {
+        if(!valid(id)||PRIMARY.equals(id))return false;
+        JSONArray rows=slots(prefs);
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.optJSONObject(i);
+            if(row==null||!id.equals(row.optString("id")))continue;
+            rows.remove(i);
+            SharedPreferences.Editor edit=prefs.edit().putString("slots",rows.toString())
+                .remove("status."+id).remove("quota."+id);
+            if(id.equals(selected(prefs)))edit.putString("active",PRIMARY);
+            if(!edit.commit())throw new IllegalStateException("账号列表保存失败");
+            return true;
+        }
+        return false;
+    }
+
+    private static void confirmRemoval(Activity owner,SharedPreferences prefs,Dialog dialog,LinearLayout content,
+                                       TextView notice,String id,String label) {
+        if(!dialog.isShowing()||Boolean.TRUE.equals(dialog.getWindow().getDecorView().getTag()))return;
+        AlertDialog confirmation=new AlertDialog.Builder(owner).setTitle("删除官网账号")
+            .setMessage("从本机账号列表移除「"+label+"」？正在使用时会停止当前回复并切回原有官网账号。")
+            .setNegativeButton("取消",null).setPositiveButton("删除",(d,which)->{
+                if(!dialog.isShowing()||Boolean.TRUE.equals(dialog.getWindow().getDecorView().getTag()))return;
+                try{
+                    boolean reload=id.equals(selected(prefs))&&!Boolean.TRUE.equals(field(owner,"api"))
+                        &&field(owner,"embedded")!=null;
+                    if(!removeSlot(prefs,id))return;
+                    if(reload){
+                        owner.getClass().getMethod("k4",boolean.class).invoke(owner,false);
+                        dialog.dismiss();
+                    }else render(owner,prefs,dialog,content,"已删除「"+label+"」",false);
+                }catch(Exception error){
+                    notice.setText("账号列表更新失败，请重试。");
+                }
+            }).show();
+        MiuiStyle.applyDialog(confirmation);
     }
 
     private static void switchTo(Activity owner,SharedPreferences prefs,Dialog dialog,TextView notice,String id,String label) {

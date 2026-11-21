@@ -834,7 +834,8 @@
       attachmentStrip=document.createElement('div');
       attachmentStrip.setAttribute('aria-label','API 附件');
       attachmentStrip.style.cssText='display:flex;gap:6px;overflow-x:auto;padding:6px 10px';
-      box.before(attachmentStrip);
+      const action=localBranchEntry?.anchor===box?localBranchEntry.box:null;
+      (action?.isConnected?action:box).before(attachmentStrip);
     }
     const ids=draft.files.map(file=>file.id).join(',');
     if(attachmentStrip.getAttribute('data-shell-attachment-ids')===ids)return;
@@ -918,7 +919,8 @@
       inlinePane?.remove();inlineNodes.clear();inlinePane=document.createElement('section');inlinePaneBranch=branch;inlineBox=box;
       inlinePane.setAttribute('aria-label','API 续聊');
       inlinePane.style.cssText='max-height:50dvh;overflow:auto;padding:8px 12px;overflow-anchor:none';
-      box.before(inlinePane);
+      const action=localBranchEntry?.anchor===box?localBranchEntry.box:null;
+      (action?.isConnected?action:box).before(inlinePane);
       inlineStop=document.createElement('button');inlineStop.type='button';inlineStop.textContent='停止回复';
       inlineStop.onclick=()=>inlineSend?.controller.abort();inlinePane.append(inlineStop);
       fitInlineReplies();
@@ -976,8 +978,10 @@
     const header=document.querySelector('#root header,#root [role=banner],#root .the-header')?.getBoundingClientRect();
     const margin=header&&header.top<top+24&&header.height<144?Math.max(64,header.bottom-top):64;
     const attachments=attachmentStrip?.getBoundingClientRect?.().height||0;
+    const action=localBranchEntry?.anchor===inlineBox
+      ?localBranchEntry?.box?.getBoundingClientRect?.().height||0:0;
     const editorTop=Math.min(bounds.top,top+height-bounds.height);
-    inlinePane.style.maxHeight=Math.max(0,Math.min(height*.5,editorTop-top-margin-attachments-8))+'px';
+    inlinePane.style.maxHeight=Math.max(0,Math.min(height*.5,editorTop-top-margin-attachments-action-8))+'px';
   }
   function scheduleInlineReplies(){
     if(inlineRender!=null)return;
@@ -1039,6 +1043,15 @@
       takeoverFooterText=document.createTextNode(' · 已被API接管');el.append(takeoverFooterText);return;
     }
   }
+  let takeoverActionStyle;
+  function placeTakeoverAction(entry){
+    const box=entry.box,anchor=composer()?.parentElement?.parentElement;
+    if(!box||entry.mounted===box&&entry.anchor===anchor&&box.isConnected)return;
+    entry.anchor=anchor;entry.mounted=box;
+    box.toggleAttribute?.('data-shell-takeover-fallback',!anchor?.before);
+    if(anchor?.before)anchor.before(box);else document.body.append(box);
+    fitInlineReplies();
+  }
   function offerLocalBranch(id){
     if(!host.continuationConsent||!scope||quotaPage()!==id||!document.body)return;
     const key=scope+'|'+id;
@@ -1059,19 +1072,41 @@
     const mode=active?(branch!==takeoverBranch(id)?'':!branch.approval?'reauthorize':
       quota?.at&&Date.now()>=quota.at&&!entry.dismissed?'restore':''):
       config?.quotaTakeover!==false&&quota&&!quota.restored?'takeover':'';
-    if(entry.mode===mode)return;
+    if(entry.mode===mode){placeTakeoverAction(entry);return;}
     entry.mode=mode;entry.box?.remove();entry.box=null;
-    if(!mode)return;
+    if(!mode){fitInlineReplies();return;}
+    if(!takeoverActionStyle){
+      takeoverActionStyle=document.createElement('style');
+      takeoverActionStyle.textContent=`
+        [data-shell-takeover-action]{display:flex;justify-content:center;align-items:center;gap:6px;padding:4px 10px;animation:shell-takeover-enter .18s ease-out}
+        [data-shell-takeover-action][data-shell-takeover-fallback]{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:2147483500;pointer-events:none}
+        [data-shell-takeover-action] button{pointer-events:auto;min-height:38px;max-width:100%;padding:6px 14px;border:1px solid #748cca55;border-radius:999px;background:#edf2ff;color:#304d92;font:500 13px/1.35 system-ui;transition:transform .15s ease,background-color .18s ease,opacity .18s ease}
+        [data-shell-takeover-action] button:active:not(:disabled){transform:scale(.97);background-color:#dfe8ff}
+        [data-shell-takeover-action] button:disabled{opacity:.68}
+        html:is([data-shell-dark],[data-ds-dark-theme]) [data-shell-takeover-action] button,body[data-ds-dark-theme] [data-shell-takeover-action] button{color:#d9e4ff;background:#222d49}
+        @keyframes shell-takeover-enter{from{opacity:0;transform:translateY(4px)}to{opacity:1;transform:translateY(0)}}
+        @media(prefers-reduced-motion:reduce){[data-shell-takeover-action]{animation:none}[data-shell-takeover-action] button{transition:none}}
+      `;
+      (document.head||document.body).append(takeoverActionStyle);
+    }
     const box=document.createElement('div');entry.box=box;
-    box.style.cssText='position:fixed;left:14px;top:calc(env(safe-area-inset-top,0px) + 58px);z-index:2147483500;display:flex;gap:4px';
-    const action=(label,fn)=>{
+    box.setAttribute('data-shell-takeover-action','');
+    const action=(label,fn,pending)=>{
       const button=document.createElement('button');button.type='button';button.textContent=label;
-      button.style.cssText='border:0;background:#315fef;color:white;padding:8px 12px;border-radius:16px;font:13px system-ui';
+      if(label==='×')button.setAttribute('aria-label','关闭接管提示');
       button.onclick=async event=>{
         if(event?.isTrusted===false||button.disabled||entry.account!==scope||quotaPage()!==id)return;
         button.disabled=true;
+        if(pending){
+          const width=button.getBoundingClientRect?.().width;
+          if(width)button.style.minInlineSize=width+'px';
+          button.setAttribute('aria-busy','true');button.textContent=pending;
+        }
         try{await fn();}catch(error){notify(error.message);}
-        finally{button.disabled=false;}
+        finally{
+          button.disabled=false;
+          if(pending){button.textContent=label;button.removeAttribute('aria-busy');button.style.minInlineSize='';}
+        }
       };
       box.append(button);
     };
@@ -1080,12 +1115,12 @@
       const approval=await host.continuationCheck?.(key);
       if(entry.account!==scope||quotaPage()!==id)return;
       await activateTakeover(entry,approval,quota);
-    });
+    },'正在接管…');
     else{
-      action('回到官网账号',()=>restoreTakeover(entry));
+      action('回到官网账号',()=>restoreTakeover(entry),'正在返回…');
       action('×',()=>{entry.dismissed=true;offerLocalBranch(id);});
     }
-    document.body.append(box);
+    placeTakeoverAction(entry);
   }
   async function activateTakeover(entry,approval,quota){
     const {id,key,account}=entry,store=archive.continuations||={};
