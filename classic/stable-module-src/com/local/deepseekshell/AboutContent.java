@@ -48,6 +48,8 @@ public final class AboutContent {
         feedback.setContentDescription("提交问题反馈");
         layout.addView(feedback, MarketUi.spaced(activity, -2, 12));
         feedback.setOnClickListener(v -> AppFeedback.show(activity));
+        layout.addView(MarketUi.text(activity,"对话记忆默认关闭。开启后才会加载、保存或调用记忆。",14,MarketUi.MUTED),MarketUi.spaced(activity,-2,16));
+        layout.addView(ChatFeatures.toggle(activity,"对话记忆",ChatFeatures.MEMORY),MarketUi.spaced(activity,-2,8));
         TextView dataHeading = MarketUi.text(activity, "数据管理", 16, MarketUi.TEXT);
         LinearLayout.LayoutParams dataTitleParams = new LinearLayout.LayoutParams(-1, -2);
         dataTitleParams.topMargin = MarketUi.dp(activity, 22);

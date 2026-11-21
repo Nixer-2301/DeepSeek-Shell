@@ -81,7 +81,7 @@ final class ApiModelSelector {
     }
 
     static List<String> fetch(String endpoint,String key,String mode) throws Exception {
-        URL url=modelsUrl(endpoint);HttpURLConnection connection=(HttpURLConnection)url.openConnection();
+        URL url=ApiModelEndpoint.models(endpoint,mode);HttpURLConnection connection=(HttpURLConnection)url.openConnection();
         try{
             connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(12000);connection.setReadTimeout(18000);
             connection.setRequestMethod("GET");connection.setUseCaches(false);connection.setRequestProperty("Accept","application/json");

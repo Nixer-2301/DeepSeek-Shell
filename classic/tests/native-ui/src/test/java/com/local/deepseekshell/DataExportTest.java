@@ -42,8 +42,11 @@ public class DataExportTest {
         final Vault vault = new Vault();
         final String dataScope = "fixture-scope";
         final boolean api = false;
+        final JSONObject config = new JSONObject();
+        Owner() { try { config.put("endpoint","https://api.example.test").put("key","fixture-key").put("model","fixture-model"); } catch(Exception error) { throw new AssertionError(error); } }
         public void B1(android.webkit.ValueCallback<String> callback) { callback.onReceiveValue("false"); }
         public void k4(boolean api) { }
+        public String L1() { return "fixture-connection"; }
     }
     public static class MissingVaultOwner extends Activity { }
     private final java.util.List<Activity> activities = new java.util.ArrayList<>();
@@ -142,6 +145,41 @@ public class DataExportTest {
         JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("one",new JSONObject()).put("two",new JSONObject())).put("official_records",new JSONObject());
         deliverImport(importActivity(owner),file.toString());
         assertEquals(before,owner.vault.records.get("api-sessions-"+owner.dataScope));
+    }
+
+    @Test public void importsAllShellApiAndOfficialConversationsTogether() throws Exception {
+        Owner owner=owner();
+        JSONObject one=new JSONObject().put("title","Imported A").put("connection","old-connection").put("messages",new JSONArray().put(new JSONObject().put("message_id",21).put("parent_id",JSONObject.NULL).put("role","USER").put("status","FINISHED").put("content","first")));
+        JSONObject two=new JSONObject().put("title","Imported B").put("connection","old-connection").put("messages",new JSONArray().put(new JSONObject().put("message_id",31).put("parent_id",JSONObject.NULL).put("role","USER").put("status","FINISHED").put("content","second")));
+        JSONObject official=new JSONObject().put("account|new-chat|message-1",new JSONObject().put("current",new JSONObject().put("text","Official imported")));
+        JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("source-a",one).put("source-b",two)).put("official_records",official);
+        deliverImport(importActivity(owner),file.toString());
+        JSONObject stored=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope)).getJSONObject("sessions");
+        assertEquals(4,stored.length());assertTrue(stored.has("api-a"));assertTrue(stored.has("api-b"));
+        int imported=0;for(java.util.Iterator<String> it=stored.keys();it.hasNext();){JSONObject row=stored.getJSONObject(it.next());if(row.optString("title").startsWith("Imported ")){imported++;assertEquals("old-connection",row.getString("connection"));}}
+        assertEquals(2,imported);
+        JSONObject records=new JSONObject(owner.vault.records.get("official-retention-"+owner.dataScope)).getJSONObject("records");
+        assertTrue(records.has("account|new-chat|message-1"));assertEquals("Official imported",records.getJSONObject("account|new-chat|message-1").getJSONObject("current").getString("text"));
+    }
+
+    @Test public void conflictingOfficialRecordRejectsMixedImportBeforeWritingApiRows() throws Exception {
+        Owner owner=owner();String beforeApi=owner.vault.records.get("api-sessions-"+owner.dataScope);
+        JSONObject row=new JSONObject().put("title","Should not import").put("connection","old-connection").put("messages",new JSONArray().put(new JSONObject().put("message_id",51).put("parent_id",JSONObject.NULL).put("role","USER").put("status","FINISHED").put("content","no")));
+        JSONObject duplicate=new JSONObject().put("account|chat-42|message-1",new JSONObject().put("current",new JSONObject().put("text","replacement")));
+        JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("source",row)).put("official_records",duplicate);
+        deliverImport(importActivity(owner),file.toString());
+        assertEquals(beforeApi,owner.vault.records.get("api-sessions-"+owner.dataScope));
+    }
+
+    @Test public void importsDeepSeekJsonSessionsIntoCurrentApiConnection() throws Exception {
+        Owner owner=owner();
+        JSONObject user=new JSONObject().put("id",1).put("parent_id",JSONObject.NULL).put("role","USER").put("status","FINISHED").put("fragments",new JSONArray().put(new JSONObject().put("type","REQUEST").put("content","DeepSeek question")));
+        JSONObject assistant=new JSONObject().put("id",2).put("parent_id",1).put("role","ASSISTANT").put("status","FINISHED").put("fragments",new JSONArray().put(new JSONObject().put("type","RESPONSE").put("content","DeepSeek answer")));
+        JSONObject deepSeek=new JSONObject().put("id","deepseek-source").put("title","DeepSeek export").put("current_message_id",2).put("messages",new JSONArray().put(user).put(assistant));
+        deliverImport(importActivity(owner),new JSONObject().put("chat_sessions",new JSONArray().put(deepSeek)).toString());
+        JSONObject stored=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope)).getJSONObject("sessions");
+        assertEquals(3,stored.length());JSONObject imported=null;for(java.util.Iterator<String> it=stored.keys();it.hasNext();){JSONObject row=stored.getJSONObject(it.next());if("DeepSeek export".equals(row.optString("title")))imported=row;}
+        assertNotNull(imported);assertEquals("fixture-connection",imported.getString("connection"));assertEquals(2,imported.getJSONArray("messages").length());
     }
 
     @Test public void duplicateOfficialRecordsRejectWholeImportWithoutOverwrite() throws Exception {

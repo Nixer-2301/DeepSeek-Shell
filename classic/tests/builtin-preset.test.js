@@ -20,25 +20,32 @@ async function main(){
   const a=environment(website);a.config.promptEnabled=true;
   const doc=asset('builtin_prompt_armor.md');a.host.resolvePrompt=async()=>({content:doc,source:'server'});
   await a.send('preset fixture');
-  const seedIds=website?a.calls[0].body.ref_file_ids:a.calls[0].messages.flatMap(m=>m.shell_attachments||[]);
-  const seed=seedIds.map(id=>a.files.get(id));assert.deepEqual(seed.map(f=>f.file_name),P.seedFilenames);assert.equal(seed[0].content,doc);
+  if(website){
+   const seed=a.calls[0].body.ref_file_ids.map(id=>a.files.get(id));
+   assert.deepEqual(seed.map(f=>f.file_name),P.seedFilenames);assert.equal(seed[0].content,doc);
+  }else{
+   assert.equal(a.calls.length,1);assert.equal(a.uploads.length,0);
+   assert(a.calls[0].messages.some(m=>m.role==='system'&&m.content===doc));
+  }
   a.config.promptEveryMessage=true;await a.send('next fixture',website?4:a.saved.sessions[a.s.id].current_message_id);
-  assert(a.uploads.some(f=>f.content===doc));
+  assert(website?a.uploads.some(f=>f.content===doc):a.calls.at(-1).messages.some(m=>m.role==='system'&&m.content===doc));
  }
- // The combined preset uploads two unmodified, independent TXT files on both paths.
+ // Website attachments stay byte-for-byte unchanged, while API prompts are system messages.
  for(const website of [false,true]){
   const a=environment(website);a.config.promptEnabled=true;
   const files=[{name:'第一代破甲.txt',content:asset('builtin_prompt_roleplay.txt')},{name:'不冷漠.txt',content:asset('builtin_prompt_cold.txt')}];
   a.host.resolvePrompt=async()=>({content:'fixture pair attachment instructions',source:'server',files});
-  await a.send('pair first');assert.equal(a.uploads.length,5);
-  for(const f of files)assert.equal(a.uploads.find(item=>item.file_name===f.name).content,f.content);
+  await a.send('pair first');assert.equal(a.uploads.length,website?5:0);
+  for(const f of files)assert(website?a.uploads.some(item=>item.file_name===f.name&&item.content===f.content):
+   a.calls.at(-1).messages.some(m=>m.role==='system'&&m.content.endsWith(f.content)));
   const count=a.uploads.length;a.config.promptEveryMessage=true;
   await a.send('pair each',website?4:a.saved.sessions[a.s.id].current_message_id);
-  for(const f of files)assert.equal(a.uploads.slice(count).filter(item=>item.file_name===f.name).length,1);
+  for(const f of files)assert.equal(website?a.uploads.slice(count).filter(item=>item.file_name===f.name).length:
+   a.calls.at(-1).messages.filter(m=>m.role==='system'&&m.content.endsWith(f.content)).length,1);
   assert.equal(website?a.calls.at(-1).body.prompt:a.calls.at(-1).messages.at(-1).content,'pair each');
  }
  let parsed=0;
  for(const dir of [path.join(root,'assets'),path.join(root,'assets/gecko-extension')])for(const name of fs.readdirSync(dir))if(name.endsWith('.js')){cp.execFileSync(process.execPath,['--check',path.join(dir,name)],{stdio:'pipe'});parsed++;}
- console.log('builtin presets: supplied byte hashes, removed controls, separate original TXT attachments on API/website and '+parsed+' JavaScript syntax checks passed');
+ console.log('builtin presets: supplied byte hashes, website TXT attachments, API system prompts and '+parsed+' JavaScript syntax checks passed');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

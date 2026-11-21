@@ -2,6 +2,15 @@
 .super Landroid/app/Activity;
 .source "r8-map-id-db0c6a3388c2b9350ff2d54becdafde4d0ec3275fefae63584f70296a77d6840"
 
+.method public dispatchTouchEvent(Landroid/view/MotionEvent;)Z
+    .locals 1
+
+    invoke-static {p0, p1}, Lcom/local/deepseekshell/ContinuationConsent;->recordGesture(Landroid/app/Activity;Landroid/view/MotionEvent;)V
+    invoke-super {p0, p1}, Landroid/app/Activity;->dispatchTouchEvent(Landroid/view/MotionEvent;)Z
+    move-result v0
+    return v0
+.end method
+
 
 # annotations
 .annotation system Ldalvik/annotation/MemberClasses;
@@ -16789,11 +16798,7 @@
 
     .line 48
     .line 49
-    const-string v13, "imageMode"
-
-    .line 50
-    .line 51
-    invoke-virtual {v0, v13, v9}, Lorg/json/JSONObject;->optString(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
+    invoke-static {v0, v8}, Lcom/local/deepseekshell/AgentApiRequest;->imageDeliveryMode(Lorg/json/JSONObject;Ljava/lang/String;)Ljava/lang/String;
 
     .line 52
     .line 53
@@ -19523,7 +19528,15 @@
 
     .line 315
     .line 316
-    if-eqz v6, :cond_e
+    if-nez v6, :shell_attachment_allowed
+
+    invoke-static {v1, v7}, Lcom/local/deepseekshell/ContinuationConsent;->allowsAttachment(Landroid/app/Activity;Lorg/json/JSONObject;)Z
+
+    move-result v0
+
+    if-eqz v0, :cond_e
+
+    :shell_attachment_allowed
 
     .line 317
     .line 318

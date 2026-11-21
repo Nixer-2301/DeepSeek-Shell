@@ -7,7 +7,7 @@ const tick=()=>new Promise(r=>setImmediate(r));
 function storage(){const map=new Map();return {getItem:k=>map.get(k)||null,setItem:(k,v)=>map.set(k,String(v)),removeItem:k=>map.delete(k)};}
 function environment(official=false,options={}){
  const sessions=new P.Sessions(),s=sessions.create('api');
- const config={connection:'api',promptEnabled:false,promptEveryMessage:false,fastPreinjection:false,data:official?{schema:1,records:{},prompts:{},preinjections:{}}:sessions.data};
+ const config={connection:'api',memoryEnabled:true,promptEnabled:false,promptEveryMessage:false,fastPreinjection:false,data:official?{schema:1,records:{},prompts:{},preinjections:{}}:sessions.data};
  const files=new Map(),calls=[],uploads=[],notices=[];let nextResult='end',pendingStream=null,quality=null,qualityCompleted=0;
  const host={load:options.load||(async()=>config),save:async data=>{config.data=P.copy(data);},authorize:async()=>{},notice:text=>notices.push(text),cancel(){},
   personaState:async()=>({enabled:false}),resolvePrompt:async()=>({content:'fixture custom\n【人设背景】\nfixture persona',source:'market',personaId:'ABCDE2'}),
@@ -60,28 +60,33 @@ function environment(official=false,options={}){
  return {context,host,window,s,config,files,calls,uploads,send,notices,get saved(){return config.data;},set result(v){nextResult=v;},get pending(){return pendingStream;},get qualityCompleted(){return qualityCompleted;},armQuality(){config.promptEnabled=true;quality={token:crypto.randomUUID(),name:'Shell-持久化质量-本次.txt',content:asset('builtin_prompt_quality.txt')};}};
 }
 async function main(){
- // Initial three-file seed preserves the original user message.
+ // Built-in prompts and both personas stay above the original user message.
  const a=environment();a.config.promptEnabled=true;a.host.personaState=async()=>({enabled:true});
+ const turnState=a.host.promptTurnState;
+ a.host.promptTurnState=async()=>({...await turnState(),assistantPersona:{token:'a',file:{name:'AI.txt',content:'fixture AI persona'}},userPersona:{token:'u',file:{name:'user.txt',content:'fixture user persona'}}});
  assert.equal(a.window.__shellArmOneShot,undefined);await a.send('fixture first');
- assert.equal(a.calls.length,2);assert(a.calls[0].call.startsWith('seed-'));
- const seedFiles=a.calls[0].messages.flatMap(m=>m.shell_attachments||[]).map(id=>a.files.get(id));
- assert.deepEqual(seedFiles.map(f=>f.file_name),P.seedFilenames);
- assert(seedFiles[0].content.includes('fixture custom')&&seedFiles[0].content.includes('fixture persona'));
- const first=a.calls[1].messages.at(-1);assert.equal(first.content,'fixture first');
- await trace('H1,H2','api-seed-and-user-attachments',{seedFiles:seedFiles.map(f=>f.file_name),customAndPersona:true,consumedAfterUser:true,userBodyUnchanged:true});
- const parent=a.saved.sessions[a.s.id].current_message_id;await a.send('fixture second',parent);
- assert.equal(a.uploads.length,3);
+ assert.equal(a.calls.length,1);assert.equal(a.uploads.length,0);
+ const system=a.calls[0].messages.filter(m=>m.role==='system').map(m=>m.content).join('\n');
+ for(const text of ['fixture custom','fixture persona','fixture AI persona','fixture user persona','fixture commands'])assert(system.includes(text));
+ assert.equal(a.calls[0].messages.at(-1).content,'fixture first');
+ const parent=a.saved.sessions[a.s.id].current_message_id,file=await a.host.importAttachment(new File(['user-owned attachment'],'user.txt'));
+ const second=new Request('http://localhost/api/v0/chat/completion',{method:'POST',body:JSON.stringify({chat_session_id:a.s.id,parent_message_id:parent,prompt:'fixture second',ref_file_ids:[file.id]})});
+ await (await a.window.fetch(second)).text();
+ assert.equal(a.uploads.length,1);
+ assert.deepEqual(a.calls[1].messages.at(-1).shell_attachments,[file.id]);
+ assert(a.calls[1].messages.some(m=>m.role==='system'&&m.content==='fixture user persona'));
  // Both failure modes keep reservation; regeneration/replay do not acquire it.
  for(const result of ['error','cancel']){const b=environment();b.armQuality();b.result=result;await b.send('fixture failed');assert.equal(b.qualityCompleted,0);b.result='end';await b.send('fixture retry',b.saved.sessions[b.s.id].current_message_id);assert.equal(b.qualityCompleted,1);}
- // Quality once attaches on an existing conversation and restores empty.
+ // Quality once is consumed by a completed answer, then cleared.
  const q=environment();await q.send('old');q.armQuality();await q.send('quality once',q.saved.sessions[q.s.id].current_message_id);
- assert.equal(q.qualityCompleted,1);assert.equal(q.config.promptEnabled,false);assert(q.uploads.some(f=>f.file_name==='Shell-持久化质量-本次.txt'));
- const before=q.uploads.length;await q.send('after once',q.saved.sessions[q.s.id].current_message_id);assert.equal(q.uploads.length,before);
- // Continuous quality uses the normal file path every round, no auto-restore.
+ const once=m=>m.role==='system'&&m.content.includes('仅适用于本轮用户提问');
+ assert.equal(q.qualityCompleted,1);assert.equal(q.config.promptEnabled,false);assert(q.calls.at(-1).messages.some(once));
+ await q.send('after once',q.saved.sessions[q.s.id].current_message_id);assert(!q.calls.at(-1).messages.some(once));
+ // Continuous prompts are system messages on every round, with no auto-restore.
  q.config.promptEnabled=true;q.config.promptEveryMessage=true;
  for(let i=0;i<2;i++)await q.send('quality each '+i,q.saved.sessions[q.s.id].current_message_id);
- assert.equal(q.uploads.slice(before).filter(f=>f.file_name===P.seedFilename).length,2);assert(q.config.promptEnabled);assert.equal(q.qualityCompleted,1);
- await trace('H3','quality-once-vs-every',{onceRestoredEmpty:true,eachRoundAttachments:2,errorAndCancelRetain:true});
+ assert(q.calls.slice(-2).every(call=>call.messages.some(m=>m.role==='system'&&m.content.includes('fixture custom'))));
+ assert.equal(q.uploads.length,0);assert(q.config.promptEnabled);assert.equal(q.qualityCompleted,1);
  // Official fetch and XHR take the same transactional attachment path.
  for(const xhr of [false,true]){
   const o=environment(true);o.armQuality();

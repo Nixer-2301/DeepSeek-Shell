@@ -53,14 +53,26 @@
     const retry=setTimeout(()=>send('load',{}).then(success,failure),4000);
     send('load',{}).then(success,failure);
   });}
-  window.ShellHost={notice:(text,kind='info')=>{const safe=safeNotice(text);if(!safe)return;ShellNative.postMessage(JSON.stringify({id:'notice-'+documentNonce+'-'+(++sequence),action:'status-brief',text:safe,kind:['info','success','warning'].includes(kind)?kind:'info'}));},load:loadConfig,authorize:()=>send('authorize',{}),importAttachment:async file=>{
+  window.ShellHost={notice:(text,kind='info')=>{const safe=safeNotice(text);if(!safe)return;ShellNative.postMessage(JSON.stringify({id:'notice-'+documentNonce+'-'+(++sequence),action:'status-brief',text:safe,kind:['info','success','warning'].includes(kind)?kind:'info'}));},load:loadConfig,authorize:()=>send('authorize',{}),importAttachment:async (file,approval)=>{
     if(file.size>10*1024*1024||file.size===0)throw Error('单个附件需在 1 字节到 10 MB 之间');
     const bytes=new Uint8Array(await file.arrayBuffer()),parts=[];for(let offset=0;offset<bytes.length;offset+=32768)parts.push(String.fromCharCode(...bytes.subarray(offset,offset+32768)));
-    return (await send('attachment-import',{name:file.name,mime:file.type,base64:btoa(parts.join(''))})).file;
-  },attachmentInfo:async files=>(await send('attachment-info',{files})).files,retryAttachment:async file=>(await send('attachment-retry',{file})).file,
+    return (await send('attachment-import',{...approval,name:file.name,mime:file.type,base64:btoa(parts.join(''))})).file;
+  },attachmentInfo:async (files,approval)=>(await send('attachment-info',{...approval,files})).files,retryAttachment:async file=>(await send('attachment-retry',{file})).file,
   resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call})),settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
-  window.ShellHost.continuationConsent=messages=>local('continuation-consent',{messages});
+  window.ShellHost.memoryEnabled=false;
+  window.ShellHost.featureState=async()=>{
+    let state;
+    try{state=JSON.parse(await local('chat-features'));}catch{state={};}
+    window.ShellHost.memoryEnabled=state?.memoryEnabled===true;
+    return {memoryEnabled:window.ShellHost.memoryEnabled,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
+  };
+  const loadWithFeatures=window.ShellHost.load;
+  window.ShellHost.load=async()=>({...await loadWithFeatures(),...await window.ShellHost.featureState()});
+  window.ShellHost.continuationCheck=(conversation,automatic=false)=>local('continuation-check',{conversation,automatic});
+  window.ShellHost.continuationEnd=(conversation,approval)=>local('continuation-end',{conversation,approval});
+  window.ShellHost.continuationConsent=(messages,conversation='',approval='',approvalKey='',thinking=false)=>local('continuation-consent',{messages,conversation,approval,approvalKey,thinking});
+  window.ShellHost.continuationArchive=data=>local('continuation-archive',{data});
   window.ShellHost.officialAccountObservation=kind=>{
     if(kind!=='quota'&&kind!=='quota-cleared')return;
     ShellNative.postMessage(JSON.stringify({id:'official-status-'+documentNonce+'-'+(++sequence),action:'official-account-observation',kind}));
@@ -170,14 +182,16 @@
   };
   // First-turn files must not depend on the optional page command runtime
   // having initialized before the API renderer accepts the user's message.
-  window.ShellHost.seedFiles=async(conversation)=>{
+  window.ShellHost.seedFiles=async(conversation,includeMemory=true)=>{
     const commands=String(await window.ShellSkills.prompt()||'').trim();
     if(!commands)throw Error('SKILL 命令说明读取失败，原消息未发送');
+    const commandFile={name:'Shell-命令说明.txt',content:commands};
+    if(!includeMemory||!window.ShellHost.memoryEnabled)return [commandFile];
     const snapshot=JSON.parse(await (conversation?window.ShellMemory.workspace(JSON.stringify({operation:'snapshot',conversation})):window.ShellMemory.snapshot())||'{}');
     if(snapshot.ok===false)throw Error(snapshot.error||'对话记忆未读取');
     if(typeof snapshot.text!=='string')throw Error('记忆文件读取失败，原消息未发送');
     return [
-      {name:'Shell-命令说明.txt',content:commands},
+      commandFile,
       {name:'记忆.txt',content:snapshot.text,revision:Number(snapshot.revision)||0}
     ];
   };

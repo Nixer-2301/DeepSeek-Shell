@@ -189,24 +189,7 @@
     const-string v1, "endpoint"
     invoke-virtual {p0, v1}, Lorg/json/JSONObject;->getString(Ljava/lang/String;)Ljava/lang/String;
     move-result-object p0
-    invoke-static {p0}, Lcom/local/deepseekshell/u;->a(Ljava/lang/String;)Ljava/lang/String;
+    invoke-static {p0, v0}, Lcom/local/deepseekshell/ApiModelEndpoint;->request(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
     move-result-object p0
-    const-string p1, "responses"
-    invoke-virtual {p1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-    move-result v1
-    if-eqz v1, :check_anthropic_url
-    invoke-static {p0}, Lcom/local/deepseekshell/ApiModelEndpoint;->responses(Ljava/lang/String;)Ljava/lang/String;
-    move-result-object p0
-    return-object p0
-    :check_anthropic_url
-    const-string p1, "anthropic_messages"
-    invoke-virtual {p1, v0}, Ljava/lang/String;->equals(Ljava/lang/Object;)Z
-    move-result v0
-    if-eqz v0, :done
-    const-string p1, "/chat/completions$"
-    const-string v0, "/messages"
-    invoke-virtual {p0, p1, v0}, Ljava/lang/String;->replaceAll(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;
-    move-result-object p0
-    :done
     return-object p0
 .end method

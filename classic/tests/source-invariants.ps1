@@ -87,7 +87,7 @@ $cards = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\ApiModeCar
 Assert-True ($cards.Contains('config.put("apiRequestMode"')) "API request card selection is not stored in the dialog model"
 Assert-True (-not $cards.Contains('getMethod("v4"')) "API request cards persist before confirmation"
 $apiRequest = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\OfflineApiRequest.smali")
-Assert-True ($apiRequest.Contains('ApiModelEndpoint;->responses(Ljava/lang/String;)Ljava/lang/String;')) "Responses requests are not using the provider-aware URL normalizer"
+Assert-True ($apiRequest.Contains('ApiModelEndpoint;->request(Ljava/lang/String;Ljava/lang/String;)Ljava/lang/String;')) "API requests are not using the provider-aware URL normalizer"
 
 $skillBridge = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\SkillBridge.java")
 Assert-True ($skillBridge.Contains('likes == 2 ? SkillStore.MAX_BYTES : 4096')) "likes=2 does not return the complete allowed SKILL"
@@ -119,7 +119,8 @@ Assert-True ($main.Contains('Lcom/local/deepseekshell/ImeInsets;->apply')) "Main
 Assert-True ($adapter.Contains("typeof host.seedFiles==='function'")) "API mode does not prefer the bridge-level seed source"
 Assert-True ($official.Contains("typeof window.__shellSeedFiles!=='function'")) "Official mode silently permits one-file initialization"
 Assert-True ($runtime.Contains("name==='memory_add'") -and $runtime.Contains('memory.addScoped') -and $runtime.Contains('memory.search')) "Scoped memory tool dispatch is missing"
-Assert-True ($adapter.Contains('memoryRevisionSent')) "API memory refresh is missing"
+Assert-True ($adapter.Contains('window.__shellMemorySnapshot?.(memoryConversation)') -and $adapter.Contains("messages.unshift({role:'system'")) "API system memory refresh is missing"
+Assert-True (-not $adapter.Contains('async function seedApi')) "API built-in prompts must not start a separate attachment confirmation request"
 Assert-True ($official.Contains('attachChangedMemory')) "Official memory refresh is missing"
 
 $marketUi = Get-Content -Raw (Join-Path $module "com\local\deepseekshell\PersonaMarketActivity.java")

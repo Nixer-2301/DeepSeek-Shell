@@ -32,6 +32,18 @@ public final class BeautyAssets {
                 {"ClaudeSerif-Semibold.otf","ShellClaudeSerif","600","opentype"}
             })try{fontCss+=fontRule(context,font);}catch(Exception ignored){}
             css=css.replace("/*SHELL_BUILTIN_FONT*/",fontCss);
+            StringBuilder thinkingGifs=new StringBuilder();
+            for(String[] gif:new String[][]{
+                {"idle","claude-thinking-idle.gif"},{"open","claude-thinking-open.gif"},
+                {"loop-b","claude-thinking-loop-b.gif"},{"close","claude-thinking-close.gif"}
+            })try {
+                byte[] bytes=readBytes(context,gif[1],65536);
+                if(bytes.length<6||bytes[0]!='G'||bytes[1]!='I'||bytes[2]!='F')continue;
+                thinkingGifs.append("--shell-claude-thinking-").append(gif[0]).append(":url(data:image/gif;base64,")
+                    .append(Base64.encodeToString(bytes,Base64.NO_WRAP)).append(");");
+            } catch(Exception ignored) {}
+            if(thinkingGifs.length()>0)thinkingGifs.append("--shell-claude-thinking-image:var(--shell-claude-thinking-idle);");
+            css=css.replace("/*SHELL_CLAUDE_THINKING_GIFS*/",thinkingGifs.toString());
             String entry = read(context, "beauty-shell.js", 16000);
             entry += "\n;"+read(context,"beauty-information.js",24000);
             return assemble(bootstrap, css, entry);
@@ -54,6 +66,9 @@ public final class BeautyAssets {
         }
     }
     private static String read(Context context, String name, int limit) throws Exception {
+        return new String(readBytes(context,name,limit),StandardCharsets.UTF_8);
+    }
+    private static byte[] readBytes(Context context, String name, int limit) throws Exception {
         try (InputStream input = context.getAssets().open(name);
              ByteArrayOutputStream output = new ByteArrayOutputStream()) {
             byte[] buffer = new byte[8192];
@@ -62,7 +77,7 @@ public final class BeautyAssets {
                 if (output.size() + count > limit) throw new IllegalArgumentException("Beauty asset too large");
                 output.write(buffer, 0, count);
             }
-            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+            return output.toByteArray();
         }
     }
 }

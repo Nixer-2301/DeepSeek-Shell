@@ -1,6 +1,7 @@
+param([string]$BuildDir)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
-$build=Join-Path $root 'stable-module-build'
+$build=if($BuildDir){$BuildDir}else{Join-Path $root 'stable-module-build'}
 $json=Join-Path $build 'test-deps\json-20240303.jar'
 if(-not(Test-Path -LiteralPath $json)){
     New-Item -ItemType Directory -Force (Split-Path -Parent $json)|Out-Null

@@ -20,15 +20,30 @@ function fixture({auto=false,bad=false,commitError=false}={}){
  return Object.assign(a,{requests,operations,profile,profiles,changed(){revision++;},get compactions(){return compactions;}});
 }
 async function main(){
+ const disabled=fixture();disabled.config.memoryEnabled=false;disabled.host.memoryEnabled=false;disabled.config.promptEnabled=true;
+ await disabled.send('记忆关闭的普通消息');
+ assert.equal(disabled.operations.length,0);
+ assert.equal(disabled.requests.length,1);
+ assert(!disabled.requests[0].messages.some(m=>m.content.includes('当前对话的记忆资料')));
+ assert.equal(disabled.window.__shellArmContextCompact(),false);
+ const officialDisabled=environment(true);
+ officialDisabled.config.promptEnabled=true;officialDisabled.config.memoryEnabled=false;
+ officialDisabled.window.ShellConversationMemory={register:()=>assert.fail('disabled website memory')};
+ officialDisabled.window.__shellMemorySnapshot=()=>assert.fail('disabled website memory');
+ await officialDisabled.send('官网关闭记忆后发送预设');
+ assert.deepEqual(officialDisabled.uploads.map(file=>file.file_name),P.seedFilenames.slice(0,2));
  const a=fixture();a.config.promptEnabled=true;await a.send('写作开始');
- const memoryFiles=()=>a.uploads.filter(x=>x.file_name==='记忆.txt');assert.equal(memoryFiles().length,1);assert(memoryFiles()[0].content.includes('LOCAL api|'+a.s.id));assert(!a.uploads.some(x=>x.content.includes('GLOBAL MUST NOT LEAK')));
- await a.send('继续',a.saved.sessions[a.s.id].current_message_id);assert.equal(memoryFiles().length,1,'unchanged snapshot is not reuploaded');a.changed();await a.send('修改后继续',a.saved.sessions[a.s.id].current_message_id);assert.equal(memoryFiles().length,2);assert(!a.requests.some(x=>x.id.startsWith('compact-')),'no consent means no organizer model call');
+ const memory=()=>a.requests.at(-1).messages.find(x=>x.role==='system'&&x.content.includes('当前对话的记忆资料'));
+ assert(memory().content.includes('LOCAL api|'+a.s.id));assert(!JSON.stringify(a.requests).includes('GLOBAL MUST NOT LEAK'));
+ await a.send('继续',a.saved.sessions[a.s.id].current_message_id);assert(memory().content.includes('LOCAL api|'+a.s.id));
+ a.changed();await a.send('修改后继续',a.saved.sessions[a.s.id].current_message_id);assert(memory());assert.equal(a.uploads.length,0);
+ assert(!a.requests.some(x=>x.id.startsWith('compact-')),'no consent means no organizer model call');
  const tool=P.ToolProtocol.parse('<tool_use>\n{"tool":"memory_summary","arguments":{}}\n</tool_use>');assert.equal(tool.calls[0].function.name,'memory_summary');const r=a.window.ShellToolsAgent.record(a.s.id,999,'',tool.calls);await a.window.ShellToolsAgent.execute(r,'api|'+a.s.id,null,async()=>{});assert.equal(r.results[0].ok,true);assert.equal(r.results[0].result.relations[0].from,'甲');
  for(const options of [{auto:true},{auto:true,bad:true},{auto:true,commitError:true}]){
   const b=fixture(options);for(let i=0;i<5;i++)await b.send('第'+i+'节 '+('写作设定正文。'.repeat(1900)),b.saved.sessions[b.s.id].current_message_id);
   assert(b.requests.some(x=>x.id.startsWith('compact-')),'consented long conversation invokes organizer');const record=b.saved.contextCompactions[b.s.id];
   if(options.bad||options.commitError){assert(!record,'failed parse/commit never advances compaction boundary');assert(b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages.some(x=>x.content.includes('第0节')),'old source survives organizer failure');}
-  else {assert(record&&record.workspaceManaged);assert.equal(record.summary,'作品摘要：甲负责乙');assert(b.uploads.some(x=>x.file_name==='记忆.txt'&&x.content.includes('作品摘要')));const results=b.saved.sessions[b.s.id].messages.flatMap(x=>x.shell_tools?.results||[]);assert(results.some(x=>x.name==='memory_organize'&&x.ok));assert(b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages.some(x=>x.role==='system'&&x.content.includes('Earlier conversation summary')));}
+  else {assert(record&&record.workspaceManaged);assert.equal(record.summary,'作品摘要：甲负责乙');const results=b.saved.sessions[b.s.id].messages.flatMap(x=>x.shell_tools?.results||[]);assert(results.some(x=>x.name==='memory_organize'&&x.ok));const messages=b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages;assert(messages.some(x=>x.role==='system'&&x.content.includes('Earlier conversation summary')));assert(messages.some(x=>x.role==='system'&&x.content.includes('当前对话的记忆资料')&&x.content.includes('作品摘要')));}
  }
  const cancelled=fixture();for(let i=0;i<4;i++)await cancelled.send('旧原文 '+('正文'.repeat(6000)),cancelled.saved.sessions[cancelled.s.id].current_message_id);cancelled.profile.auto=true;
  const previousStream=cancelled.host.stream;let organizing=false;cancelled.host.stream=(id,messages,callback)=>{if(id.startsWith('compact-')){organizing=true;return;}previousStream(id,messages,callback);};

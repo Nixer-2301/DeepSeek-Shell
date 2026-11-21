@@ -1,257 +1,394 @@
 const assert=require('node:assert/strict');
+const fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const {environment}=require('./prompt-turn-runtime.test');
 const P=require('../stable-src-1.1.9/assets/protocol');
-
 class Node extends EventTarget {
-  constructor(tag){super();this.tag=tag;this.style={};this.children=[];this.open=false;this.value='';this.textContent='';}
+  constructor(tag){super();this.tag=tag;this.style={};this.children=[];this.textContent='';this.attrs=new Set();this.isConnected=true;}
   append(...nodes){for(const n of nodes){n.parent=this;this.children.push(n);}}
-  setAttribute(){}
-  replaceChildren(){this.children=[];}
-  remove(){if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}
-  showModal(){this.open=true;}
-  close(){this.open=false;this.dispatchEvent(new Event('close'));}
-  find(text){if((this.textContent||this.placeholder)===text)return this;for(const n of this.children){const f=n.find(text);if(f)return f;}}
+  setAttribute(name,value){this.attrs.add(name);this.values||={};this.values[name]=value;}
+  getAttribute(name){return this.attrs.has(name)?this.values[name]:null;}
+  toggleAttribute(name,on){if(on)this.setAttribute(name,'');else this.removeAttribute(name);}
+  before(node){this.parent?.append(node);}
+  replaceChildren(...nodes){this.children=[];this.append(...nodes);}
+  removeAttribute(name){this.attrs.delete(name);}
+  remove(){this.isConnected=false;if(this.parent)this.parent.children=this.parent.children.filter(n=>n!==this);}
+  find(text){if(this.textContent===text)return this;for(const node of this.children){const match=node.find(text);if(match)return match;}}
 }
-const tick=()=>new Promise(resolve=>setTimeout(resolve,35));
+const tick=ms=>new Promise(resolve=>setTimeout(resolve,ms));
+async function waitFor(check,message){
+  const until=Date.now()+2000;
+  while(!check()&&Date.now()<until)await tick(25);
+  assert(check(),message);
+}
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 const sse=(...frames)=>new Response(frames.join(''),{headers:{'Content-Type':'text/event-stream'}});
-const offerLabel='用当前配置的 API 继续聊天', restoreLabel='额度恢复后带回官网';
+const offerLabel='用当前配置的 API 继续聊天',restoreLabel='回到官网账号';
 const quotaNotice='服务器繁忙，使用额度已达上限，将于明天 01:00 恢复';
-const homeNotice='服务器繁忙，使用额度已达上限，将于 2026 年 11 月 21 日 01:00 恢\n复';
+const key='fixture-account|fixture',at=Date.parse('2026-11-20T17:00:00Z');
+const headers={authorization:'fixture-only'};
+const api='https://chat.deepseek.com/api/v0/';
+const historyRequest=()=>new Request(api+'chat/history_messages?chat_session_id=fixture',{headers});
+const post=(session,parent,prompt,files=[])=>new Request(api+'chat/completion',{method:'POST',headers,body:JSON.stringify({chat_session_id:session,parent_message_id:parent,prompt,ref_file_ids:files})});
+const user=(id,parent,content,files=[])=>({message_id:id,parent_id:parent,role:'USER',status:'FINISHED',ref_file_ids:files,fragments:[P.fragment('REQUEST',content)]});
+const assistant=(id,parent,fragments)=>({message_id:id,parent_id:parent,role:'ASSISTANT',status:'FINISHED',fragments});
+function ui(env){
+  const {context}=env;const timers=[],body=new Node('body');
+  Object.assign(context.document,{body,documentElement:new Node('html'),querySelectorAll:()=>[],createTextNode:text=>Object.assign(new Node('#text'),{textContent:text}),
+    createElement:tag=>{assert.notEqual(tag,'dialog');assert.notEqual(tag,'textarea');return new Node(tag);}});
+  context.setTimeout=(fn,ms)=>{
+    if(ms===1000||ms===5000){timers.push(fn);return 0;}
+    const timer=setTimeout(fn,ms);timer.unref();return timer;
+  };
+  return {body,timers};
+}
 (async()=>{
-  const history=[
-    {message_id:1,parent_id:null,role:'USER',status:'FINISHED',fragments:[P.fragment('REQUEST','source question'),{type:'FILE',files:[]}]},
-    {message_id:2,parent_id:1,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments('source answer','private reasoning')}
-  ];
-  let officialRequests=0;
-  let releaseQuota;
-  const quotaResponse=new Promise(resolve=>{releaseQuota=resolve;});
-  const returned=[];
-  const a=environment(true,{fetch:async(input,init)=>{
-    const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init);
-    const path=new URL(req.url).pathname;
-    if(path==='/api/v0/chat/history_messages')return json(P.envelope({chat_session:{id:'fixture',current_message_id:history.at(-1).message_id},chat_messages:history}));
-    if(path!=='/api/v0/chat/completion')return null;
-    if(++officialRequests===1)return json({message:'too many concurrent connections'},429);
-    if(officialRequests===2)return json({},402);
-    if(officialRequests===3)return quotaResponse;
-    if(officialRequests===4)return sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}}}),P.frame('close',{}));
-    const body=await req.json();returned.push(body);
+  let now=at-7200000,websiteCalls=0,apiContext,written,returnCalls=0;
+  const history=[user(1,null,'source question',['known','image']),assistant(2,1,P.fragments('source answer','private reasoning'))];
+  const fixture=()=>environment(true,{fetch:async(input,init)=>{
+    const request=input instanceof Request?input:new Request(new URL(input,api),init);
+    if(new URL(request.url).pathname.endsWith('/history_messages'))
+      return json(P.envelope({chat_session:{id:'fixture',current_message_id:history.at(-1).message_id},chat_messages:history}));
+    if(!new URL(request.url).pathname.endsWith('/completion'))return null;
+    const body=await request.json();websiteCalls++;
+    if(websiteCalls===1)return json({message:'too many concurrent connections'},429);
+    if(websiteCalls===2)return sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}}}),P.frame('close',{}));
+    if(body.prompt==='back on website'){
+      assert.equal(body.parent_message_id,history.at(-1).message_id);
+      return sse(P.frame('close',{}));
+    }
+    returnCalls++;
+    if(returnCalls===1)return json({error:{code:'quota_exhausted'}},429);
     const id=history.at(-1).message_id+1;
-    history.push({message_id:id,parent_id:body.parent_message_id,role:'USER',status:'FINISHED',ref_file_ids:body.ref_file_ids,fragments:[P.fragment('REQUEST',body.prompt)]});
-    if(returned.length===1)history.push({message_id:id+1,parent_id:id,role:'ASSISTANT',status:'FINISHED',fragments:[P.fragment('PARTIAL_FILE_READ','阅读限制'),P.fragment('RESPONSE','不完整')]});
-    else history.push({message_id:id+1,parent_id:id,role:'ASSISTANT',status:'FINISHED',fragments:P.fragments('恢复确认')});
-    return new Response(P.frame('close',{}),{headers:{'Content-Type':'text/event-stream'}});
+    history.push(user(id,body.parent_message_id,body.prompt,body.ref_file_ids),
+      assistant(id+1,id,returnCalls===2?[P.fragment('PARTIAL_FILE_READ','阅读限制')]:P.fragments('恢复确认')));
+    return sse(P.frame('close',{}));
   }});
-  a.context.document.body=new Node('body');
-  a.context.document.documentElement={hasAttribute:()=>false};
-  a.context.document.createElement=tag=>new Node(tag);
-  a.context.matchMedia=()=>({matches:false});
-  a.context.setTimeout=(fn,ms)=>{const timer=setTimeout(fn,ms);timer.unref();return timer;};
-  let authorized;
-  const statusEvents=[];
-  a.host.officialAccountObservation=event=>statusEvents.push(event);
-  a.host.continuationConsent=async messages=>{authorized=JSON.parse(JSON.stringify(messages));return 'official-cont-test';};
-  await a.window.fetch(new Request('https://chat.deepseek.com/api/v0/users/current',{headers:{authorization:'fixture-only'}}));
-  await a.send('too fast',2);await tick();
-  assert(!a.context.document.body.find(offerLabel));
-  await a.send('not an explicit quota',2);await tick();
-  assert(!a.context.document.body.find(offerLabel));
-  assert.deepEqual(statusEvents,[]);
-  assert.equal(a.window.__shellOfficialBusy(),false);
-  const attach=async(name,text)=>{
-    const form=new FormData();form.append('file',new a.context.File([text],name,{type:'text/plain'}));
-    const response=await a.window.fetch('https://chat.deepseek.com/api/v0/file/upload_file',{method:'POST',body:form});
-    return (await response.json()).data.biz_data.id;
+  const a=fixture(),{body,timers}=ui(a);
+  a.context.Date=class extends Date{static now(){return now;}};
+  a.config.data.continuationFiles={'fixture-account':{known:{name:'history.txt',text:'context attachment'}}};
+  a.host.continuationCheck=async session=>{assert.equal(session,key);return 'approval';};
+  a.host.continuationConsent=async(messages,session,approval)=>{
+    assert.equal(session,key);assert.equal(approval,'approval');apiContext=P.copy(messages);return 'official-cont-test';
   };
-  const historicalFile=await attach('history.txt','context attachment');
-  history[0].fragments[1].files=[{id:historicalFile}];
-  const pendingFile=await attach('draft.txt','pending attachment');
-  const pending=a.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/completion',{method:'POST',headers:{authorization:'fixture-only'},body:JSON.stringify({chat_session_id:'fixture',parent_message_id:2,prompt:'local question',ref_file_ids:[pendingFile]})})).then(response=>response.text());
-  await tick();assert.equal(a.window.__shellOfficialBusy(),true);
-  history.push({message_id:3,parent_id:2,role:'USER',status:'FINISHED',ref_file_ids:[pendingFile],fragments:[P.fragment('REQUEST','local question')]});
-  releaseQuota(sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}}}),P.frame('close',{})));
-  await pending;await tick();
-  const offer=a.context.document.body.find(offerLabel);
-  assert(offer);
-  assert.deepEqual(statusEvents,['quota']);
-  assert.equal(a.window.__shellOfficialBusy(),false);
-  offer.onclick();await tick();
-  assert.equal(a.context.document.body.find('输入消息').value,'local question');
-  assert.equal(a.calls.length,0);
-  await a.context.document.body.find('发送至 API').onclick();
-  assert.deepEqual(authorized,[
-    {role:'user',content:'source question'},{role:'assistant',content:'source answer'},
-    {role:'user',content:'[附件 history.txt]\ncontext attachment'},
-    {role:'user',content:'[附件 draft.txt]\npending attachment'},
-    {role:'user',content:'local question'}
+  a.host.continuationArchive=async data=>{written=P.copy(data);};
+  await a.window.fetch(new Request(api+'users/current',{headers}));
+  await a.send('ordinary 429',2);await tick(40);
+  assert(!body.find(offerLabel));
+  await a.send('quota',2);await tick(40);
+  assert(body.find(offerLabel));
+  const quotaCard=Object.assign(new Node('div'),{textContent:quotaNotice,getClientRects:()=>[{}],closest:()=>null});
+  const footer=Object.assign(new Node('span'),{textContent:'内容由 AI 生成，请注意甄别',childElementCount:0,closest:()=>null});
+  a.context.document.querySelectorAll=()=>[footer];
+  a.context.document.createTreeWalker=()=>{let first=true;return {nextNode(){if(!first)return null;first=false;return {nodeValue:quotaNotice,parentElement:quotaCard};}};};
+  await body.find(offerLabel).onclick();
+  assert(!body.find(offerLabel));assert.equal(websiteCalls,2);assert.equal(a.calls.length,0);
+  assert(a.notices.includes('API已接管当次对话'));
+  assert.deepEqual(footer.children.map(n=>[n.tag,n.textContent]),[['#text',' · 已被API接管']]);
+  await waitFor(()=>quotaCard.attrs.has('data-shell-quota-hidden'),'the quota card fades out after takeover');
+  const send=async request=>(await a.window.fetch(request)).text();
+  const wire=await send(post('fixture',2,'original composer',['image-new']));
+  assert(wire.includes('fixture answer'));assert(wire.includes('event: ready'));assert.equal(websiteCalls,2);
+  assert(apiContext.some(m=>m.role==='system'&&m.content.includes('fixture commands')));
+  assert.deepEqual(apiContext.filter(m=>m.role!=='system'),[
+    {role:'user',content:'source question\n\n[附件 history.txt]\ncontext attachment\n\n[附件 image]\n[当前 API 无法读取此附件：image]'},
+    {role:'assistant',content:'source answer'},
+    {role:'user',content:'original composer\n\n[附件 image-new]\n[当前 API 无法读取此附件：image-new]'}
   ]);
-  assert.equal(a.calls.length,1);
-  assert.equal(a.saved.continuations['fixture-account|fixture'].messages[1].content,'fixture answer');
-  await a.context.document.body.find(restoreLabel).onclick();await tick();
-  assert(a.context.document.body.find('确认发送本段'));
-  assert.equal(officialRequests,3,'opening the preview must never send');
-  assert(!JSON.stringify(a.saved.continuations).includes('private reasoning'));
-  await a.context.document.body.find('确认发送本段').onclick();
-  const blocked=a.saved.continuations['fixture-account|fixture'];
-  assert.equal(blocked.offset,0);
-  assert.equal(blocked.delivery.attempted,false);
-  assert.equal(returned.length,0);
-  assert(a.context.document.body.find('官网额度仍未恢复。本段已保留，请等额度恢复后再发送。'));
-  await a.context.document.body.find(restoreLabel).onclick();
-  await a.context.document.body.find('确认发送本段').onclick();
-  assert.equal(a.saved.continuations['fixture-account|fixture'].offset,0);
-  assert.equal(a.saved.continuations['fixture-account|fixture'].limit,30000);
-  assert.equal(returned.length,1);
-  await a.context.document.body.find(restoreLabel).onclick();
-  await a.context.document.body.find('确认发送本段').onclick();
-  assert(a.saved.continuations['fixture-account|fixture'].offset>0);
-  assert.equal(returned.length,2);
-  assert.equal(returned[0].chat_session_id,'fixture');
+  assert.equal(written.conversations[key].messages.length,2);
+  assert(!JSON.stringify(written).includes('approval'));
+  const rows=a.saved.continuations[key].rows;
+  const reload=fixture();ui(reload);reload.config.data=P.copy(a.saved);
+  reload.host.continuationConsent=()=>assert.fail('History must not call the API');
+  const projected=(await (await reload.window.fetch(historyRequest())).json()).data.biz_data;
+  assert.equal(projected.chat_session.current_message_id,rows[1].message_id);
+  assert.equal(P.messageText(projected.chat_messages.at(-1)),'fixture answer');
+  const xhr=new a.window.XMLHttpRequest();
+  xhr.open('POST',api+'chat/completion');xhr.setRequestHeader('authorization',headers.authorization);
+  const next=new Promise((resolve,reject)=>{xhr.onload=()=>resolve(xhr.responseText);xhr.onerror=()=>reject(new Error('XHR failed'));});
+  xhr.send(JSON.stringify({chat_session_id:'fixture',parent_message_id:rows[1].message_id,prompt:'second turn',ref_file_ids:[]}));
+  assert((await next).includes('fixture answer'));
+  assert.equal(apiContext.at(-2).content,'fixture answer');
+  assert.equal(apiContext.at(-1).content,'second turn');
+  assert.equal(websiteCalls,2);
+  assert(!body.find(restoreLabel));now=at+1000;timers.shift()();
+  assert(body.find(restoreLabel));assert.equal(websiteCalls,2,'the timer does not send');
+  await body.find(restoreLabel).onclick();
+  assert.equal(a.saved.continuations[key].inline,true);
+  assert.equal(a.saved.continuations[key].offset,0);
+  assert(a.notices.some(text=>/额度仍未恢复/.test(text)));
+  await body.find(restoreLabel).onclick();
+  assert.equal(returnCalls,3,'the reading limit gets a smaller retry');
+  assert.equal(a.saved.continuations[key].inline,false);
+  assert.equal(footer.children.length,0);
+  assert.equal(a.saved.continuations[key].limit,30000);
   const uploaded=a.uploads.at(-1).content;
-  assert(uploaded.includes('local question')&&uploaded.includes('fixture answer'));
-  assert(!uploaded.includes('source question')&&!uploaded.includes('source answer'));
-  assert(!uploaded.includes('context attachment')&&uploaded.includes('pending attachment'));
-  const remembered=a.saved.continuations['fixture-account|fixture'];
-  assert.equal(remembered.messages.length,2);
-  assert.deepEqual(Array.from(remembered.messages[0].files,f=>f.name),['draft.txt']);
-  const b=environment(true,{fetch:async input=>{
-    const url=new URL(input instanceof Request?input.url:input,'https://chat.deepseek.com');
-    if(url.pathname==='/api/v0/chat/completion')return json({error:{code:'quota_exceeded'}},429);
-  }});
-  b.context.document.body=new Node('body');
-  b.context.document.createElement=tag=>new Node(tag);
-  b.context.setTimeout=a.context.setTimeout;
-  b.host.continuationConsent=()=>assert.fail('Displaying the button must never send');
-  await b.send('quota JSON',2);await tick();
-  assert(b.context.document.body.find(offerLabel));
-  const reloaded=environment(true,{fetch:async input=>{
-    const url=new URL(input instanceof Request?input.url:input,'https://chat.deepseek.com');
-    if(url.pathname==='/api/v0/chat/history_messages')return json(P.envelope({chat_session:{id:'fixture',current_message_id:4},chat_messages:[
-      ...history.slice(0,3),{message_id:4,parent_id:3,role:'ASSISTANT',status:'FINISHED',fragments:[P.fragment('TEMPLATE_RESPONSE',quotaNotice)]}
-    ]}));
-  }});
-  reloaded.context.document.body=new Node('body');
-  reloaded.context.document.createElement=tag=>new Node(tag);
-  reloaded.context.setTimeout=a.context.setTimeout;
-  reloaded.host.continuationConsent=()=>assert.fail('Reload must not send');
-  await reloaded.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}}));
-  await tick();
-  assert(reloaded.context.document.body.find(offerLabel),'saved template notice restores the button without a new send');
+  assert(uploaded.includes('original composer')&&uploaded.includes('second turn')&&uploaded.includes('fixture answer'));
+  assert(!uploaded.includes('source question')&&!uploaded.includes('context attachment'));
+  const after=(await (await a.window.fetch(historyRequest())).json()).data.biz_data;
+  assert.equal(after.chat_messages.length,6);
+  assert.equal(after.chat_session.current_message_id,after.chat_messages.at(-1).message_id);
+  await send(post('fixture',after.chat_session.current_message_id,'back on website'));
+  assert.equal(websiteCalls,6);
+  assert.equal(a.calls.length,2);
 
-  const key='fixture-account|fixture',at=Date.parse('2026-11-20T17:00:00Z');
-  let now=at-1000,created=0,probeSent=0,probeMarker;
-  const probeTimers=[];
-  const c=environment(true,{fetch:async(input,init)=>{
-    const req=input instanceof Request?input:new Request(new URL(input,'https://chat.deepseek.com'),init);
-    const path=new URL(req.url).pathname;
-    if(path==='/api/v0/chat_session/create'){created++;return json(P.envelope({chat_session:{id:'probe-only'}}));}
-    if(path==='/api/v0/file/upload_file'){
-      const form=await req.formData(),file=form.get('file');
-      assert.equal(file.name,'Shell-额度探活.txt');probeMarker=await file.text();
-      return json(P.envelope({id:'test-file'}));
-    }
-    if(path==='/api/v0/file/fetch_files')return json(P.envelope({files:[{id:'test-file',status:'SUCCESS'}]}));
-    if(path==='/api/v0/chat/completion'){
-      const body=await req.json();
-      assert.equal(body.chat_session_id,'probe-only');
-      assert.deepEqual(body.ref_file_ids,['test-file']);
-      assert(!JSON.stringify(body).includes('unpublished text'));
-      probeSent++;
-      return sse(P.frame('delta',{v:{response:{status:'FINISHED',fragments:P.fragments(probeMarker)}}}),P.frame('close',{}));
-    }
-  }});
-  c.config.data.continuations={[key]:{base:[],messages:[{role:'user',content:'unpublished text'},{role:'assistant',content:'API answer'}],offset:0}};
-  c.config.data.continuationQuota={[key]:{at}};
-  c.context.Date=class extends Date{static now(){return now;}};
-  c.context.document.body=new Node('body');
-  c.context.document.documentElement={hasAttribute:()=>false};
-  c.context.document.createElement=tag=>new Node(tag);
-  c.context.matchMedia=()=>({matches:false});
-  c.context.setTimeout=(fn,ms)=>{
-    if(ms===1000||ms===5000){probeTimers.push(fn);return 0;}
-    return a.context.setTimeout(fn,ms);
-  };
-  c.host.continuationConsent=()=>assert.fail('No API or disclosure from the probe');
-  await c.window.fetch(new Request('https://chat.deepseek.com/api/v0/chat/history_messages?chat_session_id=fixture',{headers:{authorization:'fixture-only'}}));
-  await tick();
-  await c.context.document.body.find('查看 API 续聊').onclick();
-  await c.context.document.body.find('开启自动探活（会新建测试对话）').onclick();
-  assert.equal(created,0,'opt-in does not probe before recovery time');
-  now=at+1000;
-  c.context.document.hidden=true;
-  probeTimers.shift()();
-  assert.equal(created,0,'hidden page must not send');
-  c.context.document.hidden=false;
-  probeTimers.shift()();
-  await tick();
-  assert.equal(created,1);assert.equal(probeSent,1);
-  assert(c.saved.quotaProbeByAccount['fixture-account'].verified);
-  assert(c.context.document.body.find('继续用 API'));
-  await c.context.document.body.find('回到官网').onclick();
-  assert(c.context.document.body.find('确认发送本段'));
-  assert.equal(probeSent,1,'asking to return only opens a preview');
-  assert.equal(c.saved.continuations[key].offset,0);
-  probeTimers.shift()();
-  await tick();
-  assert.equal(created,1,'at most one probe per account and reset window');
-
-  assert.equal(P.quotaResetAt(quotaNotice,at-7200000),at);
-  assert.equal(P.quotaResetAt('quota_exhausted',at-1000),at);
-  assert.equal(P.quotaResetAt('服务器繁忙，使用额度已达上限，将于11月21日 02:30恢复',at-7200000),at+5400000);
-
-  const home=environment(true);
-  home.context.location.pathname='/';
+  const home=environment(true);home.context.location.pathname='/';
   home.context.Date=class extends Date{static now(){return at-7200000;}};
-  home.context.document.body=new Node('body');
-  home.context.document.documentElement={hasAttribute:()=>false};
-  home.context.document.createElement=tag=>new Node(tag);
-  home.context.matchMedia=()=>({matches:false});
-  home.context.setTimeout=a.context.setTimeout;
-  let onMutation;
-  home.context.MutationObserver=class {constructor(callback){onMutation=callback;}observe(){}disconnect(){}};
-  const banner=new Node('div');
-  banner.textContent=homeNotice;
-  banner.getClientRects=()=>[{}];
+  const {body:homeBody}=ui(home);
   let inMessage=true;
-  banner.closest=()=>inMessage?banner:null;
-  const textNode={nodeValue:'额度已达上限，',parentElement:{getClientRects:()=>[{}],closest:()=>inMessage?banner:null,textContent:'额度已达上限，',parentElement:banner}};
+  const banner={textContent:'服务器繁忙，使用度已达上限，将于 2026 年 11 月 21 日 01:00 恢\n复',getClientRects:()=>[{}]};
+  const textNode={nodeValue:'额度已达上限',parentElement:{getClientRects:()=>[{}],closest:()=>inMessage?banner:null,textContent:'额度已达上限',parentElement:banner}};
+  let mutate;
+  home.context.MutationObserver=class {constructor(callback){mutate=callback;}observe(){}};
   home.context.document.createTreeWalker=()=>{let first=true;return {nextNode(){if(!first)return null;first=false;return textNode;}};};
-  let homeGrant;
-  home.host.continuationConsent=async messages=>{homeGrant=P.copy(messages);return 'official-cont-home';};
-  await home.window.fetch(new Request('https://chat.deepseek.com/api/v0/users/current',{headers:{authorization:'fixture-only'}}));
-  await new Promise(resolve=>setTimeout(resolve,120));
-  assert(!home.context.document.body.find(offerLabel),'a quotation in a message is not an official banner');
-  inMessage=false;
-  onMutation([{type:'characterData',target:textNode}]);
-  await new Promise(resolve=>setTimeout(resolve,120));
-  const homeOffer=home.context.document.body.find(offerLabel);
-  assert(homeOffer,'a visible quota card on the home page works without a completion request or session ID');
-  await homeOffer.onclick();
-  assert.equal(home.saved.continuationQuota['fixture-account|'].at,at);
-  home.context.document.body.find('输入消息').value='standalone API question';
-  await home.context.document.body.find('发送至 API').onclick();
-  assert.deepEqual(homeGrant,[{role:'user',content:'standalone API question'}]);
-  assert.equal(home.calls.length,1,'only the configured API is called on the home path');
-  assert(!home.context.document.body.find(restoreLabel),'no return target is invented on the home page');
-
-  const existing=environment(true,{fetch:async input=>{
-    const url=new URL(input instanceof Request?input.url:input,'https://chat.deepseek.com');
-    if(url.pathname==='/api/v0/chat/history_messages')return json(P.envelope({chat_session:{id:'fixture',current_message_id:2},chat_messages:history.slice(0,2)}));
+  home.host.continuationConsent=()=>assert.fail('Showing a banner never sends to the API');
+  await home.window.fetch(new Request(api+'users/current',{headers}));await tick(120);
+  assert(!homeBody.find(offerLabel));
+  inMessage=false;mutate([{type:'characterData',target:textNode}]);
+  await waitFor(()=>home.saved.continuationQuota?.['fixture-account|'],'quota timestamp is persisted from the visible banner');
+  assert(homeBody.find(offerLabel));assert.equal(home.saved.continuationQuota['fixture-account|'].at,at);
+  let generated=0,homeScope,approvalClicks=0,requestCount=0,activeApproval;
+  const fresh=environment(true,{fetch:async(input,init)=>{
+    const req=input instanceof Request?input:new Request(new URL(input,api),init);
+    const path=new URL(req.url).pathname;
+    if(path.endsWith('/chat_session/create'))return json(P.envelope({chat_session:{id:'new-empty'}}));
+    if(path.endsWith('/chat/completion')){generated++;throw Error('API-authorized new chat must skip website completion');}
   }});
-  Object.assign(existing.context.document,{body:new Node('body'),documentElement:{hasAttribute:()=>false},createElement:tag=>new Node(tag),createTreeWalker:home.context.document.createTreeWalker});
-  existing.context.Date=home.context.Date;
-  existing.context.matchMedia=home.context.matchMedia;
-  existing.context.setTimeout=a.context.setTimeout;
-  let existingGrant;
-  existing.host.continuationConsent=async messages=>{existingGrant=P.copy(messages);return 'official-cont-existing';};
-  await existing.window.fetch(new Request('https://chat.deepseek.com/api/v0/users/current',{headers:{authorization:'fixture-only'}}));
-  await new Promise(resolve=>setTimeout(resolve,120));
-  await existing.context.document.body.find(offerLabel).onclick();
-  existing.context.document.body.find('输入消息').value='follow-up';
-  await existing.context.document.body.find('发送至 API').onclick();
-  assert.deepEqual(existingGrant,[{role:'user',content:'source question'},{role:'assistant',content:'source answer'},{role:'user',content:'follow-up'}]);
-  assert(existing.context.document.body.find(restoreLabel));
-  assert.equal(P.quotaResetAt('服务器繁忙，使用额度已达上限，将于 2026 年 11 月 21 日 02:30 恢\n复',at-7200000,false),at+5400000);
-  console.log('official local continuation: home and existing banners, quota template, consent, recovery probe and verified delta-only return passed');
+  fresh.context.location.pathname='/';fresh.context.Date=home.context.Date;
+  fresh.config.data.continuationQuota={[key]:{at}};
+  const {body:freshBody}=ui(fresh);
+  fresh.config.memoryEnabled=false;
+  fresh.window.ShellConversationMemory={register:()=>assert.fail('memory is disabled')};
+  fresh.window.__shellMemorySnapshot=()=>assert.fail('memory is disabled');
+  fresh.host.continuationCheck=async key=>{
+    assert.equal(key,approvalClicks?'fixture-account|new-empty':'fixture-account|');
+    return activeApproval='home-approval-'+(++approvalClicks);
+  };
+  fresh.host.continuationConsent=async(messages,conversation,approval,approvalKey)=>{
+    assert.equal(conversation,'fixture-account|new-empty');
+    if(approval!==activeApproval)throw Error('当前会话的 API 连接已经改变');
+    assert.equal(approvalKey,requestCount++?'fixture-account|new-empty':'fixture-account|');
+    homeScope=messages.at(-1).content;return 'official-cont-home';
+  };
+  await fresh.window.fetch(new Request(api+'users/current',{headers}));
+  await waitFor(()=>freshBody.find(offerLabel),'the blank home shows the account takeover button');
+  assert(freshBody.find(offerLabel),'a blank home inherits the account quota before creating a chat');
+  assert.equal(fresh.calls.length,0);
+  await freshBody.find(offerLabel).onclick();
+  await fresh.window.fetch(new Request(api+'chat_session/create',{method:'POST',headers,body:'{}'}));
+  await tick(120);
+  assert(!freshBody.find(offerLabel),'the takeover offer stays removed until the new route arrives');
+  assert.equal(approvalClicks,1,'the new route transition never reauthorizes the blank page');
+  fresh.context.location.pathname='/a/chat/s/new-empty';
+  const first=await (await fresh.window.fetch(post('new-empty',null,'new chat through API'))).text();
+  assert(first.includes('fixture answer'));assert.equal(homeScope,'new chat through API');assert.equal(generated,0);
+  assert(fresh.saved.continuations['fixture-account|new-empty'].inline);
+  const newKey='fixture-account|new-empty',original=fresh.saved.continuations[newKey].rows.at(-1);
+  const retryRequest=()=>new Request(api+'chat/regenerate',{method:'POST',headers,
+    body:JSON.stringify({chat_session_id:'new-empty',child_message_id:original.message_id})});
+  activeApproval='connection changed';
+  const stale=await (await fresh.window.fetch(retryRequest())).text();
+  assert(stale.includes('当前会话的 API 连接已经改变')&&!stale.includes('event: ready'));
+  assert(freshBody.find('重新启用 API 接管'),'a persisted stale authorization can be renewed in place');
+  await freshBody.find('重新启用 API 接管').onclick();
+  const retried=await (await fresh.window.fetch(retryRequest())).text();
+  assert(retried.includes('fixture answer'));assert.equal(homeScope,'new chat through API');
+  const replay=fresh.saved.continuations[newKey];
+  assert.deepEqual(replay.rows.map(row=>row.role),['USER','ASSISTANT','ASSISTANT']);
+  assert.equal(replay.rows.at(-1).parent_id,original.parent_id);
+  assert.equal(replay.messages.length,2,'retry does not duplicate the API handback transcript');
+  assert.equal(generated,0);
+
+  let toolReads=0;const toolCalls=[],authorizations=new Map();
+  fresh.window.ShellSkills={prompt:async()=>'fixture commands',list:async()=>JSON.stringify([{id:'sample',name:'Sample'}]),
+    read:async id=>{assert.equal(id,'sample');toolReads++;return JSON.stringify({ok:true,content:'本机 Skill 内容'});}};
+  fresh.host.memoryEnabled=false;
+  fresh.host.continuationConsent=async(messages,conversation,approval,approvalKey)=>{
+    assert.equal(conversation,newKey);assert.equal(approval,activeApproval);assert.equal(approvalKey,newKey);
+    assert(messages.every(row=>typeof row.content==='string'));
+    assert.equal(messages.at(-1).role,'user');
+    const token='official-cont-'+authorizations.size;authorizations.set(token,JSON.stringify(messages));return token;
+  };
+  fresh.host.stream=(id,messages,cb)=>{
+    assert.equal(JSON.stringify(messages),authorizations.get(id),'every API round uses its exact authorized request');
+    assert(!toolCalls.includes(id),'no stream reuses a one-time grant');toolCalls.push(id);
+    const content=toolCalls.length===1?'<tool_step>读取已安装的 Skill</tool_step><tool_use>[skill:list]</tool_use>'
+      :toolCalls.length===2?'<tool_use>[skill:read:{"id":"sample"}]</tool_use>':'<final_answer>已使用本机 Skill 完成回答。</final_answer>';
+    if(toolCalls.length===2)assert(messages.at(-1).content.includes('Sample'));
+    if(toolCalls.length===3)assert(messages.at(-1).content.includes('本机 Skill 内容'));
+    queueMicrotask(()=>{cb({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\n'});cb({type:'end'});});
+  };
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),fresh.context);
+  const toolWire=await (await fresh.window.fetch(post('new-empty',replay.rows.at(-1).message_id,'读取并使用 Skill'))).text();
+  assert(toolWire.includes('已使用本机 Skill 完成回答。')&&!toolWire.includes('<tool_use>'));
+  assert.equal(toolCalls.length,3);assert.equal(toolReads,1);assert.equal(generated,0);
+  assert.equal(fresh.saved.continuations[newKey].rows.at(-1).shell_tools.phase,'done');
+
+  let websiteUploads=0,clock=0;
+  const attachments=environment(true,{fetch:async input=>{
+    if(String(input.url||input).endsWith('/upload_file')){
+      websiteUploads++;return json(P.envelope({id:'website-upload'}));
+    }
+  }});
+  const {body:attachmentBody}=ui(attachments),events=new Map();
+  const box={before:strip=>attachmentBody.append(strip)};
+  const editor={value:'阅读文件和图片',parentElement:{parentElement:box}};
+  const fileInput={value:'selected',files:[new File(['text'],'note.txt',{type:'text/plain'}),new File(['image fixture'],'photo.png',{type:'image/png'})]};
+  Object.assign(attachments.context.document,{
+    querySelector:selector=>selector==='input[type=file]'?fileInput:editor,
+    addEventListener:(name,fn)=>events.set(name,fn),
+    createTreeWalker:()=>({nextNode:()=>null})
+  });
+  attachments.config.data.continuations={[key]:{inline:true,approval:'file-approval',approvalKey:key,messages:[],
+    history:{chat_session:{current_message_id:null},chat_messages:[]}}};
+  attachments.context.performance={now:()=>clock};
+  attachments.host.continuationConsent=async(messages,conversation,approval)=>{
+    assert.equal(conversation,key);assert.equal(approval,'file-approval');
+    assert.deepEqual(Array.from(messages.at(-1).shell_attachments),attachments.uploads.map(file=>file.id));
+    return 'official-cont-files';
+  };
+  attachments.host.stream=(id,messages,send)=>{
+    assert.equal(id,'official-cont-files');
+    const chunk=delta=>send({type:'data',text:'data: '+JSON.stringify({choices:[{delta}]})+'\n\n'});
+    chunk({reasoning_content:'thinking one'});
+    clock+=3700;chunk({reasoning_content:' and two'});
+    clock+=3400;chunk({content:'已处理两个附件。'});send({type:'end'});
+  };
+  await attachments.window.fetch(new Request(api+'users/current',{headers}));
+  await waitFor(()=>events.has('change'),'the attachment picker has a scoped capture listener');
+  let suppressed=0;
+  events.get('change')({type:'change',target:fileInput,preventDefault(){suppressed++;},stopImmediatePropagation(){suppressed++;}});
+  await waitFor(()=>attachments.uploads.length===2&&attachmentBody.find('photo.png ×'),'both attachments are shown as local drafts');
+  assert.equal(suppressed,2);
+  const form=new FormData();form.append('file',fileInput.files[0]);
+  await assert.rejects(attachments.window.fetch(api+'file/upload_file',{method:'POST',headers,body:form}),/聊天框保存在本机/);
+  const uploadXhr=new attachments.window.XMLHttpRequest();uploadXhr.open('POST',api+'file/upload_file');
+  await new Promise(resolve=>{uploadXhr.onerror=resolve;uploadXhr.send(form);});
+  const attachedRequest=post('fixture',null,'阅读文件和图片');
+  const withFiles=new Request(attachedRequest,{body:JSON.stringify({...await attachedRequest.clone().json(),thinking_enabled:true})});
+  const thoughtWire=await (await attachments.window.fetch(withFiles)).text(),patches=[];
+  new P.SseReader(event=>{const delta=JSON.parse(event.data);if(delta.p)patches.push(delta);}).feed(thoughtWire);
+  assert.deepEqual(patches[0].v.map(fragment=>fragment.type),['THINK'],'the active reasoning phase contains no response fragment');
+  assert(patches.some(delta=>delta.o==='APPEND'&&delta.v===' and two'),'later reasoning continues in the same fragment');
+  const firstBody=patches.findIndex(delta=>Array.isArray(delta.v)&&delta.v.some(fragment=>fragment.type==='RESPONSE'));
+  const doneReasoning=patches.findIndex(delta=>delta.p.endsWith('/elapsed_secs'));
+  assert(firstBody>0&&doneReasoning>firstBody&&patches[doneReasoning].v===7);
+  assert.equal(websiteUploads,0);assert(!attachmentBody.find('photo.png ×'));
+  assert.equal(attachments.saved.continuations[key].rows[0].ref_file_ids.length,2);
+
+  const sitePaths=[],homeKey='fixture-account|';
+  const direct=environment(true,{fetch:async input=>{
+    const path=new URL(input.url||input).pathname;
+    if(!path.endsWith('/users/current')){sitePaths.push(path);return json({code:0,data:{biz_code:1101}});}
+  }});
+  direct.context.location.pathname='/';direct.config.memoryEnabled=false;
+  direct.config.data.continuationQuota={[key]:{at:Date.now()+3600000}};
+  const {body:directBody}=ui(direct),handlers=new Map();
+  class Editor extends Node {
+    constructor(){super('textarea');this.value='';}
+    set value(value){this._value=value;}
+    get value(){return this._value;}
+  }
+  const directEditor=new Editor(),sendButton=new Node('button');
+  sendButton.closest=()=>sendButton;
+  directEditor.value='请看图并回答';
+  const directBox={before:node=>directBody.append(node),contains:node=>node===sendButton,querySelectorAll:()=>[]};
+  directEditor.parentElement={parentElement:directBox};
+  const picker={value:'selected',files:[new File(['fixture picture'],'cold-start.png',{type:'image/png'})]};
+  const preview='data:image/jpeg;base64,AA==';
+  const normalElement=direct.context.document.createElement;
+  direct.context.HTMLTextAreaElement=Editor;
+  direct.context.createImageBitmap=async()=>({width:320,height:160,close(){}});
+  Object.assign(direct.context.document,{
+    querySelector:selector=>selector==='input[type=file]'?picker:directEditor,
+    addEventListener:(name,fn)=>handlers.set(name,fn),
+    createTreeWalker:()=>({nextNode:()=>null}),
+    createElement:tag=>tag==='canvas'?{getContext:()=>({drawImage(){}}),toDataURL:()=>preview}:normalElement(tag)
+  });
+  let skillCount=0,apiRounds=0,grants=0;
+  direct.window.ShellSkills={prompt:async()=>'',list:async()=>{skillCount++;return '[]';}};
+  direct.host.memoryEnabled=false;
+  direct.host.continuationCheck=async (conversation,automatic)=>{assert.equal(conversation,homeKey);assert.equal(automatic,undefined);return 'direct';};
+  direct.host.continuationConsent=async (messages,conversation,approval)=>{
+    assert.equal(conversation,homeKey);assert.equal(approval,'direct');
+    const photo=direct.uploads[0].id;
+    assert(messages.some(row=>row.shell_attachments?.includes(photo)));
+    if(grants===1)assert(messages.some(row=>row.role==='system'&&row.content.includes('上次协议格式无效')));
+    return 'official-cont-direct-'+(++grants);
+  };
+  direct.host.stream=(id,messages,cb)=>{
+    const rounds=['坏掉的工具内容</tool_use>','<tool_use>{"name":"skill_list","arguments":{}}</tool_use>',
+      '<final answer>图片已收到。</final_answer>'];
+    const content=rounds[apiRounds++];
+    queueMicrotask(()=>{cb({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\n'});cb({type:'end'});});
+  };
+  vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),direct.context);
+  await direct.window.fetch(new Request(api+'users/current',{headers}));
+  await waitFor(()=>handlers.has('click'),'cold page installs the local send listener');
+  await waitFor(()=>directBody.find(offerLabel),'cold page shows the quota takeover button');
+  await directBody.find(offerLabel).onclick();
+  const attachEvent={type:'change',target:picker,preventDefault(){},stopImmediatePropagation(){}};
+  handlers.get('change')(attachEvent);
+  await waitFor(()=>directBody.find('cold-start.png ×')?.children[0]?.src===preview,'the file picker shows an image preview');
+  let sendBlocked=false;
+  handlers.get('click')({type:'click',target:sendButton,preventDefault(){},stopImmediatePropagation(){sendBlocked=true;}});
+  assert(sendBlocked,'the original website cannot receive this click');
+  await waitFor(()=>!!directBody.find('图片已收到。'),'cold-start send renders the API answer after safe tool repair');
+  assert.deepEqual(sitePaths,[],'the local compose path never dispatches website create, preflight, upload or completion');
+  assert.equal(apiRounds,3);assert.equal(skillCount,1);
+  assert.equal(direct.saved.continuations[homeKey].rows[0].shellTakeoverOriginalFiles[0].preview,preview);
+  assert(!JSON.stringify(direct.saved.continuations[homeKey].messages).includes(preview),'the exported transcript omits thumbnail bytes');
+  assert.equal(directBody.find('cold-start.png').children[0].src,preview);
+
+  for(const memoryEnabled of [false,true]){
+    let officialGeneration=0,registered=false,snapshots=0;
+    const auto=environment(true,{fetch:async(input,init)=>{
+      const req=input instanceof Request?input:new Request(new URL(input,api),init);
+      const path=new URL(req.url).pathname;
+      if(path.endsWith('/chat_session/create'))return json(P.envelope({chat_session:{id:'global-new'}}));
+      if(path.endsWith('/chat/completion')){officialGeneration++;throw Error('new chat configured for API');}
+    }});
+    const {body:autoBody}=ui(auto);
+    auto.context.location.pathname='/';
+    auto.config.memoryEnabled=memoryEnabled;
+    auto.config.newChatTakeover=true;
+    auto.config.quotaTakeover=false;
+    auto.host.continuationCheck=async(conversation,automatic)=>{
+      assert.equal(conversation,'fixture-account|global-new');assert.equal(automatic,true);return 'automatic-approval';
+    };
+    auto.host.continuationConsent=async messages=>{
+      assert.equal(messages.at(-1).content,'automatic first');
+      assert.equal(messages.some(m=>m.role==='system'&&m.content.includes('enabled snapshot')),memoryEnabled);
+      return 'official-cont-automatic';
+    };
+    auto.window.ShellConversationMemory={register:async key=>{
+      assert.equal(memoryEnabled,true);assert.equal(key,'fixture-account|global-new');registered=true;
+    }};
+    auto.window.__shellSeedFiles=async(key,includeMemory)=>{
+      assert.equal(includeMemory,memoryEnabled);
+      if(!includeMemory)return [];
+      assert(registered,'the real session is registered before the first snapshot');
+      snapshots++;return [{name:'记忆.txt',content:'enabled snapshot'}];
+    };
+    await auto.window.fetch(new Request(api+'users/current',{headers}));
+    assert(!autoBody.find(offerLabel));
+    assert.equal(auto.calls.length,0);
+    await auto.window.fetch(new Request(api+'chat_session/create',{method:'POST',headers,body:'{}'}));
+    auto.context.location.pathname='/a/chat/s/global-new';
+    assert((await (await auto.window.fetch(post('global-new',null,'automatic first'))).text()).includes('fixture answer'));
+    assert.equal(officialGeneration,0);
+    assert.equal(snapshots,memoryEnabled?1:0);
+    assert(auto.saved.continuations['fixture-account|global-new'].inline);
+    assert.equal(auto.window.__shellOfficialTakeoverSettings({}).canReturn,true);
+  }
+
+  const manual=environment(true);ui(manual);
+  manual.context.location.pathname='/';
+  await manual.window.fetch(new Request(api+'users/current',{headers}));
+  const choice=manual.window.__shellOfficialTakeoverSettings({});
+  assert.equal(choice.active,false);
+  assert.equal(manual.window.__shellOfficialTakeoverSettings({key:choice.key,action:'activate',approval:'settings-ui'}),true);
+  await waitFor(()=>manual.saved.continuations?.[choice.key]?.inline,'settings can take over the currently open new chat');
+  assert.equal(manual.window.__shellOfficialTakeoverSettings({key:choice.key,action:'restore'}),true);
+  await waitFor(()=>manual.saved.continuations?.[choice.key]?.inline===false,'settings can return without a quota deadline');
+  console.log('official continuation: new and existing chats, quota fade, local attachments, reasoning timing, tools, retry, history, and verified return passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

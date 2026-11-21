@@ -30,6 +30,7 @@ public final class SkillBridge {
         if (MemoryRecallBridge.handleMessage(activity, request, callback)) return true;
         String action = request.optString("action", "");
         if (!action.equals("skill-prompt") && !action.equals("skill-list") &&
+                !action.equals("chat-features") &&
                 !action.equals("skill-read") && !action.equals("memory-snapshot") &&
                 !action.equals("memory-add") && !action.equals("memory-tool-add") && !action.equals("memory-workspace") && !action.equals("memory-search") && !action.equals("memory-read") && !action.equals("persona-state") &&
                 !action.equals("prompt-turn-state") && !action.equals("prompt-turn-complete") &&
@@ -38,11 +39,14 @@ public final class SkillBridge {
         try {
             reply.put("id", request.optString("id"));
             reply.put("type", "end");
+            if(action.startsWith("memory-")&&!ChatFeatures.enabled(activity,ChatFeatures.MEMORY))
+                throw new IllegalStateException("对话记忆已关闭");
             String result;
             SkillBridge skills = new SkillBridge(activity);
             MemoryBridge memory = new MemoryBridge(activity);
             switch (action) {
                 case "skill-prompt": result = skills.prompt(); break;
+                case "chat-features": result = ChatFeatures.state(activity).toString(); break;
                 case "skill-list": result = skills.list(); break;
                 case "skill-read": result = skills.read(request.optString("skillId"), request.optInt("likes", 1)); break;
                 case "memory-snapshot": result = memory.snapshot(); break;
@@ -104,6 +108,15 @@ public final class SkillBridge {
         try (InputStream input = activity.getAssets().open("builtin_skill_system.txt")) {
             builtin = SkillStore.readUtf8(input, 16384);
         } catch (Exception error) { builtin = ""; }
+        if(!ChatFeatures.enabled(activity,ChatFeatures.MEMORY)) {
+            int start=builtin.indexOf("记忆规则：");
+            if(start>=0)builtin=builtin.substring(0,start);
+            builtin=builtin.replace("、memory_add、memory_search、memory_read、memory_summary","")
+                .replace("，并保存用户明确要求保留的事实","")
+                .replace("\n---\n[memory:add:{\"value\":\"用户明确提供且需要保留的事实\",\"scope\":\"conversation\"}]","");
+            builtin=builtin.replaceAll("(?m)^\\[(?:memory:add|memory:search|memory:read):.*\\R?|^\\{\"tool\":\"memory_summary\".*\\R?","");
+            builtin+="\n当前对话记忆功能已关闭，不要输出或调用记忆指令。\n";
+        }
         try { return builtin + LocalToolCatalog.prompt(activity) + StickerLibraryStore.prompt(activity); }
         catch (Exception error) { return builtin; }
     }

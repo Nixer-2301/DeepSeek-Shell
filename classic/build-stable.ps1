@@ -9,8 +9,12 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
-$androidJar = "J:\Android\sdk\platforms\android-37.0\android.jar"
-$buildTools = "J:\Android\sdk\build-tools\36.0.0"
+$androidSdk = @($env:ANDROID_SDK_ROOT,$env:ANDROID_HOME,"J:\Android\sdk") |
+    Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ "platforms\android-37.0\android.jar")) -and
+        (Test-Path -LiteralPath (Join-Path $_ "build-tools\36.0.0\apksigner.bat")) } | Select-Object -First 1
+if (!$androidSdk) { throw "Android SDK 37.0 and Build-Tools 36.0.0 are required. Set ANDROID_SDK_ROOT to their SDK directory." }
+$androidJar = Join-Path $androidSdk "platforms\android-37.0\android.jar"
+$buildTools = Join-Path $androidSdk "build-tools\36.0.0"
 $apktoolDirectory = (Resolve-Path -LiteralPath "$PSScriptRoot\..\..\.tools").Path
 $apktoolLink = "$env:TEMP\deepseek-shell-apktool-tools"
 $apktool = "$apktoolLink\apktool_3.0.3.jar"
@@ -18,6 +22,10 @@ $keyStore = "$PSScriptRoot\..\build\DeepSeek-Shell-Offline.keystore"
 $passwordFile = "$PSScriptRoot\..\build\.signing\DeepSeek-Shell-Offline.pass"
 $moduleSource = "$PSScriptRoot\stable-module-src"
 $moduleBuild = "$PSScriptRoot\stable-module-build"
+$moduleLink = Get-Item -LiteralPath $moduleBuild -Force -ErrorAction SilentlyContinue
+if ($moduleLink.LinkType -and ![IO.Directory]::Exists($moduleLink.Target)) {
+    $moduleBuild = [IO.Path]::GetFullPath("$PSScriptRoot\..\build\.temp\stable-module-build")
+}
 $apktoolSource = "$env:TEMP\deepseek-shell-apktool-stable-src"
 
 # The JavaScript regression tests use paths relative to classic/. Make the
@@ -139,9 +147,9 @@ node "$PSScriptRoot\tests\api-web-search.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official API web search regression failed" }
 node "$PSScriptRoot\tests\bridge-web-search.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Native web search bridge regression failed" }
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\run-market-tests.ps1"
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\run-market-tests.ps1" -BuildDir $moduleBuild
 if ($LASTEXITCODE -ne 0) { throw "Persona market regression tests failed" }
-& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\run-apk-update-tests.ps1"
+& powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\tests\run-apk-update-tests.ps1" -BuildDir $moduleBuild
 if ($LASTEXITCODE -ne 0) { throw "APK update regression tests failed" }
 
 # aapt2 on Windows can misdecode non-ASCII command-line paths. Build through a
@@ -170,7 +178,9 @@ if (Test-Path -LiteralPath $apktoolLink) {
 
 if (Test-Path -LiteralPath "$moduleBuild\classes") {
     $classTarget = [IO.Path]::GetFullPath("$moduleBuild\classes")
-    if ($classTarget -ne ([IO.Path]::GetFullPath("$PSScriptRoot\stable-module-build\classes"))) { throw "Unexpected class build target" }
+    $expectedClassTargets = @("$PSScriptRoot\stable-module-build\classes","$PSScriptRoot\..\build\.temp\stable-module-build\classes") |
+        ForEach-Object { [IO.Path]::GetFullPath($_) }
+    if ($classTarget -notin $expectedClassTargets) { throw "Unexpected class build target" }
     Remove-Item -LiteralPath "$moduleBuild\classes" -Recurse -Force
 }
 New-Item -ItemType Directory -Force "$moduleBuild\classes" | Out-Null
@@ -190,6 +200,10 @@ if ($LASTEXITCODE -ne 0) { throw "Onboarding login eligibility test compilation 
 java -cp "$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.OnboardingLoginEligibilityTest
 if ($LASTEXITCODE -ne 0) { throw "Onboarding login eligibility tests failed" }
 $jsonFixture = "$moduleBuild\test-deps\json-20240303.jar"
+javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes;$androidJar" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\ApiProviderRequestTest.java"
+if ($LASTEXITCODE -ne 0) { throw "API provider request test compilation failed" }
+java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes;$androidJar" com.local.deepseekshell.ApiProviderRequestTest
+if ($LASTEXITCODE -ne 0) { throw "API provider request tests failed" }
 javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\DeepSeekHistoryImportTest.java"
 if ($LASTEXITCODE -ne 0) { throw "DeepSeek history import test compilation failed" }
 java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.DeepSeekHistoryImportTest
@@ -290,7 +304,7 @@ try {
 if ($IncludeLocalEmbedding) {
     if ($LocalEmbeddingDir) {
         $localEmbedding = [IO.Path]::GetFullPath($LocalEmbeddingDir)
-        if (-not $localEmbedding.StartsWith([IO.Path]::GetFullPath($moduleBuild) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Local embedding input must stay inside classic/stable-module-build' }
+        if (-not $localEmbedding.StartsWith([IO.Path]::GetFullPath($moduleBuild) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) { throw 'Local embedding input must stay inside the selected module build directory' }
         if (-not (Test-Path -LiteralPath (Join-Path $localEmbedding 'arm64-v8a\libshell_embedding.so') -PathType Leaf) -or -not (Test-Path -LiteralPath (Join-Path $localEmbedding 'llama.cpp-LICENSE.txt') -PathType Leaf)) { throw "Local embedding input is incomplete: $localEmbedding" }
     } else {
         $localEmbedding = Join-Path $moduleBuild "local-embedding-$VersionCode"

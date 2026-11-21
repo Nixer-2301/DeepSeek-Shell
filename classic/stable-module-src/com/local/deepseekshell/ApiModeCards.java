@@ -56,6 +56,9 @@ public final class ApiModeCards {
             } catch (Exception ignored) {}
         });
         parent.addView(group, new LinearLayout.LayoutParams(-1, -2));
+        parent.addView(MarketUi.text(activity,
+            "OpenAI：Chat Completions 或 Responses\nClaude：Anthropic Messages\nGemini：Chat Completions（OpenAI 兼容地址）\n千问：Chat Completions 或 Responses（按模型支持情况）\nMiniMax：Chat Completions 或 Anthropic Messages",
+            13,MarketUi.MUTED),MarketUi.spaced(activity,-2,8));
     }
 
     private static GradientDrawable card(Activity activity, boolean selected) {

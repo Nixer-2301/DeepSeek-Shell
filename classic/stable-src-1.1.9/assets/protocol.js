@@ -494,7 +494,7 @@
       return session;
     }
     list(connection) { return Object.values(this.data.sessions).filter(s => compatibleConnection(s.connection, connection)).sort((a,b) => b.updated_at - a.updated_at); }
-    metadata(session) { const {messages, prompt, connection, preinjection, ...publicFields} = session; return copy(publicFields); }
+    metadata(session) { const {messages, prompt, systemPreset, connection, preinjection, ...publicFields} = session; return copy(publicFields); }
     begin(id, connection, text, parentId, prompt = '', attachments = []) {
       const s = this.get(id, connection);
       if (s.messages.some(m => m.status === 'WIP')) throw Error('上一条消息还在生成');
@@ -520,7 +520,7 @@
         visited.add(id);
         const m = s.messages.find(m => m.message_id === id);
         if (!m) throw Error('会话历史不完整');
-        const files=(m.ref_file_ids||[]).filter(file=>id===run.userId||!(m.turn_file_ids||[]).includes(file));
+        const files=(m.ref_file_ids||[]).filter(file=>!(m.turn_file_ids||[]).includes(file));
         if(m.role==='ASSISTANT'&&Array.isArray(m.tool_exchange)&&m.tool_exchange.length)branch.unshift(...copy(m.tool_exchange));
         else branch.unshift({role: m.role.toLowerCase(), content: m.fragments.filter(f => ['REQUEST', 'RESPONSE', 'TEMPLATE_RESPONSE'].includes(f.type)).map(f => f.content).join(''),...(m.role==='ASSISTANT'?{reasoning_content:typeof m.api_reasoning_content==='string'?m.api_reasoning_content:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')} :{}),...(files.length?{shell_attachments:files}:{})});
         if(m.role==='ASSISTANT'&&WebSearch.stored(m.search_data))branch.unshift({role:'system',content:WebSearch.context(m.search_data)});
@@ -610,15 +610,15 @@
           if(depth||quoted)throw Error('工具 JSON 未闭合');add(JSON.parse(source.slice(begin,pos)));
         }
       };
-      const tags=/<\/?(tool_use|tool_call|tool_step|final_answer)\s*>/gi;let match;
+      const tags=/<\/?(tool_use|tool_call|tool_step|final[_ -]answer)\s*>/gi;let match;
       while((match=tags.exec(masked))){
         if(match.index<cursor)continue;if(at<0)at=match.index;
         if(match[0][1]==='/'){error='协议标签缺少开始标记';break;}
-        const name=match[1].toLowerCase(),kind=name==='tool_call'?'tool_use':name,begin=match.index+match[0].length;
+        const name=match[1].toLowerCase().replace(/[- ]/g,'_'),kind=name==='tool_call'?'tool_use':name,begin=match.index+match[0].length;
         // A JSON argument may itself contain tag-like strings. Do not treat them as delimiters.
         let end=-1,closingLength=0,quoted=false,escaped=false;
         for(let i=begin;i<text.length;i++){const c=text[i];if(kind==='tool_use'){if(quoted){if(escaped)escaped=false;else if(c==='\\')escaped=true;else if(c==='"')quoted=false;continue;}if(c==='"'){quoted=true;continue;}}
-          if(c==='<'&&masked[i]==='<'){const close=new RegExp('^</'+name+'\\s*>','i').exec(masked.slice(i));if(close){end=i;closingLength=close[0].length;break;}}
+          if(c==='<'&&masked[i]==='<'){const close=new RegExp('^</'+(name==='final_answer'?'final[_ -]answer':name)+'\\s*>','i').exec(masked.slice(i));if(close){end=i;closingLength=close[0].length;break;}}
         }
         if(kind==='tool_use')hasTool=true;if(kind==='final_answer'){if(hasFinal)error='最终回答标签重复';hasFinal=true;}
         if(end<0){pending=true;if(kind==='final_answer')final=text.slice(begin);break;}
@@ -628,7 +628,7 @@
         else{final=body;if(/<(?:tool_use|tool_call|tool_step)\s*>/i.test(masked.slice(begin,end)))error='最终回答中不能执行工具或步骤';if(masked.slice(cursor).trim())error='最终回答标签之后存在额外内容';}
       }
       if(hasTool&&hasFinal)error='工具调用与最终回答不能放在同一轮';
-      if(!hasFinal){const start=masked.lastIndexOf('<'),tail=masked.slice(start).toLowerCase();if(start>=cursor&&tail.length>=2&&['<tool_use>','<tool_call>','<tool_step>','<final_answer>'].some(tag=>tag.startsWith(tail))){if(at<0)at=start;pending=true;if('<tool_use>'.startsWith(tail)||'<tool_call>'.startsWith(tail))hasTool=true;}}
+      if(!hasFinal){const start=masked.lastIndexOf('<'),tail=masked.slice(start).toLowerCase().replace(/^<final[- ]/,'<final_');if(start>=cursor&&tail.length>=2&&['<tool_use>','<tool_call>','<tool_step>','<final_answer>'].some(tag=>tag.startsWith(tail))){if(at<0)at=start;pending=true;if('<tool_use>'.startsWith(tail)||'<tool_call>'.startsWith(tail))hasTool=true;}}
       if(at<0){const legacy=/^\s*\[(?:skill:(?:list|read)|memory:(?:add|search|read))(?::[^\n]*)?\]\s*$/im.exec(masked);if(legacy){at=legacy.index;hasTool=true;try{commands(masked.slice(at));}catch(e){error=e.message||'工具指令格式错误';}}}
       const visible=hasFinal&&!error?final.trim():at>=0?text.slice(0,at).trimEnd():text;
       return {calls:error||pending?[]:calls,error,pending,hasTool,hasProtocol:at>=0,hasFinal,final:hasFinal?final.trim():null,steps,visible};

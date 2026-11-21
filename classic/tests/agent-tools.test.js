@@ -1,6 +1,9 @@
 const assert=require('node:assert/strict'),fs=require('node:fs'),vm=require('node:vm'),path=require('node:path');
 const P=require('../stable-src-1.1.9/assets/protocol.js'),{environment}=require('./prompt-turn-runtime.test.js');
 const T=P.ToolProtocol;
+const builtInPrompt=fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/builtin_skill_system.txt'),'utf8');
+assert(builtInPrompt.includes('无需调用工具的问题必须直接正常回答，不要输出 <final_answer> 标签'));
+assert(builtInPrompt.includes('仅当本次请求确实需要并已调用工具时'));
 const emit=(callback,data)=>callback({type:'data',text:'data: '+JSON.stringify(data)+'\n\n'});
 const done=callback=>{emit(callback,{choices:[{delta:{},finish_reason:'stop'}]});callback({type:'end'});};
 async function main(){
@@ -8,6 +11,9 @@ async function main(){
  assert.equal(T.parse(tag).calls.length,2);assert.equal(T.visible(tag),'可见正文');
  assert.equal(T.parse('```txt\n'+tag+'\n```').calls.length,0);assert(!T.parse('`<tool_use>`').hasTool);assert(!T.parse('> <tool_use>').hasTool);
  assert(!T.parse('x <').hasTool);assert(T.parse('正文<tool_use').pending);assert(T.parse('<tool_use>\nnot-json\n</tool_use>').error);
+ assert.equal(T.parse('<final answer>最终结果</final_answer>').visible,'最终结果');
+ assert.equal(T.parse('<final_answer>最终结果</final-answer>').visible,'最终结果');
+ assert.equal(T.parse('{"name":"skill_list"}</tool_use>').calls.length,0);
 
 }
 async function decoderChecks(){
@@ -30,6 +36,8 @@ async function integration(){
   });
  };
  vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),a.context);
+ const seeded=await a.window.__shellSeedFiles('api|fixture');
+ assert(seeded.find(file=>file.name==='Shell-命令说明.txt').content.includes('无需调用工具的问题必须直接正常回答'),'the injected tool prompt must reserve final_answer for actual tool turns');
  const wire=await a.send('记住红茶偏好，并列出技能。');
  assert.equal(memories.length,1);assert.equal(memories[0].scope,'conversation');assert.equal(memories[0].conversation,'api|'+a.s.id);
  assert.equal(requests.length,2);assert(requests[1].messages.at(-1).content.includes('完整回答用户'));assert(wire.includes('已保存红茶偏好'));

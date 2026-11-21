@@ -31,7 +31,7 @@ async function main(){
   assert.equal((await window.ShellHost.personaState()).enabled,true);
   await apiMessage();
   await trace('Market seed accepted and three attachments retained',{accepted:true,files:uploads,userTextUnchanged:true,journalValid:true});
-  console.log('persona: validated market provenance, three-file seed, original message and native state bridge passed');
+  console.log('persona: validated market provenance, website seed, API system persona and original message passed');
 }
 async function apiMessage(){
   const sessions=new P.Sessions(),chat=sessions.create('api');
@@ -54,9 +54,9 @@ async function apiMessage(){
   vm.runInNewContext(fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/adapter.js'),'utf8'),context);
   const response=await window.fetch('/api/v0/chat/completion',{method:'POST',body:JSON.stringify({chat_session_id:chat.id,parent_message_id:prior.assistantId,prompt:'Keep user text',ref_file_ids:[]})});
   await response.text();
-  assert.equal(attachment.content,'Persona background');assert.equal(attachment.file_name,'shell-AI人设.md');
-  assert.equal(sent.some(m=>m.role==='system'&&m.content==='Persona background'),false);
-  assert.deepEqual(Array.from(sent.at(-1).shell_attachments),[attachment.id]);
+  assert.equal(attachment,undefined);
+  assert(sent.some(m=>m.role==='system'&&m.content==='Persona background'));
+  assert.equal(sent.at(-1).shell_attachments,undefined);
   assert.equal(sent.at(-1).role,'user');assert.equal(sent.at(-1).content,'Keep user text');
   const user=saved.sessions[chat.id].messages.filter(m=>m.role==='USER').at(-1);
   assert.equal(user.fragments[0].content,'Keep user text','API persona must not become visible user text');

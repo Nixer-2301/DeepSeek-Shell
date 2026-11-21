@@ -7,17 +7,20 @@ async function delivery(official){
  const parent=()=>official?4:e.saved?.sessions[e.s.id]?.current_message_id;
  const sent=()=>e.calls.at(-1),ids=()=>official?sent().body.ref_file_ids:sent().messages.at(-1).shell_attachments||[];
  const names=()=>ids().map(id=>e.files.get(id).file_name);
- await e.send('no persona',official?2:null);assert(!names().includes('shell-用户人设.md'));
+ const hasPersona=()=>official?names().includes('shell-用户人设.md'):
+  sent().messages.some(message=>message.role==='system'&&message.content===persona.file.content);
+ const assertNoApiPersonaAttachment=()=>{if(!official)assert(!names().includes('shell-用户人设.md'));};
+ await e.send('no persona',official?2:null);assert(!hasPersona());
  persona={token:'one',file:{name:'shell-用户人设.md',content:'用户角色第一版'}};
- await e.send('user original',parent());assert(names().includes('shell-用户人设.md'));
+ await e.send('user original',parent());assert(hasPersona());assertNoApiPersonaAttachment();
  assert.equal(official?sent().body.prompt:sent().messages.at(-1).content,'user original');
- await e.send('unchanged',parent());assert(!names().includes('shell-用户人设.md'));
+ await e.send('unchanged',parent());assert.equal(hasPersona(),!official);
  persona={token:'two',file:{name:'shell-用户人设.md',content:'用户角色第二版'}};
  e.result=official?'cancel':'error';await e.send('failed update',parent());
- e.result='end';await e.send('retry',parent());assert(names().includes('shell-用户人设.md'),'failure must not consume updated persona');
+ e.result='end';await e.send('retry',parent());assert(hasPersona(),'failure must not consume updated persona');
  persona={token:'empty',empty:true,file:{name:'shell-用户人设.md',content:'用户人设已清空'}};
- await e.send('clear persona',parent());assert(names().includes('shell-用户人设.md'));
- await e.send('already cleared',parent());assert(!names().includes('shell-用户人设.md'));
+ await e.send('clear persona',parent());assert(hasPersona());assertNoApiPersonaAttachment();
+ await e.send('already cleared',parent());assert(!hasPersona());
 }
 async function beauty(){
  let timer,changed=0;const state={userName:'我的名字',assistantName:'助手名',userAvatar:'data:image/jpeg;base64,eA==',assistantAvatar:''};
@@ -42,4 +45,4 @@ async function officialAvatar(){
  state.userAvatar='data:image/jpeg;base64,custom';await timer();assert.equal(runtime.beautyAvatarUrls['wechat:user'],state.userAvatar,'local avatar takes precedence');
  state.userAvatar='';avatars=[];await timer();assert(runtime.beautyAvatarUrls['wechat:user'].startsWith('data:image/svg+xml,'),'missing official account avatar falls back instead of keeping a stale avatar');
 }
-(async()=>{await delivery(false);await delivery(true);await beauty();await officialAvatar();console.log('information: API/website first-change-clear attachment, failed retry, immutable user text, names, SVG defaults, official-avatar precedence and async avatar cache recovery passed');})().catch(e=>{console.error(e);process.exitCode=1;});
+(async()=>{await delivery(false);await delivery(true);await beauty();await officialAvatar();console.log('information: API system persona, website attachment, failed retry, names, avatars and async cache recovery passed');})().catch(e=>{console.error(e);process.exitCode=1;});

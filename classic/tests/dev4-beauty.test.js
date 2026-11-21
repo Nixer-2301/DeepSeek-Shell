@@ -22,6 +22,22 @@ assert.equal(main.split('Lcom/local/deepseekshell/BeautyAssets;->script').length
 assert(main.includes('Lcom/local/deepseekshell/BeautyAssets;->attach'),'appearance panel must expose a reachable beauty entry');
 const native=fs.readFileSync(path.join(__dirname,'../stable-module-src/com/local/deepseekshell/BeautyAssets.java'),'utf8');
 assert(native.includes('JSONObject.quote(css)'));assert(native.includes('catch (Exception ignored)'));
+const thinkingGifNames=['idle','open','loop-b','close'];
+let thinkingGifCss='';
+for(const name of thinkingGifNames){
+ const bytes=fs.readFileSync(path.join(base,'assets','claude-thinking-'+name+'.gif'));
+ assert(bytes.toString('ascii',0,3)==='GIF','Claude thinking '+name+' asset is a GIF');
+ assert.equal(bytes.readUInt16LE(6),48);assert.equal(bytes.readUInt16LE(8),48);
+ assert(native.includes('claude-thinking-'+name+'.gif'));
+ thinkingGifCss+='--shell-claude-thinking-'+name+':url(data:image/gif;base64,'+bytes.toString('base64')+');';
+}
+assert(native.includes('url(data:image/gif;base64,')&&native.includes('claude-thinking-close.gif'));
+assert(css.includes('html[data-shell-beauty="claude"]{/*SHELL_CLAUDE_THINKING_GIFS*/}'));
+const bootstrap=asset('beauty-bootstrap.js'),information=asset('beauty-information.js');
+assert(bootstrap.includes("setClaudeThinkingPhase(label,'loop-b')")&&bootstrap.includes("setClaudeThinkingPhase(label,'open')"));
+assert(bootstrap.includes("setClaudeThinkingPhase(label,'close')")&&bootstrap.includes("attributeFilter:['data-shell-reasoning-active']"));
+assert.deepEqual([...native.matchAll(/claude-thinking-(loop-[a-z]+)\.gif/g)].map(match=>match[1]),['loop-b']);
+assert.deepEqual([...bootstrap.matchAll(/'loop-[a-z]+'/g)].map(match=>match[0]),["'loop-b'"]);
 assert(native.includes('ShellChatSC.woff2')&&native.includes('Base64.NO_WRAP'));
 const font=fs.readFileSync(path.join(base,'assets/fonts/ShellChatSC.woff2'));
 assert.equal(font.toString('ascii',0,4),'wOF2');assert(font.length<8000000);
@@ -29,7 +45,7 @@ assert(asset('fonts/OFL.txt').includes('SIL OPEN FONT LICENSE'));
 const channel=asset('gecko-extension/feature-bootstrap.js');
 assert(channel.includes('value.code.length > 1048576'));assert(channel.includes('shell_bootstrap'));
 assert(channel.includes("value.origin !== 'https://chat.deepseek.com'"));
-assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4029','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
+assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4030','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
 const scripts=['gecko-extension/page.js','bridge.js','protocol.js','skill-runtime.js','adapter.js','oneshot-prompt.js','readaloud.js','appearance.js','beauty-bootstrap.js'];
 const fontLimit=Number(native.match(/output\.size\(\)\+count>(\d+)\)throw/)?.[1]);
 assert(fontLimit>0,'the optional font must have a bounded native read');
@@ -39,11 +55,14 @@ for(const [file,family,weight]of [['ClaudeSans-Regular.otf','ShellClaudeSans',40
  assert(native.includes(file)&&native.includes(family));
  fontCss+=`@font-face{font-family:'${family}';src:url(data:font/otf;base64,${bytes.toString('base64')}) format('opentype');font-style:normal;font-weight:${weight};font-display:swap;}`;
 }
-const bundledCode=entry.replace('/*SHELL_BEAUTY_CSS*/null',JSON.stringify(css.replace('/*SHELL_BUILTIN_FONT*/',fontCss)));
+const thinkingCss=css.replace('/*SHELL_BUILTIN_FONT*/',fontCss).replace('/*SHELL_CLAUDE_THINKING_GIFS*/',thinkingGifCss+'--shell-claude-thinking-image:var(--shell-claude-thinking-idle);');
+const bundledCode=entry.replace('/*SHELL_BEAUTY_CSS*/null',JSON.stringify(thinkingCss));
 const maxBundle=scripts.reduce((n,name)=>n+asset(name).length+5,bundledCode.length+asset('beauty-information.js').length);
 assert(maxBundle<1048576,'native-only Gecko bundle stays below the bounded transport limit');
 for(const mode of ['wechat','douyin','claude','chatgpt'])assert(css.includes('[data-shell-beauty="'+mode+'"]'));
-const bootstrap=asset('beauty-bootstrap.js'),information=asset('beauty-information.js');
+assert(css.includes('html[data-shell-beauty="chatgpt"] [data-shell-beauty-bubble="assistant"] [data-shell-chatgpt-char]'));
+assert(css.includes('0%,34%{color:#fff;filter:blur(2px);text-shadow:0 0 4px #fff'));
+assert(bootstrap.includes('characterData:true')&&bootstrap.includes("mode==='chatgpt'&&role==='assistant'"));
 for(const mode of ['claude','chatgpt']){assert(bootstrap.includes("'"+mode+"'"));assert(information.includes("'"+mode+"'"));}
 assert(css.includes('font-family:"ShellChatSC",Inter,"Segoe UI",sans-serif'));
 assert(css.includes('font-family:"ShellClaudeSerif"')&&css.includes('"ShellClaudeSans"'),'Claude uses the supplied Serif and Sans families');

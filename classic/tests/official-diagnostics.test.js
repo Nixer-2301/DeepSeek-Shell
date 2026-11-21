@@ -33,9 +33,10 @@ async function run(finalTag){
  assert.equal(classified.data.hasFinal,true);assert.deepEqual(Array.from(classified.data.tagNames),['final_answer']);
  assert(canonical.diagnostics.some(item=>item.event==='history_tool_projection'&&item.data.hasFinal===true));
  const spaced=await run('<final answer>'),spacedEvent=spaced.diagnostics.find(item=>item.event==='continuation_answer_classified');
- assert.equal(spacedEvent.data.hasFinal,false);assert.deepEqual(Array.from(spacedEvent.data.tagNames),['final answer']);
+ assert.equal(spacedEvent.data.hasFinal,true);assert.deepEqual(Array.from(spacedEvent.data.tagNames),['final answer']);
+ assert.equal(spaced.trace.phase,'done');assert(spaced.wire.includes('本次任务已完成'));
  const serialized=JSON.stringify([...canonical.diagnostics,...spaced.diagnostics]);
  for(const privateText of ['private original user message','private skill title','本次任务已完成','private API key'])assert(!serialized.includes(privateText),`diagnostics must omit ${privateText}`);
  assert.equal(spaced.requests.length,2);assert.equal(canonical.requests.length,2);
- console.log('official diagnostics: tool continuation phases, final-tag mismatch detection and content redaction passed');
+ console.log('official diagnostics: tool continuation phases, final-tag aliases and content redaction passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

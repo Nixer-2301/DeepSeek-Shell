@@ -31,16 +31,21 @@ public final class AgentApiRequest {
         }return out;
     }
     public static JSONObject body(JSONObject config,JSONArray messages,String call) throws Exception {
-        String requestedMode=config.optString("apiRequestMode","chat_completions");if(!"responses".equals(requestedMode)&&!"anthropic_messages".equals(requestedMode)){messages=new JSONArray(messages.toString());for(int i=0;i<messages.length();i++)messages.getJSONObject(i).remove("shell_provider_reasoning");}
-        JSONObject base=(JSONObject)Class.forName("com.local.deepseekshell.OfflineApiRequest").getMethod("body",JSONObject.class,JSONArray.class,String.class).invoke(null,config,messages,call);
         String mode=config.optString("apiRequestMode","chat_completions");
-        base.put("model",ApiModelEndpoint.model(config.optString("endpoint"),base.optString("model")));
-        if(DeepSeekWebSearch.official(config))base.put("safety_check",new JSONObject().put("level","low"));
-        // The regular API turn also needs provider-native message items. Returning the
-        // Chat Completions-shaped messages here made Responses/Messages requests fail
-        // with HTTP 422 before an Agent tool call was even started.
-        if("responses".equals(mode))base.put("input",responses(messages,DeepSeekWebSearch.official(config)));
-        else convertMessages(base,mode,messages);
+        String endpoint=config.optString("endpoint");
+        boolean deepSeek=DeepSeekWebSearch.official(config),openAi="api.openai.com".equalsIgnoreCase(new java.net.URI(endpoint.trim()).getHost());
+        JSONObject base=new JSONObject().put("model",ApiModelEndpoint.model(endpoint,config.getString("model"))).put("stream",true);
+        if("responses".equals(mode)){
+            base.put("input",responses(messages,deepSeek,openAi));
+            if(openAi)base.put("store",false);
+            if(openAi)base.put("include",new JSONArray().put("reasoning.encrypted_content"));
+        }else if("anthropic_messages".equals(mode)){
+            base.put("max_tokens",8192);convertMessages(base,mode,messages);
+        }else{
+            base.put("messages",chatMessages(messages,deepSeek,ApiModelEndpoint.miniMaxEndpoint(endpoint)));
+            if(deepSeek||openAi)base.put("stream_options",new JSONObject().put("include_usage",true));
+        }
+        if(deepSeek)base.put("safety_check",new JSONObject().put("level","low"));
         deepSeekThinking(base,config,mode,call);
         if(call==null||!call.startsWith("api-agent-"))return base;
         boolean confirmation=call.contains("-confirm-");
@@ -49,7 +54,12 @@ public final class AgentApiRequest {
             JSONArray tools=new JSONArray();JSONArray definitions=definitions(call.contains("-web-")&&DeepSeekWebSearch.official(config));
             for(int i=0;i<definitions.length();i++){
                 JSONObject definition=definitions.getJSONObject(i);
-                if("responses".equals(mode))tools.put(new JSONObject(definition.toString()).put("type","function"));
+                if(!config.optBoolean("shellMemoryEnabled")&&definition.optString("name").startsWith("memory_"))continue;
+                if("responses".equals(mode)){
+                    JSONObject tool=new JSONObject(definition.toString()).put("type","function");
+                    if(openAi)tool.put("strict",false);
+                    tools.put(tool);
+                }
                 else if("anthropic_messages".equals(mode))tools.put(new JSONObject().put("name",definition.getString("name")).put("description",definition.getString("description")).put("input_schema",definition.getJSONObject("parameters")));
                 else tools.put(new JSONObject().put("type","function").put("function",definition));
             }
@@ -57,6 +67,27 @@ public final class AgentApiRequest {
         }
         if(confirmation){if("anthropic_messages".equals(mode))base.put("max_tokens",8192);else if("responses".equals(mode))base.put("max_output_tokens",8192);else base.put("max_tokens",8192);}
         return base;
+    }
+    private static JSONArray chatMessages(JSONArray messages,boolean deepSeek,boolean miniMax) throws Exception {
+        JSONArray out=new JSONArray();
+        for(int i=0;i<messages.length();i++){
+            JSONObject source=messages.getJSONObject(i);
+            String role=source.getString("role");
+            JSONObject row=new JSONObject().put("role",role);
+            Object content=source.opt("content");
+            JSONArray calls=source.optJSONArray("tool_calls");
+            if(content!=null&&content!=JSONObject.NULL&&(!(content instanceof String)||!((String)content).trim().isEmpty()))
+                row.put("content",content);
+            else if("assistant".equals(role)&&calls!=null&&calls.length()>0)row.put("content",JSONObject.NULL);
+            else continue;
+            if(calls!=null&&"assistant".equals(role))row.put("tool_calls",calls);
+            if("tool".equals(role))row.put("tool_call_id",source.getString("tool_call_id"));
+            boolean preserveReasoning=deepSeek||miniMax&&calls!=null&&calls.length()>0;
+            if(preserveReasoning&&"assistant".equals(role)&&!source.optString("reasoning_content").isEmpty())
+                row.put("reasoning_content",source.getString("reasoning_content"));
+            out.put(row);
+        }
+        return out;
     }
     static JSONObject convertMessages(JSONObject base,String mode,JSONArray messages) throws Exception {
         if("responses".equals(mode))base.put("input",responses(messages));
@@ -66,6 +97,14 @@ public final class AgentApiRequest {
             if(system.isEmpty())base.remove("system");else base.put("system",system);
         }
         return base;
+    }
+    public static String imageDeliveryMode(JSONObject config,String call) throws Exception {
+        boolean takeover=call!=null&&call.startsWith("official-cont-");
+        if(takeover&&DeepSeekWebSearch.official(config)){
+            String model=ApiModelEndpoint.model(config.optString("endpoint"),config.optString("model"));
+            if("deepseek-flash".equalsIgnoreCase(model)||"deepseek-v4-flash-vision-exp".equalsIgnoreCase(model))return "vision";
+        }
+        return config.optString("imageMode",takeover?"vision":"text");
     }
     private static String anthropicSystem(JSONArray messages) throws Exception {
         StringBuilder out=new StringBuilder();
@@ -96,7 +135,8 @@ public final class AgentApiRequest {
     public static JSONObject body(android.app.Activity activity,JSONObject config,JSONArray messages,String call) throws Exception {
         ToolDiagnostics.nativePhase(activity,"native_materialize_start",0);
         String mode=config.optString("apiRequestMode","chat_completions");
-        JSONObject result=body(config,LocalToolImages.materialize(activity,messages,mode),call);
+        JSONObject features=new JSONObject(config.toString()).put("shellMemoryEnabled",ChatFeatures.enabled(activity,ChatFeatures.MEMORY));
+        JSONObject result=body(features,LocalToolImages.materialize(activity,messages,mode),call);
         ToolDiagnostics.nativePhase(activity,"native_body_ready",0);
         return result;
     }
@@ -104,15 +144,32 @@ public final class AgentApiRequest {
         return responses(messages,false);
     }
     static JSONArray responses(JSONArray messages,boolean deepSeekOfficial) throws Exception {
+        return responses(messages,deepSeekOfficial,true);
+    }
+    private static JSONArray responses(JSONArray messages,boolean deepSeekOfficial,boolean replayOpenAi) throws Exception {
         JSONArray out=new JSONArray();
         for(int i=0;i<messages.length();i++){
             JSONObject message=messages.getJSONObject(i);String role=message.optString("role");
             if("tool".equals(role)){out.put(new JSONObject().put("type","function_call_output").put("call_id",message.getString("tool_call_id")).put("output",message.optString("content")));continue;}
-            JSONArray reasoning=message.optJSONArray("shell_provider_reasoning");if("assistant".equals(role)&&reasoning!=null)for(int j=0;j<reasoning.length();j++){JSONObject item=reasoning.optJSONObject(j);if(item==null||!"reasoning".equals(item.optString("type")))continue;JSONObject replay=deepSeekOfficial?deepSeekReasoning(item):new JSONObject(item.toString());if(replay!=null)out.put(replay);}
+            JSONArray reasoning=message.optJSONArray("shell_provider_reasoning");
+            if("assistant".equals(role)&&reasoning!=null)for(int j=0;j<reasoning.length();j++){
+                JSONObject item=reasoning.optJSONObject(j);
+                if(item==null||!"reasoning".equals(item.optString("type")))continue;
+                JSONObject replay=deepSeekOfficial?deepSeekReasoning(item):replayOpenAi?openAiReasoning(item):null;
+                if(replay!=null)out.put(replay);
+            }
             Object content=message.opt("content");
+            if(content instanceof JSONArray&&"user".equals(role))content=attachmentBlocks((JSONArray)content,true);
             if(content!=null&&content!=JSONObject.NULL&&(!(content instanceof String)||!((String)content).isEmpty()))out.put(new JSONObject().put("role",role).put("content",content));
             JSONArray calls=message.optJSONArray("tool_calls");if(calls!=null)for(int j=0;j<calls.length();j++){JSONObject tool=calls.getJSONObject(j),function=tool.getJSONObject("function");out.put(new JSONObject().put("type","function_call").put("call_id",tool.getString("id")).put("name",function.getString("name")).put("arguments",function.getString("arguments")));}
         }return out;
+    }
+    private static JSONObject openAiReasoning(JSONObject source) throws Exception {
+        String encrypted=source.optString("encrypted_content","");
+        if(encrypted.isEmpty()||source.isNull("encrypted_content"))return null;
+        return new JSONObject().put("type","reasoning").put("id",source.getString("id"))
+            .put("summary",source.optJSONArray("summary")==null?new JSONArray():source.getJSONArray("summary"))
+            .put("encrypted_content",encrypted);
     }
     private static JSONObject deepSeekReasoning(JSONObject source) throws Exception {
         JSONArray content=source.optJSONArray("content");if(content==null||content.length()==0)return null;
@@ -134,7 +191,7 @@ public final class AgentApiRequest {
             if("tool".equals(role)){role="user";content.put(new JSONObject().put("type","tool_result").put("tool_use_id",message.getString("tool_call_id")).put("content",message.optString("content")));}
             else{
                 JSONArray reasoning=message.optJSONArray("shell_provider_reasoning");if("assistant".equals(role)&&reasoning!=null)for(int j=0;j<reasoning.length();j++){JSONObject item=reasoning.optJSONObject(j);if(item!=null&&("redacted_thinking".equals(item.optString("type"))||"thinking".equals(item.optString("type"))&&item.has("signature")))content.put(new JSONObject(item.toString()));}
-                Object value=message.opt("content");if(value instanceof JSONArray){JSONArray values=(JSONArray)value;for(int j=0;j<values.length();j++)content.put(values.get(j));}else if(value instanceof String&&!((String)value).isEmpty())content.put(new JSONObject().put("type","text").put("text",value));
+                Object value=message.opt("content");if(value instanceof JSONArray){JSONArray values="user".equals(role)?attachmentBlocks((JSONArray)value,false):(JSONArray)value;for(int j=0;j<values.length();j++)content.put(values.get(j));}else if(value instanceof String&&!((String)value).isEmpty())content.put(new JSONObject().put("type","text").put("text",value));
                 JSONArray calls=message.optJSONArray("tool_calls");if(calls!=null)for(int j=0;j<calls.length();j++){JSONObject tool=calls.getJSONObject(j),function=tool.getJSONObject("function");content.put(new JSONObject().put("type","tool_use").put("id",tool.getString("id")).put("name",function.getString("name")).put("input",new JSONObject(function.getString("arguments"))));}
             }
             if(content.length()==0)continue;
@@ -142,5 +199,27 @@ public final class AgentApiRequest {
             if(previous!=null&&role.equals(previous.optString("role"))){JSONArray old=previous.getJSONArray("content");for(int j=0;j<content.length();j++)old.put(content.get(j));}
             else out.put(new JSONObject().put("role",role).put("content",content));
         }return out;
+    }
+    private static JSONArray attachmentBlocks(JSONArray source,boolean responses) throws Exception {
+        JSONArray result=new JSONArray();
+        for(int i=0;i<source.length();i++){
+            JSONObject part=source.getJSONObject(i);
+            String type=part.getString("type");
+            if(responses&&"text".equals(type)){
+                part=new JSONObject().put("type","input_text").put("text",part.getString("text"));
+            }else if("image_url".equals(type)){
+                String url=part.getJSONObject("image_url").getString("url");
+                if(responses)part=new JSONObject().put("type","input_image").put("image_url",url);
+                else{
+                    int delimiter=url.indexOf(";base64,");
+                    if(!url.startsWith("data:image/")||delimiter<0)throw new IllegalArgumentException("本机图片格式无效");
+                    JSONObject image=new JSONObject().put("type","base64").put("media_type",url.substring(5,delimiter))
+                        .put("data",url.substring(delimiter+";base64,".length()));
+                    part=new JSONObject().put("type","image").put("source",image);
+                }
+            }
+            result.put(part);
+        }
+        return result;
     }
 }

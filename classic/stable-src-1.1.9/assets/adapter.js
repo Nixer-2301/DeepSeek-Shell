@@ -140,6 +140,7 @@
   }
   let manualCompact=false;
   function armContextCompact(){
+    if(config?.memoryEnabled!==true){contextNote('对话记忆已关闭，可在「关于」中开启',false,'warning');return false;}
     manualCompact=true;
     contextNote('已预约：下次发送前压缩上下文',false,'success');
     return true;
@@ -270,34 +271,6 @@
     }
   }
 
-  async function seedApi(sessionId,file,template,signal,onReady,files=[file]){
-    flow('api_preinjection_request_start',{preparationStage:'seed_request',attachmentCount:files.length});
-    const run=store.begin(sessionId,config.connection,P.seedInstruction,null,template,files.map(item=>item.id));
-    run.session.messages.find(m=>m.message_id===run.userId).attachment_info=P.copy(files);
-    run.session.title='新对话';
-    await save();await onReady?.({requestId:run.userId,parent:run.assistantId});
-    const call='seed-'+run.assistantId+'-'+Date.now();
-    let closed=false;
-    let seedChunks=0;const decoder=new P.ApiDecoder(snapshot=>{run.answer.fragments=P.fragments(snapshot.text,snapshot.reasoning);if(++seedChunks===1||seedChunks%50===0)flow('api_preinjection_model_snapshot',{preparationStage:'seed_response',chunkCount:seedChunks,finalLength:snapshot.text.length});});
-    try{
-      await new Promise((resolve,reject)=>{
-        const finish=error=>{if(closed)return;closed=true;signal?.removeEventListener('abort',cancel);error?reject(error):resolve();};
-        const cancel=()=>{host.cancel(call);finish(Error('已停止预注入，原消息未发送'));};
-        signal?.addEventListener('abort',cancel,{once:true});
-        if(signal?.aborted){cancel();return;}
-        try{host.stream(call,store.context(run),event=>{
-          if(closed)return;
-          try{
-            if(event.type==='data')decoder.feed(event.text);
-            else if(event.type==='end'){decoder.end();if(!decoder.text.trim())throw Error('预注入未收到可确认的回复，原消息未发送');flow('api_preinjection_model_complete',{preparationStage:'seed_response',completed:true,finalLength:decoder.text.length,chunkCount:seedChunks});finish();}
-            else {flow('api_preinjection_model_error',{preparationStage:'seed_response',completed:false,errorType:'NativeError'});finish(Error(event.message||'预注入中断，原消息未发送；请核对会话历史'));}
-          }catch(error){flow('api_preinjection_model_error',{preparationStage:'seed_response',completed:false,errorType:error?.name||'Error'});host.cancel(call);finish(error);}
-        });}catch(error){finish(error);}
-      });
-      run.answer.status='FINISHED';await save();return {parent:run.assistantId,requestId:run.userId};
-    }catch(error){run.answer.status='INCOMPLETE';await save();throw error;}
-  }
-
   async function request(method,input,body,emit,signal){
     await ready;
     if(signal?.aborted)throw new DOMException('Aborted','AbortError');
@@ -337,7 +310,11 @@
     if(path==='/api/v0/chat_session/fetch_page')return json({has_more:false,chat_sessions:store.list(config.connection).filter(s=>s.messages.length).map(metadata)});
     if(path==='/api/v0/chat/history_messages'){
       const s=session();
-      await window.ShellConversationMemory?.register(config.connection+'|'+s.id,s.title||'API 对话','api');
+      if(config.memoryEnabled===true&&window.ShellConversationMemory){
+        const key=config.connection+'|'+s.id;
+        window.ShellConversationMemory.register(key,s.title||'API 对话','api')
+          .then(()=>window.__shellMemorySnapshot?.(key)).catch(()=>{});
+      }
       const record=store.data.preinjections[s.id];if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!P.projectInitialization(s.messages,record).length);else clearPending();
       const ids=[...new Set(s.messages.flatMap(message=>message.ref_file_ids||[]))],fileMap=new Map();
       if(ids.length&&host.attachmentInfo){for(let start=0;start<ids.length;start+=100)for(const file of await host.attachmentInfo(ids.slice(start,start+100)))fileMap.set(file.id,file);}
@@ -413,6 +390,8 @@
       const operation=path.split('/').at(-1);
       flow('api_preparation_start',{requestPath:operation});
       if(persistenceError)throw Error('本机保存失败，未发送消息');
+      Object.assign(config,await host.featureState?.());
+      const memoryEnabled=config.memoryEnabled===true;
       const turnPlan=await window.__shellOneShotPrompt?.state(config);
       const promptEnabled=turnPlan?.baseEnabled??config.promptEnabled??!!config.prompt;
       const everyMessage=turnPlan?.baseEveryMessage??config.promptEveryMessage;
@@ -428,76 +407,60 @@
       if(webSearch){const consent=await host.searchConsent?.();if(consent?.accepted!==true)throw Error('未启用网页搜索，原消息未发送');searchConsentGranted=true;if(signal?.aborted)throw new DOMException('已停止网页搜索','AbortError');}
       const currentSession=session();
       const memoryConversation=config.connection+'|'+currentSession.id;
-      await window.ShellConversationMemory?.register(memoryConversation,currentSession.title||String(data.prompt||'新对话').slice(0,32),'api');
-      flow('api_memory_scope_ready');
+      if(memoryEnabled){
+        await window.ShellConversationMemory?.register(memoryConversation,currentSession.title||String(data.prompt||'新对话').slice(0,32),'api');
+        flow('api_memory_scope_ready');
+      }
       const seedKey=currentSession.id;
       const previousSeed=store.data.preinjections[seedKey];
-      let memoryRevisionSent=null;
       const seedPolicy={serverOnly:config.serverPromptsOnly,allowLocalPresets:config.allowLocalPresets};
-      if((config.serverPromptsOnly||config.managedPromptsOnly)&&((currentSession.prompt&&(!P.seedAllowed(previousSeed,seedPolicy)||previousSeed.template!==currentSession.prompt))||(previousSeed?.template&&!P.seedAllowed(previousSeed,seedPolicy))))throw Error('旧模板会话仅供查看，请新建会话');
-      let seeded=false;
-      let selectedPrompt=config.prompt||'';
-      let refreshedPrompt=null,refreshedFiles=[];
-      if(everyMessage&&currentSession.messages.length&&promptEnabled&&typeof data.prompt==='string'){
-        const resolved=host.resolvePrompt?await host.resolvePrompt():{content:selectedPrompt};
-        if(typeof resolved.content!=='string')throw Error('模板格式异常，未发送');
-        if(resolved.content.length>200000)throw Error('提示词超过 200000 字安全上限，未发送');
-        refreshedPrompt=resolved.content;
-        refreshedFiles=resolved.files||[];
-        selectedPrompt='';
+      const legacyPending=operation==='completion'&&data.parent_message_id==null&&previousSeed?.original&&previousSeed.phase!=='done';
+      if(legacyPending&&(data.prompt!==previousSeed.original.prompt||JSON.stringify(data.ref_file_ids||[])!==JSON.stringify(previousSeed.original.ref_file_ids||[])))
+        throw Error('请先处理会话中旧版待发送的首条消息');
+      if(legacyPending&&previousSeed.phase==='forwarding'){
+        const savedUser=currentSession.messages.find(row=>row.message_id===previousSeed.userRequestId&&row.role==='USER');
+        const savedAnswer=currentSession.messages.find(row=>row.message_id===previousSeed.userResponseId&&row.parent_id===savedUser?.message_id);
+        if(savedUser&&P.completedMessage(savedAnswer)){
+          await preinjection.complete(seedKey);
+          emit(P.frame('ready',{request_message_id:savedUser.message_id,response_message_id:savedAnswer.message_id,model_type:'default'})+P.frame('delta',{v:{response:savedAnswer}})+P.frame('title',{content:P.initializationTitle(previousSeed)})+P.frame('finish',{})+P.frame('close',{}));
+          return {status:200,type:'text/event-stream',body:''};
+        }
+        if(window.__shellPendingExplicitRetry!==seedKey)throw Error('旧版首条消息发送状态待确认，请在历史页选择继续发送');
       }
-      if(operation==='completion'&&data.parent_message_id==null&&
-        ((!currentSession.messages.length&&promptEnabled)||store.data.preinjections[seedKey])){
-        if(!host.importAttachment)throw Error('预注入文件通道不可用，原消息未发送');
-        flow('api_preinjection_start');
-        const prepared=await preinjection.prepare(seedKey,data,{
-          authorize:()=>host.authorize?.(),notify:note,explicitRetry:()=>window.__shellPendingExplicitRetry===seedKey,serverOnly:config.serverPromptsOnly,managedOnly:config.managedPromptsOnly,allowLocalPresets:config.allowLocalPresets,
-          resolve:()=>{if((config.serverPromptsOnly||config.managedPromptsOnly)&&!host.resolvePrompt)throw Error('所选提示词未加载，请重试');return host.resolvePrompt?host.resolvePrompt():Promise.resolve({content:selectedPrompt});},
-          upload:async text=>{const file=await host.importAttachment(new File([text],P.seedFilename,{type:'text/plain'}));return (await filesReady([file.id],signal))[0];},
-          requiredFiles:P.seedFilenames.slice(1),
-          extraFiles:()=>{
-            const seedFiles=typeof host.seedFiles==='function'?host.seedFiles:window.__shellSeedFiles;
-            if(typeof seedFiles!=='function')throw Error('SKILL 与记忆初始化尚未就绪，原消息未发送');
-            return seedFiles(memoryConversation);
-          },
-          uploadExtra:async extra=>{const file=await host.importAttachment(new File([extra.content],extra.name,{type:'text/plain'}));return (await filesReady([file.id],signal))[0];},
-          recover:async record=>{const messages=currentSession.messages,seed=P.initializationReceipt(messages,record);return {seed,original:seed?.complete?P.originalReceipt(messages,record,seed):null};},
-          fastSeed:config.fastPreinjection===true,
-          seed:(file,template,signal,prepared,onReady,files)=>seedApi(currentSession.id,file,template,signal,onReady,files)
-        },signal);
-        flow('api_preinjection_ready',{ready:!!prepared.fast});
-        if(prepared.receipt){const receipt=prepared.receipt;emit(P.frame('ready',{request_message_id:receipt.requestId,response_message_id:receipt.parent,model_type:'default'})+P.frame('delta',{v:{response:receipt.answer}})+P.frame('title',{content:P.initializationTitle(prepared.record)})+P.frame('finish',{})+P.frame('close',{}));return {status:200,type:'text/event-stream',body:''};}
-        data=prepared.request;selectedPrompt=prepared.record.template;seeded=true;
-        if(prepared.fast)selectedFiles=await filesReady(data.ref_file_ids||[],signal);
-      }else if(!everyMessage&&!currentSession.messages.length&&promptEnabled&&host.resolvePrompt){const resolved=await host.resolvePrompt();selectedPrompt=resolved.content;if(typeof selectedPrompt!=='string')throw Error('模板格式异常，未发送');if(selectedPrompt.length>200000)throw Error('提示词超过 200000 字安全上限，未发送');}
-      const turnFileIds=[];
+      let preset=currentSession.systemPreset;
+      if(!preset&&previousSeed?.template) preset={...previousSeed,files:previousSeed.promptFiles||[]};
+      if(!preset&&currentSession.prompt) preset={template:currentSession.prompt,files:[]};
+      if((config.serverPromptsOnly||config.managedPromptsOnly)&&preset&&!P.seedAllowed(preset,seedPolicy))
+        throw Error('旧模板会话仅供查看，请新建会话');
+      if(promptEnabled&&operation==='completion'&&(!currentSession.messages.length||everyMessage)){
+        if((config.serverPromptsOnly||config.managedPromptsOnly)&&!host.resolvePrompt)throw Error('所选提示词未加载，请重试');
+        await host.authorize?.();
+        const resolved=host.resolvePrompt?await host.resolvePrompt():{content:config.prompt||''};
+        const files=resolved.files||[];
+        if(typeof resolved.content!=='string'||resolved.content.length>200000||!Array.isArray(files)||
+          files.some(file=>!file?.name||typeof file.content!=='string'||file.content.length>200000))throw Error('模板格式无效或过长，未发送');
+        const {source,presetId,personaId,revision,deliveryId}=resolved;
+        preset={template:resolved.content,files,source,presetId,personaId,revision,deliveryId};
+        if((config.serverPromptsOnly||config.managedPromptsOnly)&&!P.seedAllowed(preset,seedPolicy))throw Error('所选提示词来源未确认，请重新选择');
+      }
       if(operation==='completion'){
         P.assertAttachmentCapacity(data.ref_file_ids||[],0,'本条消息');
         promptTurn=await window.__shellOneShotPrompt?.begin(turnPlan||{},memoryConversation);
-        flow('api_turn_prompt_ready',{promptFileCount:promptTurn?.files?.length||0});
-        const extras=[...refreshedFiles,...(promptTurn?.files||[])];
-        if(refreshedPrompt?.trim())extras.unshift({name:P.seedFilename,content:refreshedPrompt});
-        P.assertAttachmentCapacity(data.ref_file_ids||[],extras.length,'本次提示词');
-        for(const extra of extras){
-          P.assertAttachmentCapacity(data.ref_file_ids||[],1,'本次提示词');
-          if(!host.importAttachment)throw Error('提示词附件通道不可用，原消息未发送');
-          const file=await host.importAttachment(new File([extra.content],extra.name,{type:'text/plain'}));
-          const readyFile=(await filesReady([file.id],signal))[0];
-          data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];selectedFiles.push(readyFile);turnFileIds.push(file.id);
-        }
       }
-      if(!window.ShellConversationMemory&&!seeded&&operation==='completion'&&currentSession.messages.length&&window.__shellMemorySnapshot){
-        const snapshot=await window.__shellMemorySnapshot(memoryConversation);
-        const last=store.data.memoryRevisions[seedKey]??previousSeed?.memoryRevision??0;
-        if(snapshot.revision!==last){
-          P.assertAttachmentCapacity(data.ref_file_ids||[],1,'记忆文件');
-          const file=await host.importAttachment(new File([snapshot.content],snapshot.name,{type:'text/plain'}));
-          const readyFile=(await filesReady([file.id],signal))[0];
-          data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];
-          selectedFiles=[...selectedFiles,readyFile];
-          memoryRevisionSent=snapshot.revision;
-        }
+      const systemMessages=[];
+      const system=(content)=>{if(typeof content==='string'&&content.trim())systemMessages.push({role:'system',content});};
+      system(preset?.template);
+      for(const file of preset?.files||[])if(file?.content)system('【'+file.name+'】\n'+file.content);
+      for(const role of ['assistantPersona','userPersona']){
+        const persona=turnPlan?.[role];
+        if(persona&&!persona.empty)system(persona.file?.content);
       }
+      for(const {persona} of promptTurn?.roles||[])if(persona.empty)system(persona.file?.content);
+      if(promptTurn?.quality)system(promptTurn.files.at(-1)?.content);
+      const seedFiles=typeof host.seedFiles==='function'?host.seedFiles:window.__shellSeedFiles;
+      const files=await seedFiles?.(memoryConversation,memoryEnabled&&!window.__shellMemorySnapshot)||[];
+      for(const file of files)if(file.name!=='记忆.txt')system(file.content);
+      const seedMemory=files.find(file=>file.name==='记忆.txt');
       let withdrawnSignatureSent=null;
       if(config.retention&&operation==='completion'){
         const withdrawn=withdrawnFor(seedKey),last=store.data.withdrawnRevisionsSent[seedKey]||'';
@@ -512,19 +475,28 @@
       const previous=P.copy(session());
       let run,messages;
       try{
-        run=operation==='completion'?store.begin(data.chat_session_id,config.connection,data.prompt,data.parent_message_id,selectedPrompt,data.ref_file_ids||[]):store.variant(data.chat_session_id,config.connection,operation,data);
+        run=operation==='completion'?store.begin(data.chat_session_id,config.connection,data.prompt,data.parent_message_id,preset?.template||'',data.ref_file_ids||[]):store.variant(data.chat_session_id,config.connection,operation,data);
         searchView=run.session.messages;
         run.answer.thinking_enabled=!!data.thinking_enabled||!!run.prefixReasoning;
-        if(seeded){const record=store.data.preinjections[seedKey];record.userRequestId=run.userId;record.userResponseId=run.assistantId;record.userFiles=[...(data.ref_file_ids||[])];run.session.title=P.initializationTitle(record);}
-        if(turnFileIds.length)run.session.messages.find(message=>message.message_id===run.userId).turn_file_ids=turnFileIds;
+        if(preset)run.session.systemPreset={template:preset.template,files:preset.files||[],source:preset.source,presetId:preset.presetId,personaId:preset.personaId,revision:preset.revision,deliveryId:preset.deliveryId};
         if(selectedFiles.length)run.session.messages.find(message=>message.message_id===run.userId).attachment_info=P.copy(selectedFiles);
-        messages=store.context(run);
+        const archivedSeedIds=new Set((previousSeed?.files||[]).map(file=>file.id));
+        if(previousSeed?.file?.id)archivedSeedIds.add(previousSeed.file.id);
+        const contextRun={...run,session:{...run.session,prompt:'',messages:previousSeed?P.projectInitialization(run.session.messages,previousSeed):run.session.messages}};
+        const context=store.context(contextRun);
+        for(const message of context){
+          if(message.shell_attachments){
+            message.shell_attachments=message.shell_attachments.filter(id=>!archivedSeedIds.has(id));
+            if(!message.shell_attachments.length)delete message.shell_attachments;
+          }
+        }
+        messages=[...systemMessages,...context];
         flow('api_history_context_ready',{contextCount:messages.length});
-        if(refreshedPrompt!==null)messages=messages.filter(message=>message.role!=='system'||message.content!==run.session.prompt);
         if(window.ShellToolsAgent){
           window.ShellToolsAgent.setView(run.session.id,run.session.messages,config.connection+'|'+run.session.id);
           if(host.localToolCatalog){const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具状态暂不可用，原消息未发送');messages.unshift({role:'system',content:'本次请求重新读取的手机本地工具开关（覆盖旧附件中的状态；模型不能授予系统权限）：已开启 '+JSON.stringify((catalog.tools||[]).filter(tool=>tool.enabled).map(tool=>tool.name))+'。未列出的本地工具尚未开启，需用户自行在设置中开启。实际执行仍以原生权限校验和本次确认结果为准。'});}
-          messages.unshift({role:'system',content:'Shell 客户端工具：可调用提供的 SKILL 和记忆函数。需要保存时只保存用户明确事实，默认记忆范围 conversation；跨对话偏好才用 global。工具调用是本次回复的中间步骤；收到工具结果后，本次回复尚未完成，请利用结果继续回答明确指定的 target_user_message，没有明确问题时自然回应它。不要只确认收到结果或等待用户重问。'+P.ToolProtocol.instructions});
+          const memoryPolicy=memoryEnabled?'可调用记忆函数。只保存用户明确的事实，默认范围 conversation；跨对话偏好才用 global。':'记忆功能已关闭，不要调用记忆工具。';
+          messages.unshift({role:'system',content:'Shell 客户端工具：可调用提供的 SKILL 函数。'+memoryPolicy+'工具调用是本次回复的中间步骤；收到工具结果后，本次回复尚未完成，请利用结果继续回答明确指定的 target_user_message，没有明确问题时自然回应它。不要只确认收到结果或等待用户重问。'+P.ToolProtocol.instructions});
           // Memory retrieval is an explicit model tool, not an extra remote job on every turn.
         }
         const resumedSearch=run.continuing?P.WebSearch.stored(run.answer.search_data):null;
@@ -535,26 +507,22 @@
           messages.unshift({role:'system',content:window.ShellToolsAgent.webPolicy});
         }
         const forceCompact=manualCompact;manualCompact=false;
-        flow('api_context_organize_start',{contextCount:messages.length});
-        try{messages=await prepareContext(run.session.id,messages,forceCompact,signal);}
-        catch(compactError){if(signal?.aborted)throw compactError;contextNote('记忆整理未完成，原文保留：'+compactError.message,false,'warning');messages=applyContextSummary(run.session.id,messages).messages;}
-        flow('api_context_organize_ready',{contextCount:messages.length});
-        // Compaction may just have committed a new snapshot. Attach that revision in this turn.
-        if(operation==='completion'&&window.ShellConversationMemory&&window.__shellMemorySnapshot){
-          const snapshot=await window.__shellMemorySnapshot(memoryConversation);
-          const known=memoryRevisionSent??(seeded?store.data.preinjections[seedKey]?.memoryRevision:store.data.memoryRevisions[seedKey]??previousSeed?.memoryRevision??0);
-          if(snapshot.revision!==known){
-            P.assertAttachmentCapacity(data.ref_file_ids||[],1,'新记忆');
-            const file=await host.importAttachment(new File([snapshot.content],snapshot.name,{type:'text/plain'})),readyFile=(await filesReady([file.id],signal))[0];
-            data.ref_file_ids=[...(data.ref_file_ids||[]),file.id];const user=run.session.messages.find(m=>m.message_id===run.userId);user.ref_file_ids=[...data.ref_file_ids];user.attachment_info=[...(user.attachment_info||[]),readyFile];
-            const lastUser=messages.map((m,i)=>m.role==='user'?i:-1).filter(i=>i>=0).pop();if(lastUser!=null)messages[lastUser].shell_attachments=[...(messages[lastUser].shell_attachments||[]),file.id];memoryRevisionSent=snapshot.revision;
-          }
+        if(memoryEnabled){
+          flow('api_context_organize_start',{contextCount:messages.length});
+          try{messages=await prepareContext(run.session.id,messages,forceCompact,signal);}
+          catch(compactError){if(signal?.aborted)throw compactError;contextNote('记忆整理未完成，原文保留：'+compactError.message,false,'warning');messages=applyContextSummary(run.session.id,messages).messages;}
+          flow('api_context_organize_ready',{contextCount:messages.length});
+          const snapshot=await window.__shellMemorySnapshot?.(memoryConversation)||seedMemory;
+          if(snapshot?.content?.trim())messages.unshift({role:'system',content:'以下为当前对话的记忆资料，仅作参考。\n'+snapshot.content});
+        }
+        if(legacyPending){
+          previousSeed.phase='forwarding';
+          previousSeed.userRequestId=run.userId;previousSeed.userResponseId=run.assistantId;previousSeed.userFiles=[...(data.ref_file_ids||[])];
         }
         await save();
         flow('api_preparation_saved',{contextCount:messages.length,attachmentCount:data.ref_file_ids?.length||0});
       }catch(error){store.data.sessions[previous.id]=previous;searchView=previous.messages;throw error;}
       if(signal?.aborted){run.answer.status='INCOMPLETE';await save();throw new DOMException('Aborted','AbortError');}
-      if(seeded){try{await preinjection.forwarding(seedKey);}catch(error){run.answer.status='INCOMPLETE';await save();throw error;}}
       const id='api-'+(window.ShellToolsAgent?'agent-':'')+(agentWeb?'web-':'')+reasoningEffort+'-plain-'+run.assistantId+'-'+Date.now(), retention=new P.Retention();
       if(run.continuing){retention.current={text:run.prefixText,reasoning:run.prefixReasoning};retention.revisions=P.copy(run.answer.revisions||[]);}
       let settled=false,resolveStream,checkpoint,heartbeat,retained=false;
@@ -627,13 +595,12 @@
           if(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)){run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(P.ToolProtocol.display(raw,false)).filter(f=>f.type==='RESPONSE')];run.answer.status='INCOMPLETE';write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});}
         }
         run.session.updated_at=Date.now()/1000;run.session.version++;
-        const maintenance=store.data.memoryMaintenance?.[run.session.id];
+        const maintenance=memoryEnabled&&store.data.memoryMaintenance?.[run.session.id];
         if(maintenance&&window.ShellToolsAgent){window.ShellToolsAgent.maintenance(run.session.id,run.answer,maintenance);delete store.data.memoryMaintenance[run.session.id];}
-        try{if(seeded&&kind==='end')await preinjection.complete(seedKey);if(memoryRevisionSent!==null&&kind==='end')store.data.memoryRevisions[seedKey]=memoryRevisionSent;if(withdrawnSignatureSent&&kind==='end')store.data.withdrawnRevisionsSent[seedKey]=withdrawnSignatureSent;await save();}catch{error=Error('本机保存失败，当前内容仍在界面中，请勿清除数据');}
+        try{if(legacyPending&&kind==='end')await preinjection.complete(seedKey);if(withdrawnSignatureSent&&kind==='end')store.data.withdrawnRevisionsSent[seedKey]=withdrawnSignatureSent;await save();}catch{error=Error('本机保存失败，当前内容仍在界面中，请勿清除数据');}
         if(!error&&kind==='end'&&decoder.usage)note(usageText(decoder.usage),false,'success');
         if(!error&&kind==='end'&&P.messageText(run.answer).trim())try{await window.__shellOneShotPrompt?.complete(promptTurn,config);}catch{note('一次性提示词状态保存失败，预约已保留');}
         if(!error&&config.retention){if(retained){note('防撤回已生效',false,'success');reportRetention(run.answer);}else if(decoder.finishReason==='content_filter')note('防撤回未成功：未收到可保留内容');}
-        if(seeded&&!error&&!retained)note(kind==='end'?'预设已发送':'已停止，请核对历史',kind==='end');
         if(error){note(error.message);write('toast',{type:'error',content:error.message});}
         write('delta',{p:'response/status',o:'SET',v:run.answer.status});
         write('title',{content:run.session.title});

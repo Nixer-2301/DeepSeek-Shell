@@ -5,13 +5,13 @@
   if (window.__shellProtocolGuard) return;
   window.__shellProtocolGuard = true;
   const unavailable = '工具指令未执行：本机工具通道未就绪，指令已隐藏。';
-  const protocolPrefix = /<(?:tool_use|tool_call|tool_step|final_answer)\b/i;
+  const protocolPrefix = /<\/?(?:tool_use|tool_call|tool_step|final[_ -]answer)\b/i;
   const fallback = raw => {
     let text = String(raw || ''), hasTool = false;
     text = text.replace(/<(tool_use|tool_call)\b[^>]*>[\s\S]*?(?:<\/\1>|$)/gi, () => { hasTool = true; return ''; });
     text = text.replace(/<tool_step\b[^>]*>[\s\S]*?(?:<\/tool_step>|$)/gi, () => { hasTool = true; return ''; });
-    text = text.replace(/<final_answer\b[^>]*>([\s\S]*?)(?:<\/final_answer>|$)/gi, '$1');
-    if (protocolPrefix.test(String(raw || '')) && !/<\/final_answer\s*>/i.test(String(raw || ''))) hasTool = true;
+    text = text.replace(/<final[_ -]answer\b[^>]*>([\s\S]*?)(?:<\/final[_ -]answer>|$)/gi, '$1');
+    if (protocolPrefix.test(String(raw || '')) && !/<\/final[_ -]answer\s*>/i.test(String(raw || ''))) hasTool = true;
     return [text.trim(), hasTool ? unavailable : ''].filter(Boolean).join('\n\n');
   };
   const sanitize = raw => {

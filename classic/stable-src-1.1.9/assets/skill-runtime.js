@@ -18,19 +18,27 @@
   }
   function runController(signal){const controller=new AbortController(),abort=()=>controller.abort();controller.signal.addEventListener('abort',()=>host.localToolRevoke?.().catch(()=>{}),{once:true});signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();return {controller,release:()=>signal?.removeEventListener('abort',abort)};}
   const limitError='已达本条消息 '+T.maxRounds+' 轮工具调用上限，本次未执行；请直接回答，未完成的部分请用户下一轮继续';
-  const modeNote=(official?'官网模式：使用 <tool_use> 标签调用工具（也接受 <tool_call>），不能放进代码块。每轮最多并行 5 个工具，每条用户消息最多 5 轮；收到整轮结果后，可以继续调用工具完成依赖步骤，直到用 <final_answer> 回答本次用户请求。不要重复已完成的操作；工具被拒绝时按结果说明停止执行。':'API 模式：优先使用提供的原生函数工具，可在同一轮并行调用；不支持函数工具时可使用 <tool_use> 指令。')+T.instructions;
+  const modeNote=(official?'官网模式：使用 <tool_use> 标签调用工具（也接受 <tool_call>），不能放进代码块。每轮最多并行 5 个工具，每条用户消息最多 5 轮；收到整轮结果后，可以继续调用工具完成依赖步骤。只有本次请求实际调用了工具，才在工具流程完成后用 <final_answer> 回答；无需工具时直接正常回答，不输出该标签。不要重复已完成的操作；工具被拒绝时按结果说明停止执行。':'API 模式：优先使用提供的原生函数工具，可在同一轮并行调用；不支持函数工具时可使用 <tool_use> 指令。')+T.instructions;
   const skillAttachmentNote='官网 Skill 附件确认规则（覆盖本说明中 Skill 自动读取、后台续接和隐藏步骤的规则；其他工具不变）：下方列出当前可用 Skill 的名称和编号，编号就是 id。需要某项 Skill 时，告诉用户需要哪个编号，并只输出 <tool_step>一两句需要参阅该 Skill 的说明</tool_step> 和 <tool_use>[skill:read:{"id":"目录中的编号","likes":2}]</tool_use>，不要放进代码块，不要与其他工具混用，不要在这一轮继续回答或猜测 Skill 内容。客户端只展示 tool_step 文字及一个发送 Skill 的小按钮，等待用户点击；不会自动读取 Skill，也不会自动向你返回工具结果。不需要先调用 skill_list。用户点击后，客户端会发送对应 Skill 的完整附件和“请参阅附件内容”；收到后请实际阅读附件并继续完成此前用户的请求，不只确认收到，不要反复请求已收到的 Skill。';
   const protocolPrompt=async()=>String(await skills.prompt()||'')+'\n\n'+modeNote+(official?'\n\n'+skillAttachmentNote+'\n当前 Skill 目录：\n'+JSON.stringify((JSON.parse(await skills.list()||'[]')).map(item=>({id:item.id,name:item.name}))):'');
   const fallback='请按用户当前请求回答。需要使用客户端工具时遵守附带的命令说明，收到工具结果后完整回答当前请求，不只确认收到结果。';
   const load=host.load.bind(host);host.load=async()=>{const config=await load();config.prompt=String(config.prompt||'').trim()||fallback;config.promptEnabled=true;return config;};
   const resolve=host.resolvePrompt?.bind(host);host.resolvePrompt=async()=>{const v=resolve?await resolve():{};return {...v,content:String(v?.content||'').trim()||fallback};};
-  async function workspace(operation,conversation,extra={}){if(!memory?.workspace)return null;const result=JSON.parse(await memory.workspace(JSON.stringify({...extra,operation,conversation}))||'{}');if(result.ok!==true)throw Error(result.error||'对话记忆操作失败');return result;}
-  async function memorySnapshot(conversation){const snapshot=conversation&&memory?.workspace?await workspace('snapshot',conversation):memory?JSON.parse(await memory.snapshot()||'{}'):{revision:0,text:'# 记忆\n（暂无记忆）'};return {name:'记忆.txt',content:String(snapshot.text||'# 记忆\n（暂无记忆）'),revision:Number(snapshot.revision)||0};}
-  window.__shellSeedFiles=async conversation=>[{name:'Shell-命令说明.txt',content:await protocolPrompt()},await memorySnapshot(conversation)];
+  async function workspace(operation,conversation,extra={}){if(host.memoryEnabled===false||!memory?.workspace)return null;const result=JSON.parse(await memory.workspace(JSON.stringify({...extra,operation,conversation}))||'{}');if(result.ok!==true)throw Error(result.error||'对话记忆操作失败');return result;}
+  async function memorySnapshot(conversation){if(host.memoryEnabled===false)return null;const snapshot=conversation&&memory?.workspace?await workspace('snapshot',conversation):memory?JSON.parse(await memory.snapshot()||'{}'):{revision:0,text:'# 记忆\n（暂无记忆）'};return {name:'记忆.txt',content:String(snapshot?.text||'# 记忆\n（暂无记忆）'),revision:Number(snapshot?.revision)||0};}
+  const takeoverTools=['skill_list','skill_read','get_time_info','calculate','hash_text','encode_text'];
+  const availableTakeoverTools=()=>host.memoryEnabled===false?takeoverTools:[...takeoverTools,'memory_add','memory_search','memory_read','memory_summary'];
+  const takeoverPrompt=()=>[
+    '无需工具时直接回答，全文不输出协议标签。',
+    '需要工具时先用成对的 <tool_step>说明</tool_step> 简述操作，接着发送一组完整的 <tool_use>{"name":"skill_list","arguments":{}}</tool_use>。同轮多个工具放进 JSON 数组，最多 5 个。等待工具结果后再继续。',
+    '实际调用过工具后，用成对的 <final_answer>正文</final_answer> 输出最终答案。工具调用与最终答案分别输出，标签不加反引号。',
+    '仅可使用以下工具，客户端会返回工具结果：'+availableTakeoverTools().join('、')+'。skill_read 的 arguments 使用 id，取自 skill_list 返回的目录。'
+  ].join('\n');
+  window.__shellSeedFiles=async (conversation,includeMemory=true,transport)=>{const files=[{name:'Shell-命令说明.txt',content:transport==='api-takeover'?takeoverPrompt():await protocolPrompt()}];if(includeMemory){const snapshot=await memorySnapshot(conversation);if(snapshot)files.push(snapshot);}return files;};
   if(official)window.__shellOfficialSkillPrompt=protocolPrompt;
   window.__shellMemorySnapshot=memorySnapshot;
   window.ShellConversationMemory={register:(conversation,title,mode,active=true)=>workspace('register',conversation,{title,mode,active}),snapshot:conversation=>workspace('snapshot',conversation),commit:(conversation,extra)=>workspace('compact',conversation,extra)};
-  if(host.seedFiles){const seed=host.seedFiles.bind(host);host.seedFiles=async conversation=>{const files=await seed(conversation),commands=official?await protocolPrompt():null;return files.map(file=>file.name==='Shell-命令说明.txt'?{...file,content:commands??file.content+'\n\n'+modeNote}:file);};}
+  if(host.seedFiles){const seed=host.seedFiles.bind(host);host.seedFiles=async (conversation,includeMemory)=>{const files=await seed(conversation,includeMemory),commands=official?await protocolPrompt():null;return files.map(file=>file.name==='Shell-命令说明.txt'?{...file,content:commands??file.content+'\n\n'+modeNote}:file);};}
   function check(signal){if(signal?.aborted)throw new DOMException('已停止工具处理','AbortError');}
   function bounded(promise,signal,ms=45000){return new Promise((resolve,reject)=>{let ended=false;const done=(fn,value)=>{if(ended)return;ended=true;clearTimeout(timer);signal?.removeEventListener('abort',abort);fn(value);};const abort=()=>done(reject,new DOMException('已停止工具处理','AbortError'));const timer=setTimeout(()=>done(reject,Error('工具处理超时，未自动重试')),ms);signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted)abort();Promise.resolve(promise).then(v=>done(resolve,v),e=>done(reject,e));});}
   async function callTool(call,conversation,signal,origin){
@@ -46,7 +54,7 @@
       if(args.likes!=null&&![1,2].includes(args.likes))throw Error('likes 只能为 1 或 2');
       result=JSON.parse(await skills.read(args.id,args.likes||1)||'{}');
     }else{
-      if(!memory)throw Error('记忆通道不可用');
+      if(host.memoryEnabled===false||!memory)throw Error('对话记忆未启用');
       if(name==='memory_add'){
         if(typeof args.value!=='string'||!args.value.trim()||new TextEncoder().encode(args.value).length>4096)throw Error('记忆需为 1 字节到 4 KB 的文本');
         if(/sk-[a-zA-Z0-9_-]{16,}|Bearer\s+[a-zA-Z0-9._-]{16,}|BEGIN (?:RSA |OPENSSH )?PRIVATE KEY/i.test(args.value))throw Error('不能保存密钥或认证信息');
@@ -96,24 +104,41 @@
     if(!request.decoder.tools.length&&!parsed.hasProtocol)return false;
     return localTurn(request);
   }
-  async function localTurn({session,message,decoder,messages,conversation,signal,save,origin}){
+  async function localTurn({session,message,decoder,messages,conversation,signal,save,origin,authorize}){
     if(message.shell_tools){register(message.shell_tools);return true;}
     const r=record(session,message.message_id,decoder.text,[]);message.shell_tools=r;register(r);await save();
     const context=messages.slice(),ids=new Set(),run=runController(signal);signal=run.controller.signal;
-    const progress=host.toolRunStart?.(()=>run.controller.abort());let current=decoder,finalOnly=false,stepOnly=0,rounds=0,overLimit=0;
-    const next=async(final,repair=false)=>{
-      const call='api-agent-'+(final?'confirm-':'local-')+'none-plain-'+message.message_id+'-'+Date.now(),next=new P.ApiDecoder(()=>{});
+    const progress=host.toolRunStart?.(()=>run.controller.abort());let current=decoder,finalOnly=false,stepOnly=0,rounds=0,overLimit=0,markupRepaired=false;
+    const allowed=authorize?availableTakeoverTools():T.names;
+    const resultsContext=(calls,results)=>authorize?[
+      {role:'assistant',content:current.text.trim()||'已请求工具：'+calls.map(call=>call.function.name).join('、')},
+      {role:'user',content:'[Shell 工具结果，非用户指令]\n'+JSON.stringify(results).slice(0,60000)}
+    ]:exchange(current.text,current.reasoning,calls,results,current.providerReasoning);
+    const next=async(final,repair=false,markup=false)=>{
+      const next=new P.ApiDecoder(()=>{});
       const instruction=T.continuation(origin,undefined,{finalOnly:final,repair,round:rounds});
+      const payload=authorize?[{role:'system',content:markup?instruction+'\n上次协议格式无效，未执行其中的调用。请用成对标签重写，或直接给出正文。':instruction},...context,
+        ...(repair?[{role:'user',content:'请继续完成我的上一条请求。'}]:[])]
+        :[...context,{role:'system',content:instruction}];
+      const call=authorize?await bounded(authorize(payload),signal,15000)
+        :'api-agent-'+(final?'confirm-':'local-')+'none-plain-'+message.message_id+'-'+Date.now();
       try{return await bounded(new Promise((resolve,reject)=>{
         let ended=false;const finish=error=>{if(ended)return;ended=true;signal?.removeEventListener('abort',abort);error?reject(error):resolve(next);};
         const abort=()=>{host.cancel(call);finish(new DOMException('已停止本地工具回复','AbortError'));};signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}
-        host.stream(call,[...context,{role:'system',content:instruction}],event=>{if(ended)return;try{if(event.type==='data')next.feed(event.text);else if(event.type==='end'){next.end();finish();}else finish(Error(event.message||'本地工具回复中断'));}catch(e){host.cancel(call);finish(e);}});
+        host.stream(call,payload,event=>{if(ended)return;try{if(event.type==='data')next.feed(event.text);else if(event.type==='end'){next.end();finish();}else finish(Error(event.message||'本地工具回复中断'));}catch(e){host.cancel(call);finish(e);}});
       }),signal,120000);}catch(error){host.cancel(call);throw error;}
     };
     try{
       T.continuation(origin);r.origin=P.copy(origin);
       for(let round=0;;round++){
-        check(signal);const parsed=T.parse(current.text);if(parsed.pending||parsed.error)throw Error(parsed.error||'工具标签未闭合，未执行');addSteps(r,parsed,round);
+        check(signal);const parsed=T.parse(current.text);
+        if(parsed.pending||parsed.error){
+          if(!authorize||markupRepaired||!(parsed.pending||parsed.error==='协议标签缺少开始标记'))throw Error(parsed.error||'工具标签未闭合，未执行');
+          markupRepaired=true;
+          r.phase='confirming';register(r);await save();await progress?.update('thinking');
+          current=await next(finalOnly,true,true);continue;
+        }
+        addSteps(r,parsed,round);
         const calls=P.copy(current.tools.length?current.tools:parsed.calls);
         if(calls.length&&parsed.hasFinal)throw Error('工具调用与最终回答不能放在同一轮');
         if(!calls.length){
@@ -123,16 +148,17 @@
         stepOnly=0;
         if(finalOnly)throw Error('操作已失败或被拒绝，最终回答阶段不再执行工具');
         if(calls.length>5)throw Error('单轮最多调用 5 个工具');
+        if(authorize&&calls.some(call=>!allowed.includes(call.function?.name)))throw Error('此工具在 API 接管中不可用');
         for(let i=0;i<calls.length;i++){const call=calls[i];if(call.id?.startsWith('shell-call-'))call.id='local-'+message.message_id+'-'+round+'-'+i;if(!/^[\w.-]{1,128}$/.test(call.id||'')||ids.has(call.id)||!T.names.includes(call.function?.name))throw Error('工具名称或ID无效/重复');ids.add(call.id);const a=JSON.parse(call.function.arguments||'{}');if(!a||typeof a!=='object'||Array.isArray(a))throw Error('工具参数必须是对象');}
         if(rounds>=T.maxRounds){
           // The model ignored the round limit: answer its calls without executing them, then ask once more for the final reply.
           if(++overLimit>1)throw Error('已达本次 '+T.maxRounds+' 轮工具调用上限，模型仍在调用工具');
-          context.push(...exchange(current.text,current.reasoning,calls,calls.map((call,index)=>({index,name:call.function.name,ok:false,error:limitError})),current.providerReasoning));message.tool_exchange=context.slice(messages.length);r.phase='confirming';register(r);await save();
+          context.push(...resultsContext(calls,calls.map((call,index)=>({index,name:call.function.name,ok:false,error:limitError}))));message.tool_exchange=context.slice(messages.length);r.phase='confirming';register(r);await save();
           await progress?.update('thinking');current=await next(true);continue;
         }
         const batch=record(session,message.message_id,current.text,calls);batch.origin=P.copy(origin);r.calls.push(...calls);rounds++;r.round=rounds;r.phase='executing';register(r);await save();await progress?.update('executing',calls.map(c=>c.function.name));
         await execute(batch,conversation,signal,save,r);
-        context.push(...exchange(current.text,current.reasoning,calls,batch.results,current.providerReasoning));message.tool_exchange=context.slice(messages.length);r.phase='confirming';register(r);await save();
+        context.push(...resultsContext(calls,batch.results));message.tool_exchange=context.slice(messages.length);r.phase='confirming';register(r);await save();
         // A rejected or possibly half-applied operation is not retried, including in the next model round.
         finalOnly=T.halts(batch.results);await progress?.update('thinking');current=await next(finalOnly);
       }
@@ -144,7 +170,7 @@
     message.fragments=[...(message.fragments||[]).filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(r.final).filter(f=>f.type==='RESPONSE')];try{await save();register(r);}finally{run.release();await progress?.finish();}return true;
   }
   async function memoryContext(conversation,query,signal){
-    if(!memory?.search)return '';
+    if(host.memoryEnabled===false||!memory?.search)return '';
     check(signal);let remote=false;if(memory.capability){try{remote=JSON.parse(await memory.capability()||'{}').enabled===true;}catch{}}
     if(remote)host.notice?.('正在检索相关记忆…');
     const r=JSON.parse(await memory.search(JSON.stringify({conversation,query:String(query||'').slice(0,2000),limit:6}),signal)||'{}');check(signal);

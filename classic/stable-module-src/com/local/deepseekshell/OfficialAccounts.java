@@ -6,6 +6,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.view.inputmethod.EditorInfo;
 import android.webkit.ValueCallback;
+import android.webkit.WebView;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -83,12 +84,18 @@ public final class OfficialAccounts {
         catch(Exception error){android.widget.Toast.makeText(owner,"官网账号尚未就绪",android.widget.Toast.LENGTH_SHORT).show();return;}
         LinearLayout content=MarketUi.vertical(owner);
         int pad=MarketUi.dp(owner,18);content.setPadding(pad,pad,pad,pad);
-        Dialog dialog=ShellPage.show(owner,"官网账号",content);
+        Dialog dialog=ShellPage.show(owner,"接管设置",content);
         render(owner,prefs,dialog,content,null,true);
     }
 
     private static void render(Activity owner,SharedPreferences prefs,Dialog dialog,LinearLayout content,String warning,boolean autoProbe) {
         content.removeAllViews();
+        content.addView(MarketUi.text(owner,"API 接管",16,MarketUi.TEXT));
+        content.addView(ChatFeatures.toggle(owner,"官网额度用尽时提示接管",ChatFeatures.QUOTA,()->refreshTakeover(owner)),MarketUi.spaced(owner,-2,8));
+        content.addView(ChatFeatures.toggle(owner,"官网新对话直接走 API",ChatFeatures.NEW_CHATS,()->refreshTakeover(owner)),MarketUi.spaced(owner,-2,8));
+        content.addView(MarketUi.text(owner,"新对话会使用当前配置的 API，在原聊天页显示并保存。",14,MarketUi.MUTED),MarketUi.spaced(owner,-2,8));
+        currentTakeover(owner,dialog,content);
+        content.addView(MarketUi.text(owner,"官网账号",16,MarketUi.TEXT),MarketUi.spaced(owner,-2,20));
         content.addView(MarketUi.text(owner,"每个账号独立登录，只在你选择时切换。切换不会发送消息、附件或同步其他账号的历史。",14,MarketUi.MUTED));
         TextView notice=MarketUi.text(owner,warning==null?"":warning,14,MarketUi.ACCENT);
         content.addView(notice,MarketUi.spaced(owner,-2,8));
@@ -154,6 +161,51 @@ public final class OfficialAccounts {
                 });
             }
         } catch(Exception error){notice.setText("账号列表暂不可用，未修改任何登录状态。");}
+    }
+
+    private static void currentTakeover(Activity owner,Dialog dialog,LinearLayout content) {
+        TextView current=MarketUi.action(owner,"当前对话 · 正在读取",false);
+        current.setEnabled(false);content.addView(current,MarketUi.spaced(owner,-2,8));
+        try {
+            takeoverControl(owner,new JSONObject(),raw->owner.runOnUiThread(()->{
+                if(!dialog.isShowing()||current.getParent()!=content)return;
+                try {
+                    JSONObject state=new JSONObject(raw);
+                    String key=state.getString("key");
+                    boolean active=state.optBoolean("active");
+                    boolean canReturn=state.optBoolean("canReturn");
+                    current.setText(active?(canReturn?"当前对话 · 回到官网":"当前对话 · 已接管，等待官网额度恢复"):"接管当前对话");
+                    current.setEnabled(!active||canReturn);
+                    current.setOnClickListener(v->{
+                        try {
+                            JSONObject action=new JSONObject().put("key",key).put("action",active?"restore":"activate");
+                            if(!active)action.put("approval",ContinuationConsent.activate(owner,key));
+                            dialog.dismiss();
+                            takeoverControl(owner,action,result->{
+                                if(!"true".equals(result))owner.runOnUiThread(()->android.widget.Toast.makeText(owner,"当前对话已变化，请重新打开接管设置",android.widget.Toast.LENGTH_SHORT).show());
+                            });
+                        } catch(Exception error){current.setText("接管不可用，请检查已配置的 API");}
+                    });
+                }catch(Exception error){current.setText("打开官网聊天页后可管理当前对话");}
+            }));
+        }catch(Exception error){current.setText("打开官网聊天页后可管理当前对话");}
+    }
+
+    private static void takeoverControl(Activity owner,JSONObject input,ValueCallback<String> callback) throws Exception {
+        Object gecko=field(owner,"embedded");
+        if(gecko!=null){
+            gecko.getClass().getMethod("O",String.class,JSONObject.class,ValueCallback.class)
+                .invoke(gecko,"takeover-settings",input,callback);
+            return;
+        }
+        Object web=field(owner,"web");
+        if(web instanceof WebView)((WebView)web).evaluateJavascript("window.__shellOfficialTakeoverSettings?.("+input+")??null",callback);
+        else callback.onReceiveValue("null");
+    }
+
+    private static void refreshTakeover(Activity owner) {
+        try{takeoverControl(owner,new JSONObject().put("refresh",true),result->{});}
+        catch(Exception ignored){}
     }
 
     private static String status(SharedPreferences prefs,String id) {

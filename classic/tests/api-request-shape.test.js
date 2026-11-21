@@ -11,7 +11,7 @@ const picker=fs.readFileSync(path.join(__dirname,'../stable-module-src/com/local
 const apiHtml=fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/api.html'),'utf8');
 for(const [,asset] of apiHtml.matchAll(/<script\s+src="\/([^"?#]+)"/g))
   assert(fs.existsSync(path.join(__dirname,'../stable-src-1.1.9/assets',asset)),`API HTML references missing asset: ${asset}`);
-assert(modelSelector.includes('ApiModelEndpoint.models(endpoint)')&&modelSelector.includes('setInstanceFollowRedirects(false)'));
+assert(modelSelector.includes('ApiModelEndpoint.models(endpoint,mode)')&&modelSelector.includes('setInstanceFollowRedirects(false)'));
 assert(modelSelector.includes('setRequestProperty("x-api-key",key)')&&modelSelector.includes('setRequestProperty("Authorization","Bearer "+key)'));
 assert(modelSelector.includes('config.put("model",model)')&&modelSettings.includes('ApiModelSelector;->add'));
 assert(modelSelector.includes('add(android.app.Activity activity')&&modelSettings.includes('->add(Landroid/app/Activity;Landroid/widget/LinearLayout;Lorg/json/JSONObject;)V'));
@@ -25,7 +25,7 @@ assert(source.includes('static JSONObject convertMessages(JSONObject base,String
 assert(source.includes('if("responses".equals(mode))base.put("input",responses(messages));'));
 assert(source.includes('else if("anthropic_messages".equals(mode)){'));
 assert(source.includes('String system=anthropicSystem(messages);')&&source.includes('base.put("system",system);'));
-assert(source.includes('// The regular API turn also needs provider-native message items.'));
+assert(source.includes('if(deepSeek)base.put("safety_check"'),'DeepSeek extensions must not leak to other providers');
 const statusSource=fs.readFileSync(path.join(__dirname,'../stable-module-src/com/local/deepseekshell/ApiHttpErrors.java'),'utf8');
 for(const status of [400,401,402,403,404,408,409,413,422,429,500,502,503,504])
   assert(statusSource.includes(`case ${status}:`),`HTTP ${status} needs a user-facing mapping`);
