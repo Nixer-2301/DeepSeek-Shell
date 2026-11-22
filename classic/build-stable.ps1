@@ -99,6 +99,8 @@ node "$PSScriptRoot\tests\tool-error-status.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Tool error status regression failed" }
 node "$PSScriptRoot\tests\api-request-shape.test.js"
 if ($LASTEXITCODE -ne 0) { throw "API request shape regression failed" }
+node "$PSScriptRoot\tests\deepseek-tts.test.js"
+if ($LASTEXITCODE -ne 0) { throw "DeepSeek TTS integration regression failed" }
 node "$PSScriptRoot\tests\dev4-agent-rounds.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Dev4 multi-round regression failed" }
 node "$PSScriptRoot\tests\tool-rounds-flow.test.js"

@@ -35,12 +35,23 @@ final class SpeechApiBridge {
         return true;
     }
 
-    private static JSONObject config(Activity activity) throws Exception {
+    private static JSONObject rawConfig(Activity activity) throws Exception {
         Field field=activity.getClass().getDeclaredField("config");field.setAccessible(true);
         Object value=field.get(activity);if (!(value instanceof JSONObject)) throw new Exception("API 配置尚未就绪");
-        JSONObject result=(JSONObject)value;
+        return (JSONObject)value;
+    }
+
+    private static JSONObject config(Activity activity) throws Exception {
+        JSONObject result=rawConfig(activity);
         if (!"api".equals(result.optString("mode"))) throw new Exception("语音 API 仅在自接 API 模式可用");
         if (result.optString("key").trim().isEmpty()) throw new Exception("请先配置 API Key");
+        return result;
+    }
+
+    private static JSONObject ttsConfig(Activity activity) throws Exception {
+        JSONObject result=rawConfig(activity);
+        if (result.optString("key").trim().isEmpty()) throw new Exception("请先配置 DeepSeek API Key");
+        if (!DeepSeekWebSearch.official(result)) throw new Exception("DeepSeek 官方 TTS 仅支持 api.deepseek.com 地址");
         return result;
     }
 
@@ -60,13 +71,27 @@ final class SpeechApiBridge {
     }
 
     private static JSONObject tts(Activity activity,JSONObject request) throws Exception {
-        JSONObject config=config(activity);String text=request.optString("text").trim();if(text.isEmpty()||text.length()>200000)throw new Exception("TTS 文本为空或过长");
+        JSONObject config=ttsConfig(activity);String text=request.optString("text").trim();if(text.isEmpty()||billedCharacters(text)>10000)throw new Exception("TTS 文本为空或超过 10,000 个计费字符");
         String format=request.optString("format","wav");if(!"wav".equals(format)&&!"pcm".equals(format))throw new Exception("TTS 格式仅支持 wav 或 pcm");
-        JSONObject body=new JSONObject().put("text",text).put("voice_id",request.optString("voice_id","stella")).put("format",format).put("filter_markdown",request.optBoolean("filter_markdown",true));
-        HttpURLConnection c=open(config,"tts");c.setDoOutput(true);c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");try(OutputStream out=c.getOutputStream()){out.write(body.toString().getBytes(StandardCharsets.UTF_8));}
+        String voice=request.optString("voice_id",config.optString("ttsVoiceId","stella"));if(!"stella".equals(voice)&&!"tide".equals(voice))throw new Exception("DeepSeek TTS 音色无效");
+        JSONObject body=new JSONObject().put("text",text).put("voice_id",voice).put("format",format).put("filter_markdown",request.optBoolean("filter_markdown",true));
+        byte[] payload=body.toString().getBytes(StandardCharsets.UTF_8);if(payload.length>64*1024)throw new Exception("TTS 请求体超过 64 KiB");
+        URL url=new URL("https://api.deepseek.com/v1/tools/tts");HttpURLConnection c=(HttpURLConnection)url.openConnection();c.setConnectTimeout(15000);c.setReadTimeout(250000);c.setRequestProperty("Authorization","Bearer "+config.getString("key").trim());c.setRequestProperty("Accept","audio/wav");
+        c.setDoOutput(true);c.setRequestMethod("POST");c.setRequestProperty("Content-Type","application/json");try(OutputStream out=c.getOutputStream()){out.write(payload);}
         byte[] audio=read(c);if(c.getResponseCode()/100!=2)throw new Exception("TTS API HTTP "+c.getResponseCode()+"："+new String(audio,StandardCharsets.UTF_8));
         if(audio.length>32*1024*1024)throw new Exception("TTS 音频过大");
         return new JSONObject().put("ok",true).put("format",format).put("mime","pcm".equals(format)?"audio/pcm":"audio/wav").put("base64",Base64.encodeToString(audio,Base64.NO_WRAP));
+    }
+
+    private static int billedCharacters(String text) {
+        int total=0;
+        for(int offset=0;offset<text.length();) {
+            int codePoint=text.codePointAt(offset);
+            total+=Character.UnicodeScript.of(codePoint)==Character.UnicodeScript.HAN?2:1;
+            offset+=Character.charCount(codePoint);
+            if(total>10000)return total;
+        }
+        return total;
     }
 
     private static JSONObject asr(Activity activity,JSONObject request) throws Exception {

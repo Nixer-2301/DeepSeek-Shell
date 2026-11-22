@@ -14,6 +14,7 @@
     let ttsPrototype = null, originalStart = null, patchedStart = null;
     let runtimeEnsureDescriptor = null, originalEnsure = null, patchedEnsure = null;
     let activeEngine = null;
+    let apiAudio = null, apiAudioUrl = '', apiAudioButton = null;
     let projectedConfigs = new WeakMap();
     let status = '\u6b63\u5728\u68c0\u6d4b\u6717\u8bfb\u5165\u53e3\u2026';
 
@@ -57,6 +58,19 @@
     }
 
     function stopPlayback() {
+      if (apiAudio) {
+        apiAudio.pause();
+        apiAudio.src = '';
+        apiAudio = null;
+        if (apiAudioUrl) URL.revokeObjectURL(apiAudioUrl);
+        apiAudioUrl = '';
+        if (apiAudioButton) {
+          apiAudioButton.setAttribute('aria-label', apiAudioButton.dataset.shellTtsLabel || '朗读');
+          apiAudioButton.removeAttribute('aria-busy');
+        }
+        apiAudioButton = null;
+        return true;
+      }
       if (!activeEngine) return false;
       try {
         if (activeEngine.getState().status === 'idle') return false;
@@ -85,6 +99,66 @@
       } catch {}
       projectedConfigs = new WeakMap();
       activeEngine = null;
+    }
+
+    function bindApiReadAloud() {
+      document.addEventListener('click', async event => {
+        if (disposed) return;
+        const button = event.target?.closest?.('button.db183363');
+        if (!button) return;
+        if (button.hasAttribute('aria-busy')) { event.preventDefault(); event.stopImmediatePropagation(); return; }
+        const label = [button.getAttribute('aria-label'), button.getAttribute('title'), button.textContent]
+          .filter(Boolean).join(' ');
+        if (!/(朗读|播放语音|read\s*aloud|listen)/i.test(label) || !window.ShellHost?.speechTts) return;
+        const row = button.closest('[data-virtual-list-item-key]');
+        const content = button.closest('.ds-assistant-message-main-content, [data-message-role="assistant"]')
+          || row?.querySelector('.ds-assistant-message-main-content, [data-message-role="assistant"]');
+        if (!content) return;
+        const clone = content.cloneNode(true);
+        clone.querySelectorAll('button,[role="button"],details,[data-shell-inline-control]').forEach(node => node.remove());
+        const text = (clone.innerText || clone.textContent || '').trim();
+        if (!text) return;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+        if (apiAudio && apiAudioButton === button) { stopPlayback(); return; }
+        stopPlayback();
+        const originalLabel = button.getAttribute('aria-label') || '朗读';
+        button.dataset.shellTtsLabel = originalLabel;
+        button.setAttribute('aria-label', '正在生成语音');
+        button.setAttribute('aria-busy', 'true');
+        try {
+          const result = await window.ShellHost.speechTts({text, format: 'wav', filter_markdown: true});
+          if (disposed) return;
+          if (result?.ok !== true || !result.base64) throw Error(result?.error || 'TTS 未返回音频');
+          const bytes = Uint8Array.from(atob(result.base64), value => value.charCodeAt(0));
+          apiAudioUrl = URL.createObjectURL(new Blob([bytes], {type: result.mime || 'audio/wav'}));
+          apiAudio = new Audio(apiAudioUrl);
+          apiAudioButton = button;
+          const finish = () => {
+            if (apiAudio?.src !== apiAudioUrl) return;
+            apiAudio = null;
+            URL.revokeObjectURL(apiAudioUrl);
+            apiAudioUrl = '';
+            if (button.isConnected) {
+              button.setAttribute('aria-label', originalLabel);
+              button.removeAttribute('aria-busy');
+            }
+            apiAudioButton = null;
+          };
+          apiAudio.addEventListener('ended', finish, {once: true});
+          apiAudio.addEventListener('error', finish, {once: true});
+          button.removeAttribute('aria-busy');
+          button.setAttribute('aria-label', '停止朗读');
+          await apiAudio.play();
+        } catch (error) {
+          if (apiAudioButton === button) stopPlayback();
+          if (button.isConnected) {
+            button.setAttribute('aria-label', originalLabel);
+            button.removeAttribute('aria-busy');
+          }
+          window.ShellHost?.notice?.(error?.message || 'DeepSeek TTS 调用失败', 'warning');
+        }
+      }, true);
     }
 
     function hookTtsEngine() {
@@ -149,6 +223,7 @@
     }
 
     try {
+      bindApiReadAloud();
       runtimeWindow.addEventListener('load', probe, {once: true});
       timer = runtimeWindow.setTimeout(fail, 15000);
       chunkQueue = runtimeWindow.rspackChunk_deepseek_chat ||= [];

@@ -795,14 +795,16 @@
     for(const event of ['click','keydown','submit'])document.addEventListener(event,handleTakeoverSend,true);
     const composerChanged=node=>node.nodeType===1&&(node.matches?.('textarea')||node.querySelector?.('textarea'));
     bannerObserver=new MutationObserver(records=>{
-      if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||inlinePane&&!inlinePane.isConnected||records.some(row=>row.type==='characterData'
+      if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||inlinePane&&!inlinePane.isConnected||
+        inlinePane&&inlineScroller!==inlinePane&&!inlinePane.previousElementSibling?.matches('.ds-virtual-list-items,.ds-virtual-list-empty')||records.some(row=>row.type==='characterData'
         ?/服务器|使用|额度|将于|AI\s*生成|AI-generated/.test(row.target.parentElement?.textContent||'')||fadedQuotaCards.size>0
         :Array.from(row.addedNodes||[]).some(node=>composerChanged(node)||/服务器|使用额度|额度已达|将于|AI\s*生成|AI-generated/.test(node.textContent||''))||
           Array.from(row.removedNodes||[]).some(composerChanged)))scheduleQuotaBanner();
     });
     bannerObserver.observe(document.body,{childList:true,subtree:true,characterData:true});
-    window.addEventListener('resize',fitInlineReplies);
-    window.visualViewport?.addEventListener('resize',fitInlineReplies);
+    const relayout=()=>{fitInlineReplies();if(localBranchEntry?.box)placeTakeoverAction(localBranchEntry);};
+    window.addEventListener('resize',relayout);
+    window.visualViewport?.addEventListener('resize',relayout);
     scheduleQuotaBanner();
   }
   function quotaNotice(value,notice=''){
@@ -892,8 +894,7 @@
       attachmentStrip=document.createElement('div');
       attachmentStrip.setAttribute('aria-label','API 附件');
       attachmentStrip.style.cssText='display:flex;gap:6px;overflow-x:auto;padding:6px 10px';
-      const action=localBranchEntry?.anchor===box?localBranchEntry.box:null;
-      (action?.isConnected?action:box).before(attachmentStrip);
+      box.before(attachmentStrip);
     }
     const ids=draft.files.map(file=>file.id).join(',');
     if(attachmentStrip.getAttribute('data-shell-attachment-ids')===ids)return;
@@ -968,42 +969,176 @@
     }
     throw Error('附件解析超时，请稍后重试');
   }
+  // Paths of the website's own message-action icons (copy, copied, regenerate, read aloud).
+  const inlineIconPaths={
+    copy:"M6.14929 4.02032C7.11197 4.02032 7.87983 4.02016 8.49597 4.07598C9.12128 4.13269 9.65792 4.25188 10.1415 4.53106C10.7202 4.8653 11.2008 5.3459 11.535 5.92462C11.8142 6.40818 11.9334 6.94481 11.9901 7.57012C12.0459 8.18625 12.0458 8.95419 12.0458 9.9168C12.0458 10.8795 12.0459 11.6473 11.9901 12.2635C11.9334 12.8888 11.8142 13.4254 11.535 13.909C11.2008 14.4877 10.7202 14.9683 10.1415 15.3025C9.65792 15.5817 9.12128 15.7009 8.49597 15.7576C7.87984 15.8134 7.11196 15.8133 6.14929 15.8133C5.18667 15.8133 4.41874 15.8134 3.80261 15.7576C3.1773 15.7009 2.64067 15.5817 2.1571 15.3025C1.5784 14.9683 1.09778 14.4877 0.76355 13.909C0.484366 13.4254 0.365184 12.8888 0.308472 12.2635C0.252649 11.6473 0.252808 10.8795 0.252808 9.9168C0.252808 8.95418 0.252664 8.18625 0.308472 7.57012C0.365184 6.94481 0.484366 6.40818 0.76355 5.92462C1.09777 5.34589 1.57839 4.86529 2.1571 4.53106C2.64067 4.25188 3.1773 4.13269 3.80261 4.07598C4.41874 4.02017 5.18666 4.02032 6.14929 4.02032ZM6.14929 5.37774C5.16181 5.37774 4.46634 5.37761 3.92566 5.42657C3.39434 5.47472 3.07859 5.56574 2.83582 5.70587C2.4632 5.92106 2.15354 6.2307 1.93835 6.60333C1.79823 6.8461 1.70721 7.16185 1.65906 7.69317C1.6101 8.23385 1.61023 8.92933 1.61023 9.9168C1.61023 10.9043 1.61009 11.5998 1.65906 12.1404C1.70721 12.6717 1.79823 12.9875 1.93835 13.2303C2.15356 13.6029 2.46321 13.9126 2.83582 14.1277C3.07859 14.2679 3.39434 14.3589 3.92566 14.407C4.46634 14.456 5.16182 14.4559 6.14929 14.4559C7.13682 14.4559 7.83224 14.456 8.37292 14.407C8.90425 14.3589 9.21999 14.2679 9.46277 14.1277C9.83535 13.9126 10.145 13.6029 10.3602 13.2303C10.5004 12.9875 10.5914 12.6717 10.6395 12.1404C10.6885 11.5998 10.6884 10.9043 10.6884 9.9168C10.6884 8.92934 10.6885 8.23384 10.6395 7.69317C10.5914 7.16185 10.5004 6.8461 10.3602 6.60333C10.1451 6.23071 9.83536 5.92107 9.46277 5.70587C9.21999 5.56574 8.90424 5.47472 8.37292 5.42657C7.83224 5.3776 7.13682 5.37774 6.14929 5.37774ZM9.80164 0.367975C10.7638 0.367975 11.5314 0.36788 12.1473 0.423639C12.7726 0.480307 13.3093 0.598759 13.7928 0.877741C14.3717 1.21192 14.8521 1.69355 15.1864 2.27227C15.4655 2.75574 15.5857 3.29164 15.6425 3.9168C15.6983 4.53301 15.6971 5.3016 15.6971 6.26446V7.82989C15.6971 8.29264 15.6989 8.58993 15.6649 8.84844C15.4668 10.3525 14.401 11.5738 12.9833 11.9988V10.5467C13.6973 10.1903 14.2105 9.49662 14.3192 8.67169C14.3387 8.52347 14.3407 8.3358 14.3407 7.82989V6.26446C14.3407 5.27706 14.3398 4.58149 14.2909 4.04083C14.2428 3.50968 14.1526 3.19372 14.0126 2.95098C13.7974 2.57849 13.4876 2.26869 13.1151 2.05352C12.8724 1.91347 12.5564 1.82237 12.0253 1.77423C11.4847 1.72528 10.7888 1.7254 9.80164 1.7254H7.71472C6.7562 1.72558 5.92665 2.27697 5.52332 3.07891H4.07019C4.54221 1.51132 5.9932 0.368186 7.71472 0.367975H9.80164Z",
+    copied:"M15.0498 3.92579L8.49512 12.3818C8.25774 12.6881 8.04517 12.9645 7.84668 13.1689C7.63957 13.3823 7.38732 13.5841 7.04492 13.6719C6.86373 13.7183 6.6757 13.7346 6.48926 13.7197C6.13666 13.6915 5.8528 13.5355 5.6123 13.3604C5.38201 13.1926 5.12573 12.9567 4.83984 12.6953L1.03125 9.21289L1.96875 8.1875L5.77734 11.6699C6.08684 11.9529 6.27773 12.1249 6.43066 12.2363C6.50183 12.2882 6.54699 12.3135 6.57324 12.3252C6.58525 12.3305 6.59269 12.3322 6.5957 12.333C6.59802 12.3336 6.59961 12.334 6.59961 12.334C6.63317 12.3367 6.66758 12.3335 6.7002 12.3252C6.7002 12.3252 6.70211 12.3251 6.7041 12.3242C6.70698 12.3229 6.71348 12.319 6.72461 12.3115C6.74849 12.2956 6.78843 12.2642 6.84961 12.2012C6.98138 12.0654 7.13957 11.8628 7.39648 11.5313L13.9502 3.07422L15.0498 3.92579Z",
+    regenerate:"M7.92136 0.349152C10.3744 0.349234 12.5564 1.5052 13.9557 3.29894L15.1281 2.12759C15.3303 1.92546 15.6767 2.06943 15.6767 2.35538V5.53923C15.6766 5.71626 15.5329 5.85976 15.3559 5.86002H12.171C11.8854 5.8597 11.7426 5.51465 11.9443 5.31249L12.9641 4.29056C11.8237 2.74305 9.98908 1.74106 7.92136 1.74097C4.46436 1.74097 1.66233 4.543 1.66233 8C1.66233 11.457 4.46436 14.259 7.92136 14.259C11.3782 14.2589 14.1804 11.4569 14.1804 8H15.5722C15.5722 12.2251 12.1465 15.6507 7.92136 15.6508C3.69614 15.6508 0.270508 12.2252 0.270508 8C0.270508 3.77478 3.69614 0.349152 7.92136 0.349152Z",
+    speak:"M9.31006 14.8936C9.30005 14.9767 9.26249 15.2257 9.03858 15.4171C8.95084 15.492 8.84784 15.5468 8.73682 15.5782C8.45324 15.6584 8.22543 15.5514 8.15088 15.5137C8.07158 15.4737 7.98931 15.4174 7.95068 15.3917L3.15479 12.1944H2.86572C2.50642 12.1944 2.18033 12.195 1.91358 12.1661C1.63391 12.1357 1.33732 12.0666 1.0669 11.8702C0.922729 11.7654 0.795709 11.6383 0.690919 11.4942C0.494309 11.2236 0.424376 10.9264 0.394044 10.6466C0.365138 10.3798 0.365724 10.0538 0.365724 9.69441V6.29206C0.365723 5.933 0.365196 5.60754 0.394044 5.34089C0.42437 5.06099 0.494281 4.76388 0.690919 4.49323C0.795763 4.34895 0.922602 4.22209 1.0669 4.11726C1.33741 3.92073 1.6338 3.85073 1.91358 3.82038C2.18033 3.79148 2.50642 3.79206 2.86572 3.79206H3.71826L7.91065 0.647532C7.95088 0.617359 8.03247 0.555178 8.11084 0.509836C8.18041 0.469607 8.41182 0.341459 8.71045 0.41511C8.79681 0.436447 8.87927 0.471498 8.95361 0.519602L9.0249 0.57136L9.10498 0.647532C9.27169 0.829111 9.30067 1.03833 9.30908 1.10847C9.31986 1.19842 9.31885 1.30131 9.31885 1.35163V14.6593C9.31885 14.7057 9.32069 14.8054 9.31006 14.8936ZM1.76611 9.69441C1.76611 10.0846 1.76686 10.3213 1.78565 10.4952C1.79436 10.5757 1.805 10.6216 1.81299 10.6466C1.81667 10.658 1.81947 10.6644 1.8208 10.6671C1.8219 10.6693 1.82275 10.671 1.82275 10.671C1.84121 10.6964 1.86377 10.7189 1.88916 10.7374C1.88916 10.7374 1.8908 10.7382 1.89307 10.7393C1.89569 10.7406 1.90216 10.7435 1.91358 10.7471C1.93852 10.7551 1.98446 10.7658 2.06494 10.7745C2.23879 10.7933 2.47538 10.795 2.86572 10.795H3.57959L7.91943 13.6876V2.3907L4.18408 5.19245H2.86572C2.47542 5.19245 2.23878 5.19317 2.06494 5.21198C1.98446 5.2207 1.93852 5.23134 1.91358 5.23933C1.90209 5.24302 1.8957 5.24584 1.89307 5.24714C1.89068 5.24833 1.88916 5.25007 1.88916 5.25007C1.86389 5.26851 1.84114 5.29117 1.82275 5.31648L1.8208 5.31941C1.8195 5.32203 1.81666 5.3285 1.81299 5.33991C1.805 5.36486 1.79436 5.4108 1.78565 5.49128C1.76682 5.66512 1.76611 5.90173 1.76611 6.29206V9.69441Z|M11.2036 4.90008C12.9119 6.60839 12.9118 9.37826 11.2036 11.0866L10.2133 10.0964C11.3748 8.93476 11.3749 7.05189 10.2133 5.89032L11.2036 4.90008Z|M13.4306 2.67302C16.3689 5.61129 16.3688 10.3753 13.4306 13.3136L12.4404 12.3234C14.8319 9.93183 14.8319 6.0548 12.4404 3.66326L13.4306 2.67302Z"
+  };
+  const inlineActionClass='ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363';
+  const inlinePaneStyle='display:block;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;overflow-anchor:none';
+  let inlineScroller,inlinePlaced=false,inlineAudio=null;
+  function setInlineIcon(button,name){
+    const icon=button.shellIcon;
+    if(icon.name===name)return;
+    icon.name=name;
+    icon.glyph.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">'
+      +inlineIconPaths[name].split('|').map(d=>'<path d="'+d+'" fill="currentColor"></path>').join('')+'</svg>';
+  }
+  // Same markup and classes as the website's message actions, so the website
+  // styles, Shell themes and tool badges treat API replies like native ones.
+  function inlineAction(label,name,handler){
+    const button=document.createElement('div'),background=document.createElement('div'),slot=document.createElement('div'),glyph=document.createElement('div');
+    button.setAttribute('role','button');button.setAttribute('tabindex','0');button.setAttribute('aria-label',label);
+    button.setAttribute('data-shell-inline-action',name);button.className=inlineActionClass;
+    background.className='ds-button__background';slot.className='ds-button__icon ds-button__icon--last-child';glyph.className='ds-icon';
+    slot.append(glyph);button.append(background,slot);button.shellIcon={glyph,name:''};setInlineIcon(button,name);
+    const activate=event=>{
+      if(event?.isTrusted===false||button.getAttribute('aria-disabled')==='true')return;
+      Promise.resolve().then(handler).catch(error=>notify(error.message));
+    };
+    button.onclick=activate;
+    button.onkeydown=event=>{
+      if(event.key!=='Enter'&&event.key!==' ')return;
+      event.preventDefault();event.stopPropagation();activate(event);
+    };
+    return button;
+  }
+  function setInlineDisabled(button,disabled,busy){
+    const state=String(disabled),className=inlineActionClass+(disabled?' ds-button--disabled':'');
+    if(button.getAttribute('aria-disabled')!==state)button.setAttribute('aria-disabled',state);
+    if(button.className!==className)button.className=className;
+    if(busy)button.setAttribute('aria-busy','true');else button.removeAttribute('aria-busy');
+  }
+  async function copyInline(button,row){
+    try{await navigator.clipboard.writeText(P.messageText(row));}catch{throw Error('复制失败');}
+    setInlineIcon(button,'copied');clearTimeout(button.shellIcon.timer);
+    button.shellIcon.timer=setTimeout(()=>setInlineIcon(button,'copy'),1200);
+  }
+  function stopInlineAudio(){
+    const current=inlineAudio;
+    if(!current)return;
+    inlineAudio=null;
+    if(current.audio){current.audio.pause();current.audio.src='';}
+    current.button.setAttribute('aria-label','朗读');current.button.removeAttribute('aria-busy');
+  }
+  async function speakInline(button,row){
+    if(inlineAudio?.button===button){stopInlineAudio();return;}
+    stopInlineAudio();
+    const current={button};inlineAudio=current;
+    button.setAttribute('aria-busy','true');
+    try{
+      const result=await host.speechTts({text:P.messageText(row),format:'wav',filter_markdown:true});
+      if(inlineAudio!==current)return;
+      if(result?.ok!==true||!result.base64)throw Error(result?.error||'TTS 请求失败');
+      current.audio=new Audio('data:'+(result.mime||'audio/wav')+';base64,'+result.base64);
+      current.audio.onended=current.audio.onerror=()=>{if(inlineAudio===current)stopInlineAudio();};
+      button.removeAttribute('aria-busy');button.setAttribute('aria-label','停止朗读');
+      await current.audio.play();
+    }catch(error){
+      if(inlineAudio===current)stopInlineAudio();
+      throw Error(error.message||'朗读失败');
+    }
+  }
+  // The regenerate action of an API reply only ever retries the newest reply of
+  // the branch it was rendered for; streamTakeover checks the id once more.
+  async function retryInline(branch,row){
+    if(inlineSend||takeoverBranchForPage(quotaPage())!==branch||branch.rows?.at(-1)?.message_id!==row.message_id)return;
+    await sendInline(composer(),row.message_id);
+  }
+  function inlineItems(box){
+    const list=box.closest?.('.ds-virtual-list');
+    return list&&Array.from(list.children).find(el=>el.matches?.('.ds-virtual-list-items,.ds-virtual-list-empty'))||null;
+  }
+  function placeInlinePane(box,items){
+    if(items){
+      // In a chat the website renders its composer as the sticky footer of the
+      // message scroller: the replies follow the website messages there.
+      if(inlinePane.previousElementSibling!==items)items.after(inlinePane);
+      const column=Array.from(items.classList).filter(name=>!name.startsWith('ds-virtual-list')).join(' ');
+      if(inlineScroller!==items.parentElement||inlinePane.className!==column){
+        inlinePane.className=column;
+        inlinePane.style.cssText=inlinePaneStyle+(column?'':';margin-inline:20px');
+        inlineScroller=items.parentElement;
+      }
+      return;
+    }
+    // Without a website message list (the new-chat home) the replies stay just
+    // above the composer card, never inside it.
+    const card=box.parentElement;
+    if(card?.before&&card.parentElement){if(inlinePane.nextElementSibling!==card)card.before(inlinePane);}
+    else if(!inlinePlaced)box.before(inlinePane);
+    inlinePlaced=true;
+    if(inlineScroller!==inlinePane){
+      inlinePane.className='';
+      inlinePane.style.cssText=inlinePaneStyle+';overflow:auto;overscroll-behavior:contain;margin:0 0 12px;padding:8px 12px';
+      inlineScroller=inlinePane;
+      fitInlineReplies();
+    }
+  }
   function renderInlineReplies(){
     const branch=takeoverBranchForPage(quotaPage());
     const box=composer()?.parentElement?.parentElement;
-    const rows=branch?.inline&&branch.inlineStart!=null?branch.rows?.slice(branch.inlineStart):null;
-    if(!box||!rows?.length){inlinePane?.remove();inlinePane=null;inlineStop=null;inlineNodes.clear();return;}
+    const all=branch?.inline&&branch.inlineStart!=null?branch.rows?.slice(branch.inlineStart):null;
+    if(!box||!all?.length){stopInlineAudio();inlinePane?.remove();inlinePane=null;inlineStop=null;inlineScroller=null;inlineNodes.clear();return;}
+    let created=false;
     if(!inlinePane?.isConnected||inlinePaneBranch!==branch||inlineBox!==box){
-      inlinePane?.remove();inlineNodes.clear();inlinePane=document.createElement('section');inlinePaneBranch=branch;inlineBox=box;
+      stopInlineAudio();inlinePane?.remove();inlineNodes.clear();inlinePane=document.createElement('section');inlinePaneBranch=branch;inlineBox=box;
+      inlineScroller=null;inlinePlaced=false;created=true;
       inlinePane.setAttribute('aria-label','API 续聊');
       inlinePane.setAttribute('data-shell-inline-pane','');
-      inlinePane.style.cssText='max-height:50dvh;overflow:auto;padding:8px 12px;overflow-anchor:none;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
-      box.before(inlinePane);
       inlineStop=document.createElement('button');inlineStop.type='button';inlineStop.textContent='停止回复';
+      inlineStop.style.cssText='margin:0 0 12px;padding:4px 12px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;opacity:.72';
       inlineStop.onclick=()=>inlineSend?.controller.abort();inlinePane.append(inlineStop);
-      fitInlineReplies();
     }
+    // Follow new output only while the reader is already at the bottom.
+    const items=inlineItems(box),measured=items?.parentElement||(created?null:inlinePane);
+    const before=measured?.scrollHeight;
+    const follow=!measured||before-measured.clientHeight-measured.scrollTop<=8;
+    placeInlinePane(box,items);
     inlineStop.hidden=inlineSend?.branch!==branch;
-    const follow=inlinePane.scrollHeight-inlinePane.clientHeight-inlinePane.scrollTop<50;
+    // Show the active branch: a regenerated answer replaces its sibling.
+    const byId=new Map(all.map(row=>[row.message_id,row])),rows=[];
+    for(let row=all.at(-1);row&&rows.length<all.length;row=byId.get(row.parent_id))rows.unshift(row);
+    const shown=new Set(rows.map(row=>row.message_id)),latest=rows.at(-1);
+    for(const [id,node] of inlineNodes){
+      if(shown.has(id))continue;
+      if(node.speak&&inlineAudio?.button===node.speak)stopInlineAudio();
+      node.group.remove();inlineNodes.delete(id);
+    }
     for(const row of rows){
       let node=inlineNodes.get(row.message_id);
       if(!node){
-        const group=document.createElement('article'),message=document.createElement('div');
+        const group=document.createElement('article'),message=document.createElement('div'),user=row.role==='USER';
         group.setAttribute('data-virtual-list-item-key',String(row.message_id));
         group.setAttribute('data-message-id',String(row.message_id));
         group.setAttribute('data-message-role',row.role.toLowerCase());
-        group.style.cssText='margin:12px 0;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
-        message.className=row.role==='USER'?'fbb737a4':'ds-assistant-message-main-content';
+        group.style.cssText=(user?'display:flex;flex-direction:column;align-items:flex-end;':'')+'margin:0 0 16px;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
+        message.className=user?'fbb737a4':'ds-assistant-message-main-content';
         message.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
-        if(row.role==='USER'){
+        if(user){
           for(const file of row.shellTakeoverOriginalFiles||[]){
             const preview=imagePreview(file),label=document.createElement('span');
             label.textContent=file.name;label.style.cssText='display:inline-flex;flex-direction:column;gap:4px;margin:0 8px 4px 0;font-size:12px';
             if(preview)label.append(preview);group.append(label);
           }
         }
-        group.append(message);inlinePane.append(group);node={group,message};inlineNodes.set(row.message_id,node);
+        group.append(message);node={group,message};
+        if(!user){
+          const toolbar=document.createElement('div');
+          toolbar.className='ds-flex';toolbar.setAttribute('data-shell-inline-actions','');
+          toolbar.style.cssText='display:flex;align-items:center;gap:10px;margin-top:8px';
+          node.toolbar=toolbar;
+          node.copy=inlineAction('复制','copy',()=>copyInline(node.copy,node.row));toolbar.append(node.copy);
+          if(typeof host.speechTts==='function'){
+            node.speak=inlineAction('朗读','speak',()=>speakInline(node.speak,node.row));toolbar.append(node.speak);
+          }
+          group.append(toolbar);
+        }
+        inlineStop.before(group);inlineNodes.set(row.message_id,node);
       }
+      node.row=row;
       const content=P.messageText(row);
       if(node.message.textContent!==content)node.message.textContent=content;
       const thinking=row.fragments?.find(fragment=>fragment.type==='THINK');
@@ -1021,26 +1156,33 @@
         if(label.textContent!==caption)label.textContent=caption;
         if(text.textContent!==thinking.content)text.textContent=thinking.content;
       }
-      if(row===rows.at(-1)&&row.role==='ASSISTANT'&&row.status!=='WIP'&&!node.retry){
-        const retry=document.createElement('button');retry.type='button';retry.textContent='重试';
-        retry.setAttribute('aria-label','重试');retry.onclick=()=>sendInline(composer(),row.message_id);
-        node.group.append(retry);node.retry=retry;
-      }
-      if(row!==rows.at(-1)&&node.retry){node.retry.remove();node.retry=null;}
+      if(!node.toolbar)continue;
+      const display=row.status==='WIP'?'none':'flex';
+      if(node.toolbar.style.display!==display)node.toolbar.style.display=display;
+      if(row===latest&&!node.regenerate){
+        node.regenerate=inlineAction('重新生成','regenerate',()=>retryInline(branch,node.row));
+        if(node.speak)node.speak.before(node.regenerate);else node.toolbar.append(node.regenerate);
+      }else if(row!==latest&&node.regenerate){node.regenerate.remove();node.regenerate=null;}
+      if(node.regenerate)setInlineDisabled(node.regenerate,!!inlineSend,inlineSend?.retry===row.message_id);
     }
-    if(follow)inlinePane.scrollTop=inlinePane.scrollHeight;
+    if(follow&&inlineScroller&&(created||inlineScroller.scrollHeight!==before))inlineScroller.scrollTop=inlineScroller.scrollHeight;
   }
   function fitInlineReplies(){
-    const bounds=inlineBox?.getBoundingClientRect?.();
-    if(!inlinePane||!bounds)return;
+    if(!inlinePane||inlineScroller!==inlinePane)return;
+    const card=(inlinePane.nextElementSibling||inlineBox)?.getBoundingClientRect?.();
+    if(!card)return;
     const viewport=window.visualViewport,top=viewport?.offsetTop||0,height=viewport?.height||innerHeight;
     const header=document.querySelector('#root header,#root [role=banner],#root .the-header')?.getBoundingClientRect();
-    const margin=header&&header.top<top+24&&header.height<144?Math.max(64,header.bottom-top):64;
-    const attachments=attachmentStrip?.getBoundingClientRect?.().height||0;
-    const action=localBranchEntry?.anchor===inlineBox
-      ?localBranchEntry?.box?.getBoundingClientRect?.().height||0:0;
-    const editorTop=Math.min(bounds.top,top+height-bounds.height);
-    inlinePane.style.maxHeight=Math.max(0,Math.min(height*.5,editorTop-top-margin-attachments-action-8))+'px';
+    const margin=header&&header.top<top+24&&header.height<144?Math.max(16,header.bottom-top+8):16;
+    // Size from the surrounding column without the pane itself, so the result
+    // does not depend on the pane's own height.
+    const column=inlinePane.parentElement?.parentElement?.getBoundingClientRect?.();
+    const others=column?Math.max(card.height,column.height-inlinePane.getBoundingClientRect().height-12):card.height;
+    const limit=Math.round(Math.max(72,Math.min(height-2*margin-others,height-margin-card.height-24)))+'px';
+    if(inlinePane.style.maxHeight===limit)return;
+    const follow=inlinePane.scrollHeight-inlinePane.clientHeight-inlinePane.scrollTop<=8;
+    inlinePane.style.maxHeight=limit;
+    if(follow)inlinePane.scrollTop=inlinePane.scrollHeight;
   }
   function scheduleInlineReplies(){
     if(inlineRender!=null)return;
@@ -1067,7 +1209,7 @@
   async function sendInline(editor,retryId){
     if(!editor||inlineSend)return;
     const id=quotaPage(),account=scope,session=id||newTakeoverSession||'',key=account+'|'+session,prompt=editor.value;
-    const controller=new AbortController();inlineSend={controller,page:id};scheduleInlineReplies();
+    const controller=new AbortController();inlineSend={controller,page:id,retry:retryId};scheduleInlineReplies();
     try{
       if(!account||id===null)throw Error('请等待官网会话加载完成');
       let branch=takeoverBranchForPage(id);
@@ -1103,13 +1245,18 @@
     }
   }
   let takeoverActionStyle;
+  // The takeover controls float at the top-left of the page, outside the chat
+  // and composer layout, so showing or relabelling them never moves the editor.
   function placeTakeoverAction(entry){
-    const box=entry.box,anchor=composer()?.parentElement?.parentElement;
-    if(!box||entry.mounted===box&&entry.anchor===anchor&&box.isConnected)return;
-    entry.anchor=anchor;entry.mounted=box;
-    box.toggleAttribute?.('data-shell-takeover-fallback',!anchor?.before);
-    if(anchor?.before)anchor.before(box);else document.body.append(box);
-    fitInlineReplies();
+    const box=entry.box;
+    if(!box)return;
+    if(entry.mounted!==box||!box.isConnected){entry.mounted=box;document.body.append(box);}
+    const header=document.querySelector?.('#root header,#root [role=banner],#root .the-header')?.getBoundingClientRect?.();
+    const card=composer()?.parentElement?.parentElement?.parentElement?.getBoundingClientRect?.();
+    const top=header&&header.height>0&&header.height<144&&header.top<=24?Math.round(Math.max(0,header.bottom)+8)+'px':'';
+    const left=card&&card.width>0?Math.round(Math.max(14,card.left))+'px':'';
+    if(box.style.top!==top)box.style.top=top;
+    if(box.style.left!==left)box.style.left=left;
   }
   function offerLocalBranch(id){
     if(!host.continuationConsent||!scope||quotaPage()!==id||!document.body)return;
@@ -1133,13 +1280,12 @@
       config?.quotaTakeover!==false&&quota&&!quota.restored?'takeover':'';
     if(entry.mode===mode){placeTakeoverAction(entry);return;}
     entry.mode=mode;entry.box?.remove();entry.box=null;
-    if(!mode){fitInlineReplies();return;}
+    if(!mode)return;
     if(!takeoverActionStyle){
       takeoverActionStyle=document.createElement('style');
       takeoverActionStyle.textContent=`
-        [data-shell-takeover-action]{display:flex;justify-content:center;align-items:center;gap:6px;padding:4px 10px;animation:shell-takeover-enter .18s ease-out}
-        [data-shell-takeover-action][data-shell-takeover-fallback]{position:fixed;left:0;right:0;bottom:calc(env(safe-area-inset-bottom,0px) + 12px);z-index:2147483500;pointer-events:none}
-        [data-shell-takeover-action] button{pointer-events:auto;min-height:38px;max-width:100%;padding:6px 14px;border:1px solid #748cca55;border-radius:999px;background:#edf2ff;color:#304d92;font:500 13px/1.35 system-ui;transition:transform .15s ease,background-color .18s ease,opacity .18s ease}
+        [data-shell-takeover-action]{position:fixed;left:calc(env(safe-area-inset-left,0px) + 14px);top:calc(env(safe-area-inset-top,0px) + 58px);z-index:2147483500;display:flex;flex-wrap:wrap;align-items:center;gap:6px;max-width:calc(100vw - 28px);pointer-events:none;animation:shell-takeover-enter .18s ease-out}
+        [data-shell-takeover-action] button{pointer-events:auto;min-height:38px;max-width:100%;padding:6px 14px;border:1px solid #748cca55;border-radius:999px;background:#edf2ff;color:#304d92;font:500 13px/1.35 system-ui;box-shadow:0 2px 10px #1d2b5214;transition:transform .15s ease,background-color .18s ease,opacity .18s ease}
         [data-shell-takeover-action] button:active:not(:disabled){transform:scale(.97);background-color:#dfe8ff}
         [data-shell-takeover-action] button:disabled{opacity:.68}
         html:is([data-shell-dark],[data-ds-dark-theme]) [data-shell-takeover-action] button,body[data-ds-dark-theme] [data-shell-takeover-action] button{color:#d9e4ff;background:#222d49}

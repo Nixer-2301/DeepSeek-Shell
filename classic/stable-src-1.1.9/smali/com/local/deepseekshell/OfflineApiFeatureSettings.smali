@@ -8,6 +8,7 @@
 .end method
 .method public static add(Lcom/local/deepseekshell/MainActivity;Landroid/widget/LinearLayout;Lorg/json/JSONObject;)V
     .locals 5
+    invoke-static {p0, p1, p2}, Lcom/local/deepseekshell/ApiTtsSettings;->add(Landroid/app/Activity;Landroid/widget/LinearLayout;Lorg/json/JSONObject;)V
     const-string v0, "API 推理与上下文"
     invoke-virtual {p0, p1, v0}, Lcom/local/deepseekshell/MainActivity;->B4(Landroid/widget/LinearLayout;Ljava/lang/String;)V
     const-string v0, "API 请求方式"

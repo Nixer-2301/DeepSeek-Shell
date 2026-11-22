@@ -399,6 +399,37 @@ function ui(env){
   assert.equal(direct.saved.continuations[homeKey].rows[0].shellTakeoverOriginalFiles[0].preview,preview);
   assert(!JSON.stringify(direct.saved.continuations[homeKey].messages).includes(preview),'the exported transcript omits thumbnail bytes');
   assert.equal(directBody.find('cold-start.png').children[0].src,preview);
+  const labelled=(node,label)=>node.getAttribute?.('aria-label')===label?node:node.children.map(child=>labelled(child,label)).find(Boolean);
+  assert(!directBody.find('重试'),'API replies have no separate text retry button');
+  const regenerate=labelled(directBody,'重新生成'),firstAnswer=direct.saved.continuations[homeKey].rows.at(-1);
+  assert(regenerate&&labelled(directBody,'复制'),'the newest API reply carries the website copy and regenerate actions');
+  let retryConsents=0,retryMessages,releaseRetry;
+  direct.host.continuationConsent=async(messages,conversation,approval)=>{
+    assert.equal(conversation,homeKey);assert.equal(approval,'direct');
+    retryConsents++;retryMessages=messages;await new Promise(resolve=>{releaseRetry=resolve;});
+    return 'official-cont-direct-retry';
+  };
+  direct.host.stream=(id,messages,cb)=>{
+    assert.equal(id,'official-cont-direct-retry');
+    const content='<final_answer>重新生成的回答。</final_answer>';
+    queueMicrotask(()=>{cb({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\n'});cb({type:'end'});});
+  };
+  regenerate.onclick({isTrusted:false});
+  regenerate.onclick({isTrusted:true});regenerate.onclick({isTrusted:true});
+  await waitFor(()=>regenerate.getAttribute('aria-busy')==='true'&&regenerate.getAttribute('aria-disabled')==='true','regenerate shows a pending state');
+  assert.equal(retryConsents,1,'untrusted or repeated regenerate clicks never start another request');
+  assert.equal(retryMessages.at(-1).content,'请看图并回答','regenerate resends the prompt of the newest API reply');
+  assert(retryMessages.at(-1).shell_attachments.includes(direct.uploads[0].id),'regenerate keeps the original attachments');
+  releaseRetry();
+  await waitFor(()=>!!directBody.find('重新生成的回答。'),'the regenerated answer is rendered');
+  assert(!directBody.find('图片已收到。'),'the regenerated answer replaces the previous one in place');
+  const regenerated=direct.saved.continuations[homeKey];
+  assert.deepEqual(regenerated.rows.map(row=>row.role),['USER','ASSISTANT','ASSISTANT']);
+  assert.equal(regenerated.rows.at(-1).parent_id,firstAnswer.parent_id);
+  assert.notEqual(regenerated.rows.at(-1).message_id,firstAnswer.message_id);
+  assert.deepEqual(regenerated.messages.filter(row=>row.role==='assistant').map(row=>row.content),['重新生成的回答。']);
+  await waitFor(()=>labelled(directBody,'重新生成')?.getAttribute('aria-disabled')==='false','regenerate is available again for the new answer');
+  assert.deepEqual(sitePaths,[],'regenerating an API reply never reaches the website');
 
   for(const memoryEnabled of [false,true]){
     let officialGeneration=0,registered=false,snapshots=0;
