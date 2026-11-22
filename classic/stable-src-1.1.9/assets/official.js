@@ -977,9 +977,12 @@
       inlinePane?.remove();inlineNodes.clear();inlinePane=document.createElement('section');inlinePaneBranch=branch;inlineBox=box;
       inlinePane.setAttribute('aria-label','API 续聊');
       inlinePane.setAttribute('data-shell-inline-pane','');
-      inlinePane.style.cssText='max-height:50dvh!important;min-height:0;overflow:auto;padding:0;overflow-anchor:none;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
+      inlinePane.style.cssText='display:block;max-height:50dvh!important;min-height:0;overflow:auto;padding:0;overflow-anchor:none;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
       const action=localBranchEntry?.anchor===box?localBranchEntry.box:null;
       (action?.isConnected?action:box).before(inlinePane);
+      const spacer=document.createElement('div');spacer.setAttribute('data-shell-inline-spacer','');
+      spacer.style.cssText='height:32px;pointer-events:none';
+      inlinePane.append(spacer);
       inlineStop=document.createElement('button');inlineStop.type='button';inlineStop.textContent='停止回复';
       inlineStop.onclick=()=>inlineSend?.controller.abort();inlinePane.append(inlineStop);
       fitInlineReplies();

@@ -35,7 +35,8 @@ module.exports.run=async page=>{
   assert.equal(await pane.getByRole('button',{name:'复制',exact:true}).count(),1);
   assert.equal(await pane.getByRole('button',{name:'朗读',exact:true}).count(),1);
   assert.equal(await pane.getByRole('button',{name:'重试',exact:true}).count(),1);
-  const paneStyle=await pane.evaluate(element=>({background:getComputedStyle(element).backgroundColor,border:getComputedStyle(element).borderTopWidth,shadow:getComputedStyle(element).boxShadow}));
+  const paneStyle=await pane.evaluate(element=>({display:getComputedStyle(element).display,background:getComputedStyle(element).backgroundColor,border:getComputedStyle(element).borderTopWidth,shadow:getComputedStyle(element).boxShadow}));
+  assert.equal(paneStyle.display,'block');
   assert.equal(paneStyle.background,'rgba(0, 0, 0, 0)');
   assert.equal(paneStyle.border,'0px');
   assert.equal(paneStyle.shadow,'none');
@@ -45,7 +46,8 @@ module.exports.run=async page=>{
   for(const size of [{width:320,height:680},{width:320,height:350},{width:390,height:760}]){
     await page.setViewportSize(size);
     await page.waitForTimeout(180);
-    const bounds=await pane.boundingBox(),input=await page.locator('textarea').boundingBox(),offer=await action.boundingBox();
+    const bounds=await pane.boundingBox();
+    const input=await page.locator('textarea').boundingBox(),offer=await action.boundingBox();
     assert(bounds.x>=0&&bounds.x+bounds.width<=size.width);
     assert(bounds.y>=56,'the reply pane cannot overlap the header');
     assert(bounds.y+bounds.height<=input.y,'the reply pane cannot cover the editor');
