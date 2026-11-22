@@ -977,12 +977,8 @@
       inlinePane?.remove();inlineNodes.clear();inlinePane=document.createElement('section');inlinePaneBranch=branch;inlineBox=box;
       inlinePane.setAttribute('aria-label','API 续聊');
       inlinePane.setAttribute('data-shell-inline-pane','');
-      inlinePane.style.cssText='display:block;max-height:50dvh!important;min-height:0;overflow:auto;padding:0;overflow-anchor:none;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
-      const action=localBranchEntry?.anchor===box?localBranchEntry.box:null;
-      (action?.isConnected?action:box).before(inlinePane);
-      const spacer=document.createElement('div');spacer.setAttribute('data-shell-inline-spacer','');
-      spacer.style.cssText='height:32px;pointer-events:none';
-      inlinePane.append(spacer);
+      inlinePane.style.cssText='max-height:50dvh;overflow:auto;padding:8px 12px;overflow-anchor:none;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
+      box.before(inlinePane);
       inlineStop=document.createElement('button');inlineStop.type='button';inlineStop.textContent='停止回复';
       inlineStop.onclick=()=>inlineSend?.controller.abort();inlinePane.append(inlineStop);
       fitInlineReplies();
@@ -996,7 +992,7 @@
         group.setAttribute('data-virtual-list-item-key',String(row.message_id));
         group.setAttribute('data-message-id',String(row.message_id));
         group.setAttribute('data-message-role',row.role.toLowerCase());
-        group.style.cssText='margin:18px 0 0;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
+        group.style.cssText='margin:12px 0;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
         message.className=row.role==='USER'?'fbb737a4':'ds-assistant-message-main-content';
         message.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
         if(row.role==='USER'){
@@ -1006,26 +1002,7 @@
             if(preview)label.append(preview);group.append(label);
           }
         }
-        group.append(message);
-        if(row.role==='ASSISTANT'){
-          const actions=document.createElement('div');
-          actions.setAttribute('data-shell-inline-actions','');
-          actions.style.cssText='display:flex;align-items:center;gap:4px;margin:8px 0 0;padding:0;background:transparent;border:0;box-shadow:none';
-          const action=(label,handler)=>{
-            const button=document.createElement('button');button.type='button';button.className='ds-button ds-button--text';
-            button.setAttribute('data-shell-inline-action','');button.setAttribute('aria-label',label);button.textContent=label;
-            button.style.cssText='min-height:32px;padding:4px 8px;border:0!important;border-radius:8px;background:transparent!important;color:inherit;font:inherit;opacity:.68;box-shadow:none!important';
-            button.onclick=handler;actions.append(button);return button;
-          };
-          const copy=action('复制',async()=>{try{await navigator.clipboard?.writeText(P.messageText(row));copy.textContent='已复制';setTimeout(()=>{copy.textContent='复制';},1200);}catch{notify('复制失败');}});
-          const speak=action('朗读',async()=>{try{
-            const result=await host.speechTts?.({text:P.messageText(row),format:'wav',filter_markdown:true});
-            if(result?.ok!==true||!result.base64)throw Error(result?.error||'TTS 请求失败');
-            const audio=new Audio('data:'+(result.mime||'audio/wav')+';base64,'+result.base64);audio.onended=()=>{audio.src='';};await audio.play();
-          }catch(error){notify(error.message||'朗读失败');}});
-          group.append(actions);node={group,message,actions,copy,speak};inlineNodes.set(row.message_id,node);
-        }else{inlinePane.append(group);node={group,message};inlineNodes.set(row.message_id,node);}
-        if(row.role==='ASSISTANT')inlinePane.append(group);
+        group.append(message);inlinePane.append(group);node={group,message};inlineNodes.set(row.message_id,node);
       }
       const content=P.messageText(row);
       if(node.message.textContent!==content)node.message.textContent=content;
@@ -1045,11 +1022,9 @@
         if(text.textContent!==thinking.content)text.textContent=thinking.content;
       }
       if(row===rows.at(-1)&&row.role==='ASSISTANT'&&row.status!=='WIP'&&!node.retry){
-        const retry=document.createElement('button');retry.type='button';retry.className='ds-button ds-button--text';
-        retry.setAttribute('data-shell-inline-action','');retry.setAttribute('aria-label','重试');retry.textContent='重试';
-        retry.style.cssText='min-height:32px;padding:4px 8px;border:0!important;border-radius:8px;background:transparent!important;color:inherit;font:inherit;opacity:.68;box-shadow:none!important';
-        retry.onclick=async()=>{if(inlineSend)return;retry.disabled=true;retry.textContent='重试中…';try{await sendInline(composer(),row.message_id);}finally{retry.disabled=false;retry.textContent='重试';}};
-        (node.actions||node.group).append(retry);node.retry=retry;
+        const retry=document.createElement('button');retry.type='button';retry.textContent='重试';
+        retry.setAttribute('aria-label','重试');retry.onclick=()=>sendInline(composer(),row.message_id);
+        node.group.append(retry);node.retry=retry;
       }
       if(row!==rows.at(-1)&&node.retry){node.retry.remove();node.retry=null;}
     }

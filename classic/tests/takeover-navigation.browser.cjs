@@ -31,9 +31,7 @@ module.exports.run=async page=>{
   const pane=page.getByRole('region',{name:'API 续聊'});
   await pane.waitFor({timeout:1600});
   assert.match(await pane.innerText(),/本地历史/);
-  assert.equal(await pane.locator('[data-shell-inline-actions]').count(),1);
-  assert.equal(await pane.getByRole('button',{name:'复制',exact:true}).count(),1);
-  assert.equal(await pane.getByRole('button',{name:'朗读',exact:true}).count(),1);
+  assert.equal(await pane.locator('[data-shell-inline-actions]').count(),0);
   assert.equal(await pane.getByRole('button',{name:'重试',exact:true}).count(),1);
   const paneStyle=await pane.evaluate(element=>({display:getComputedStyle(element).display,background:getComputedStyle(element).backgroundColor,border:getComputedStyle(element).borderTopWidth,shadow:getComputedStyle(element).boxShadow}));
   assert.equal(paneStyle.display,'block');
