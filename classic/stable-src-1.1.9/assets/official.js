@@ -38,7 +38,7 @@
   });}
   function privateHeaders(source){const h=new Headers();for(const [k,v]of new Headers(source||{}))if(k==='authorization'||k.startsWith('x-client-'))h.set(k,v);return h;}
   function clearPending(){document.getElementById('shell-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
-  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();inlineSend?.controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;newTakeoverSession=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;scheduleQuotaBanner();if(next)void loadContinuations(next);}
+  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();inlineSend?.controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;newTakeoverSession=null;pendingHomeTakeover=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;scheduleQuotaBanner();if(next)void loadContinuations(next);}
   async function ensureScope(headers,signal){
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader)){
@@ -266,7 +266,7 @@
     }
     throw Error('初始化仍未完成，请刷新后继续；不会重复发送');
   }
-  function stop(body){try{const data=JSON.parse(body);for(const value of running.values())if(value.session===data.chat_session_id)value.controller.abort();toolControllers.get(scope+'|'+data.chat_session_id)?.abort();return takeoverRuns.has(scope+'|'+data.chat_session_id);}catch{return false;}}
+  function stop(body){try{const data=JSON.parse(body),key=scope+'|'+data.chat_session_id;for(const value of running.values())if(value.session===data.chat_session_id)value.controller.abort();toolControllers.get(key)?.abort();const takeover=takeoverRuns.get(key);takeover?.abort();return !!takeover;}catch{return false;}}
   async function attachChangedCommands(data,binding,transport){
     if(!scope||!window.ShellSkills?.prompt)return;
     if(!window.__shellOfficialSkillPrompt){if(!host.localToolCatalog)return;const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具目录暂不可用，原消息未发送');if(!catalog.tools?.some(tool=>tool.enabled))return;}
@@ -342,9 +342,15 @@
     if(new Headers(transport.headers||{}).has('authorization'))await ensureScope(transport.headers,transport.signal);
     if(scope&&new Headers(transport.headers||{}).has('authorization'))resumeHeaders={scope,headers:privateHeaders(transport.headers)};
     const session=data.chat_session_id,key=scope+'|'+session;
+    const home=pendingHomeTakeover;
+    if(home?.account===scope&&home.id===session&&data.parent_message_id==null&&url.pathname.endsWith('/completion')){
+      await (home.binding||=bindHomeTakeover(home));
+      check(transport.signal);
+      if(scope!==home.account)throw Error('账号状态已变化，请刷新');
+    }
     let branch=takeoverBranch(session);
     if(scope&&!branch&&c.newChatTakeover===true&&emptyQuotaSessions.has(key)&&data.parent_message_id==null&&url.pathname.endsWith('/completion')){
-      const entry={id:session,key,account:scope,newSession:true};
+      const entry={id:session,key,account:scope,newSession:true,nativeMessages:true};
       const approval=await host.continuationCheck?.(key,true);
       check(transport.signal);
       if(approval&&entry.account===scope&&(quotaPage()===session||quotaPage()==='')){
@@ -624,7 +630,10 @@
         const id=business.chat_session.id,home=scope+'|',branch=archive.continuations?.[home];
         emptyQuotaSessions.add(scope+'|'+id);
         const page=quotaPage();
-        if(branch?.inline&&branch.inlineStart==null&&(page===''||page===id)){
+        if(branch?.inline&&config?.newChatTakeover===true&&(page===''||page===id)){
+          if(!pendingHomeTakeover?.binding)pendingHomeTakeover={id,account:scope,branch};
+          if(page==='')newTakeoverSession=pendingHomeTakeover.id;
+        }else if(branch?.inline&&branch.inlineStart==null&&(page===''||page===id)){
           branch.history={chat_session:{current_message_id:null},chat_messages:[]};
           archive.continuations[scope+'|'+id]=branch;
           if(archive.continuationQuota?.[home]){
@@ -706,7 +715,7 @@
     if(scope===account)scheduleQuotaBanner();
   }
 
-  let localBranchEntry,localBranchBusy=false,quotaProbe,newTakeoverSession=null;
+  let localBranchEntry,localBranchBusy=false,quotaProbe,newTakeoverSession=null,pendingHomeTakeover=null;
   const quotaEvents=new Set(['error','failed','toast']);
   const emptyQuotaSessions=new Set();
   function currentChat(){
@@ -846,6 +855,30 @@
   const takeoverRuns=new Map();
   const takeoverBranch=(id,account=scope)=>archive.continuations?.[account+'|'+id];
   const takeoverBranchForPage=id=>takeoverBranch(id)||(id===''&&newTakeoverSession?takeoverBranch(newTakeoverSession):null);
+  const useNativeTakeoverPage=(id,branch)=>branch?.nativeMessages||config?.newChatTakeover===true&&
+    (id===''||!branch&&emptyQuotaSessions.has(scope+'|'+id));
+  async function bindHomeTakeover(home){
+    const {account,id,branch}=home,homeKey=account+'|',key=homeKey+id;
+    const store=archive.continuations,quotas=archive.continuationQuota||={};
+    if(store[homeKey]!==branch||store[key])throw Error('新对话接管状态已改变，请重试');
+    const homeQuota=quotas[homeKey],previousQuota=quotas[key],previousNative=branch.nativeMessages;
+    const hadRemoval=archive.continuationRemovals?.[homeKey];
+    branch.nativeMessages=true;
+    store[key]=branch;delete store[homeKey];
+    if(homeQuota){quotas[key]=homeQuota;delete quotas[homeKey];}
+    try{await saveTakeover(key,[homeKey]);}
+    catch(error){
+      delete store[key];store[homeKey]=branch;
+      if(previousNative===undefined)delete branch.nativeMessages;else branch.nativeMessages=previousNative;
+      if(homeQuota)quotas[homeKey]=homeQuota;
+      if(previousQuota===undefined)delete quotas[key];else quotas[key]=previousQuota;
+      if(!hadRemoval)delete archive.continuationRemovals?.[homeKey];
+      home.binding=null;
+      throw error;
+    }
+    if(pendingHomeTakeover===home)pendingHomeTakeover=null;
+    scheduleQuotaBanner();
+  }
   const attachmentDrafts=new WeakMap();
   let attachmentStrip,attachmentBox;
   let inlineSend,inlinePane,inlineBox,inlinePaneBranch,inlineRender,inlineStop;
@@ -927,7 +960,7 @@
       if(!branch&&config?.newChatTakeover===true){
         const approval=await host.continuationCheck(key,true);
         if(scope!==account||quotaPage()!==id)return;
-        branch=takeoverBranchForPage(id)||await activateTakeover({id,key,account,newSession:emptyQuotaSessions.has(key)},approval,quotaForPage(id));
+        branch=takeoverBranchForPage(id)||await activateTakeover({id,key,account,newSession:emptyQuotaSessions.has(key),nativeMessages:true},approval,quotaForPage(id));
       }
       if(!branch?.approval)throw Error('请先重新启用 API 接管');
       let draft=attachmentDrafts.get(branch);
@@ -1078,9 +1111,9 @@
     }
   }
   function renderInlineReplies(){
-    const branch=takeoverBranchForPage(quotaPage());
+    const id=quotaPage(),branch=takeoverBranchForPage(id);
     const box=composer()?.parentElement?.parentElement;
-    const all=branch?.inline&&branch.inlineStart!=null?branch.rows?.slice(branch.inlineStart):null;
+    const all=!useNativeTakeoverPage(id,branch)&&branch?.inline&&branch.inlineStart!=null?branch.rows?.slice(branch.inlineStart):null;
     if(!box||!all?.length){stopInlineAudio();inlinePane?.remove();inlinePane=null;inlineStop=null;inlineScroller=null;inlineNodes.clear();return;}
     let created=false;
     if(!inlinePane?.isConnected||inlinePaneBranch!==branch||inlineBox!==box){
@@ -1190,6 +1223,8 @@
   }
   function handleTakeoverSend(event){
     if(event.isTrusted===false||!takeoverUploadsHere())return;
+    const id=quotaPage();
+    if(useNativeTakeoverPage(id,takeoverBranchForPage(id)))return;
     const editor=composer(),box=editor?.parentElement?.parentElement;
     if(!box)return;
     const target=event.target;
@@ -1332,6 +1367,7 @@
     await loadContinuations(account);
     if(!approval)throw Error('无法启用 API 接管，请检查已配置的 API');
     const old=store[key],next={messages:[],offset:0,...old,inline:true,approval,approvalKey:key};
+    if(entry.nativeMessages)next.nativeMessages=true;
     if(old&&!old.inline)delete next.inlineStart;
     if(!next.history&&id&&!entry.newSession&&resumeHeaders?.scope===account){
       next.history=takeoverSnapshot(await readHistory(id,resumeHeaders.headers));
@@ -1381,7 +1417,7 @@
     +(row.systemFiles||[]).map(file=>'[系统提示词 '+file.name+']\n'+file.text+'\n\n').join('')).join('');
   const continuationReads=new Map(),continuationWarnings=new Set();
   let continuationWrites=Promise.resolve();
-  const continuationFields=['inline','inlineStart','rows','history','systemPreset','offset',
+  const continuationFields=['inline','inlineStart','nativeMessages','rows','history','systemPreset','offset',
     'officialHead','receipts','returnSession','delivery','limit','legacy'];
   function continuationSnapshot(key,current){
     const branch=Object.fromEntries(continuationFields.filter(field=>Object.hasOwn(current,field)).map(field=>[field,current[field]]));
@@ -1472,7 +1508,7 @@
     if(!branch?.rows?.length)return;
     const map=new Map(Object.entries(branch.receipts||{}).map(([id,parent])=>[Number(id),parent]));
     const actual=history.chat_session.current_message_id;
-    const selected=!direct&&branch.inline&&branch.inlineStart!=null?branch.rows.slice(0,branch.inlineStart):branch.rows;
+    const selected=!direct&&branch.inline&&!branch.nativeMessages&&branch.inlineStart!=null?branch.rows.slice(0,branch.inlineStart):branch.rows;
     const local=selected.map(row=>row.status==='WIP'?{...row,status:'INCOMPLETE'}:P.copy(row));
     if(!local.length)return;
     history.chat_messages=history.chat_messages.filter(row=>!map.has(row.message_id)).map(row=>map.has(row.parent_id)?{...row,parent_id:map.get(row.parent_id)}:row);
@@ -1895,7 +1931,10 @@
     if(!url||url.origin!==location.origin)return nativeFetch(input,init);
     if(uploadBlocked(url))throw Error('API 接管期间，附件通过聊天框保存在本机');
     if(!isChat(url)){
-      if(url.pathname==='/api/v0/chat/stop_stream'&&stop(init?.body))return new Response(JSON.stringify(P.envelope({})),{headers:{'Content-Type':'application/json'}});
+      if(url.pathname==='/api/v0/chat/stop_stream'){
+        const body=init?.body??(typeof input==='object'?await input.clone().text():null);
+        if(stop(body))return new Response(JSON.stringify(P.envelope({})),{headers:{'Content-Type':'application/json'}});
+      }
       const headers=init?.headers||(typeof input==='object'?input.headers:undefined),signal=init?.signal||(typeof input==='object'?input.signal:undefined);
       const expectedScope=projectedPath(url)?await ensureScope(headers,signal):scope;
       let target=input;if(url.pathname==='/api/v0/chat/history_messages')target=typeof input==='object'?new Request(fullHistoryUrl(url).href,input):fullHistoryUrl(url).href;
@@ -1979,20 +2018,25 @@
       this.uploadAccount=scope;
       const fail=error=>{if(epoch!==this.epoch)return;this.releaseTransport?.();this.failed=true;this.readyState=4;diagnostic('official_transport_error',{flowId:this.binding?.flowId,errorType:error?.name||'Error'});notify(error.message);for(const type of ['readystatechange','error','loadend']){const event=new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);}};
       if(uploadBlocked(this.url)){fail(Error('API 接管期间，附件通过聊天框保存在本机'));return;}
-      if(!isChat(this.url)){if(this.url?.pathname==='/api/v0/chat/stop_stream')stop(body);const send=expectedScope=>{if(epoch!==this.epoch)return;this.expectedScope=expectedScope;dispatch(body);};if(projectedPath(this.url)){this.abortController=new AbortController();ensureScope(this.headers,this.abortController.signal).then(send,fail);}else send(scope);return;}
+      if(!isChat(this.url)){
+        if(this.url?.pathname==='/api/v0/chat/stop_stream'&&stop(body)){
+          queueMicrotask(()=>{if(epoch===this.epoch)this.replay(JSON.stringify(P.envelope({})),'application/json');});return;
+        }
+        const send=expectedScope=>{if(epoch!==this.epoch)return;this.expectedScope=expectedScope;dispatch(body);};if(projectedPath(this.url)){this.abortController=new AbortController();ensureScope(this.headers,this.abortController.signal).then(send,fail);}else send(scope);return;
+      }
       if(!this.async){throw Error('增强功能不支持同步聊天请求');}
       this.releaseTransport=enterOfficialTransport();
       this.abortController=new AbortController();
       prepare(this.url,body,{headers:this.headers,signal:this.abortController.signal}).then(binding=>{if(epoch!==this.epoch){binding.release?.();return;}this.binding=binding;if(binding.takeover){return this.replayTakeover(binding,epoch);}if(binding.replay){this.releaseTransport?.();this.replay(binding.replay);return;}dispatch(binding.body,binding.headers);}).catch(fail);
     }
     async replayTakeover(binding,epoch){
-      this.virtual=true;
+      this.virtual=true;this.virtualType='text/event-stream';
       const fire=type=>{const e=type==='progress'?new ProgressEvent(type,{loaded:this.output.length,lengthComputable:false}):new Event(type);this.dispatchEvent(e);this['on'+type]?.(e);};
       fire('loadstart');this.readyState=2;fire('readystatechange');
       await streamTakeover(binding,part=>{if(epoch===this.epoch){this.output+=part;this.readyState=3;fire('readystatechange');fire('progress');}},this.abortController.signal);
       if(epoch===this.epoch){this.releaseTransport?.();this.readyState=4;fire('readystatechange');fire('load');fire('loadend');}
     }
-    replay(text){this.virtual=true;const epoch=this.epoch,fire=type=>{const event=type==='progress'?new ProgressEvent(type,{loaded:this.output.length,lengthComputable:false}):new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);};fire('loadstart');this.readyState=2;fire('readystatechange');if(epoch!==this.epoch)return;this.output=text;this.readyState=3;fire('readystatechange');fire('progress');if(epoch!==this.epoch)return;this.readyState=4;fire('readystatechange');fire('load');fire('loadend');}
+    replay(text,type='text/event-stream'){this.virtual=true;this.virtualType=type;const epoch=this.epoch,fire=type=>{const event=type==='progress'?new ProgressEvent(type,{loaded:this.output.length,lengthComputable:false}):new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);};fire('loadstart');this.readyState=2;fire('readystatechange');if(epoch!==this.epoch)return;this.output=text;if(type==='application/json')this.jsonOutput=JSON.parse(text);this.readyState=3;fire('readystatechange');fire('progress');if(epoch!==this.epoch)return;this.readyState=4;fire('readystatechange');fire('load');fire('loadend');}
     process(){
       if(this.real.responseType==='json'&&this.readyState===4){const text=observeJson(this.url,JSON.stringify(this.real.response),this.headers,this.requestBody,this.expectedScope);this.jsonOutput=JSON.parse(text);this.finishDeletion(text);return;}
       if(this.real.responseType&&this.real.responseType!=='text')return;
@@ -2012,7 +2056,7 @@
     get status(){return this.failed?0:this.virtual?200:this.real.status;}get statusText(){return this.failed?'':this.virtual?'OK':this.real.statusText;}get responseURL(){return this.virtual?this.url.href:this.real.responseURL;}get responseXML(){return this.real.responseXML;}
     get responseType(){return this.real.responseType;}set responseType(v){this.real.responseType=v;}get timeout(){return this.real.timeout;}set timeout(v){this.real.timeout=v;}
     get withCredentials(){return this.real.withCredentials;}set withCredentials(v){this.real.withCredentials=v;}
-    setRequestHeader(k,v){this.headers.append(k,v);}getAllResponseHeaders(){return this.virtual?'content-type: text/event-stream\r\n':this.real.getAllResponseHeaders();}getResponseHeader(k){return this.virtual?(k.toLowerCase()==='content-type'?'text/event-stream':null):this.real.getResponseHeader(k);}overrideMimeType(v){this.real.overrideMimeType(v);}
+    setRequestHeader(k,v){this.headers.append(k,v);}getAllResponseHeaders(){return this.virtual?'content-type: '+this.virtualType+'\r\n':this.real.getAllResponseHeaders();}getResponseHeader(k){return this.virtual?(k.toLowerCase()==='content-type'?this.virtualType:null):this.real.getResponseHeader(k);}overrideMimeType(v){this.real.overrideMimeType(v);}
     abort(){this.epoch++;this.abortController?.abort();this.binding?.release?.();this.releaseTransport?.();this.real.abort();}
   }
   for(const [k,v] of Object.entries({UNSENT:0,OPENED:1,HEADERS_RECEIVED:2,LOADING:3,DONE:4})){EnhancedXHR[k]=v;EnhancedXHR.prototype[k]=v;}

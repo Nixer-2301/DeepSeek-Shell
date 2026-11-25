@@ -431,25 +431,58 @@ function ui(env){
   await waitFor(()=>labelled(directBody,'重新生成')?.getAttribute('aria-disabled')==='false','regenerate is available again for the new answer');
   assert.deepEqual(sitePaths,[],'regenerating an API reply never reaches the website');
 
-  for(const memoryEnabled of [false,true]){
+  for(const [memoryEnabled,legacy,withAttachment] of [[false,false,false],[true,false,true],[false,true,true]]){
     let officialGeneration=0,registered=false,snapshots=0;
+    const homeKey='fixture-account|',sessionKey=homeKey+'global-new',otherHome='another-account|';
     const auto=environment(true,{fetch:async(input,init)=>{
       const req=input instanceof Request?input:new Request(new URL(input,api),init);
       const path=new URL(req.url).pathname;
       if(path.endsWith('/chat_session/create'))return json(P.envelope({chat_session:{id:'global-new'}}));
-      if(path.endsWith('/chat/completion')){officialGeneration++;throw Error('new chat configured for API');}
+      if(path.endsWith('/history_messages'))return json(P.envelope({chat_session:{id:'global-new',current_message_id:null},chat_messages:[]}));
+      if(/\/(completion|regenerate|stop_stream)$/.test(path)){officialGeneration++;throw Error('new chat configured for API');}
     }});
     const {body:autoBody}=ui(auto);
+    auto.context.queueMicrotask=queueMicrotask;
+    const autoEvents=new Map(),sendButton={},editor={value:'automatic first'},box={contains:node=>node===sendButton,before:node=>autoBody.append(node)};
+    editor.parentElement={parentElement:box};
+    const picker={value:'selected',files:[new File(['attachment content'],'first-turn.txt',{type:'text/plain'})]};
+    Object.assign(auto.context.document,{
+      querySelector:selector=>selector==='input[type=file]'?picker:editor,
+      addEventListener:(name,fn)=>autoEvents.set(name,fn),
+      createTreeWalker:()=>({nextNode:()=>null})
+    });
     auto.context.location.pathname='/';
     auto.config.memoryEnabled=memoryEnabled;
     auto.config.newChatTakeover=true;
     auto.config.quotaTakeover=false;
-    auto.host.continuationCheck=async(conversation,automatic)=>{
-      assert.equal(conversation,'fixture-account|global-new');assert.equal(automatic,true);return 'automatic-approval';
+    if(legacy)auto.config.data.continuations={
+      [homeKey]:{inline:true,inlineStart:0,approval:'automatic-approval',approvalKey:homeKey,offset:0,
+        messages:[{role:'user',content:'old question'},{role:'assistant',content:'**old answer**'}],
+        rows:[user(1000000001,null,'old question'),assistant(1000000002,1000000001,P.fragments('**old answer**'))],
+        history:{chat_session:{current_message_id:null},chat_messages:[]}},
+      [otherHome]:{inline:true,messages:[]}
     };
-    auto.host.continuationConsent=async messages=>{
-      assert.equal(messages.at(-1).content,'automatic first');
+    let failMigration=legacy;
+    const save=auto.host.save;
+    auto.host.save=async data=>{
+      if(failMigration&&data.continuations?.[sessionKey]&&!data.continuations?.[homeKey]){
+        failMigration=false;throw Error('fixture save failure');
+      }
+      await save(data);
+    };
+    auto.host.continuationCheck=async(conversation,automatic)=>{
+      assert([homeKey,sessionKey].includes(conversation));assert.equal(automatic,true);return 'automatic-approval';
+    };
+    let grants=0;
+    auto.host.continuationConsent=async (messages,conversation,approval,approvalKey)=>{
+      assert.equal(conversation,sessionKey);assert.equal(approval,'automatic-approval');
+      assert.equal(approvalKey,grants||!withAttachment?sessionKey:homeKey);
+      if(!grants){
+        assert.deepEqual(Array.from(messages.at(-1).shell_attachments||[]),withAttachment?[auto.uploads[0].id]:[]);
+        assert.deepEqual(Array.from(messages).filter(row=>row.role!=='system').map(row=>row.content),legacy?['old question','**old answer**','automatic first']:['automatic first']);
+      }
       assert.equal(messages.some(m=>m.role==='system'&&m.content.includes('enabled snapshot')),memoryEnabled);
+      grants++;
       return 'official-cont-automatic';
     };
     auto.window.ShellConversationMemory={register:async key=>{
@@ -464,12 +497,56 @@ function ui(env){
     await auto.window.fetch(new Request(api+'users/current',{headers}));
     assert(!autoBody.find(offerLabel));
     assert.equal(auto.calls.length,0);
+    await waitFor(()=>autoEvents.has('click'),'home installs the takeover controls');
+    if(withAttachment){
+      autoEvents.get('change')({type:'change',target:picker,preventDefault(){},stopImmediatePropagation(){}});
+      await waitFor(()=>autoBody.find('first-turn.txt ×'),'attachment is staged locally before the website creates the chat');
+    }
+    autoEvents.get('click')({type:'click',target:{closest:()=>sendButton},
+      preventDefault:()=>assert.fail('the website must receive the first send event'),stopImmediatePropagation(){}});
     await auto.window.fetch(new Request(api+'chat_session/create',{method:'POST',headers,body:'{}'}));
     auto.context.location.pathname='/a/chat/s/global-new';
-    assert((await (await auto.window.fetch(post('global-new',null,'automatic first'))).text()).includes('fixture answer'));
+    if(legacy){
+      await assert.rejects(auto.window.fetch(post('global-new',null,'automatic first')),/fixture save failure/);
+      assert.equal(auto.saved.continuations[homeKey].rows.length,2);
+      assert.equal(auto.calls.length,0);
+    }
+    assert.match(await (await auto.window.fetch(post('global-new',null,'automatic first'))).text(),/fixture answer/);
     assert.equal(officialGeneration,0);
     assert.equal(snapshots,memoryEnabled?1:0);
-    assert(auto.saved.continuations['fixture-account|global-new'].inline);
+    assert.equal(auto.saved.continuations[sessionKey].nativeMessages,true);
+    assert.equal(auto.saved.continuations[homeKey],undefined);
+    if(legacy)assert(auto.saved.continuations[otherHome]);
+    const autoHistory=()=>auto.window.fetch(new Request(api+'chat/history_messages?chat_session_id=global-new',{headers})).then(r=>r.json()).then(r=>r.data.biz_data);
+    const projected=await autoHistory(),answerId=projected.chat_session.current_message_id;
+    assert.deepEqual(projected.chat_messages.map(P.messageText),legacy?['old question','**old answer**','automatic first','fixture answer']:['automatic first','fixture answer']);
+    assert.equal(answerId,projected.chat_messages.at(-1).message_id);
+    autoEvents.get('click')({type:'click',target:{closest:()=>sendButton},
+      preventDefault:()=>assert.fail('the website must receive subsequent send events'),stopImmediatePropagation(){}});
+    auto.result='hold';
+    const second=await auto.window.fetch(post('global-new',answerId,'automatic second'));
+    await waitFor(()=>!!auto.pending,'second turn reaches the same API branch');
+    const stopBody=JSON.stringify({chat_session_id:'global-new'});
+    if(memoryEnabled){
+      const stopped=await new Promise((resolve,reject)=>{
+        const request=new auto.window.XMLHttpRequest();
+        request.open('POST',api+'chat/stop_stream');request.responseType='json';
+        request.onload=()=>resolve(request.response);request.onerror=()=>reject(Error('XHR stop failed'));
+        request.send(stopBody);
+      });
+      assert.equal(stopped.data.biz_code,0);
+    }else{
+      const stopped=await auto.window.fetch(new Request(api+'chat/stop_stream',{method:'POST',headers,body:stopBody}));
+      assert.equal((await stopped.json()).data.biz_code,0);
+    }
+    assert((await second.text()).includes('INCOMPLETE'));
+    assert.equal((await autoHistory()).chat_messages.at(-1).status,'INCOMPLETE');
+    auto.result='end';
+    const lastId=auto.saved.continuations[sessionKey].rows.at(-1).message_id;
+    const retry=await auto.window.fetch(new Request(api+'chat/regenerate',{method:'POST',headers,
+      body:JSON.stringify({chat_session_id:'global-new',child_message_id:lastId})}));
+    assert((await retry.text()).includes('fixture answer'));
+    assert.equal(grants,3);assert.equal(officialGeneration,0);
     assert.equal(auto.window.__shellOfficialTakeoverSettings({}).canReturn,true);
   }
 
