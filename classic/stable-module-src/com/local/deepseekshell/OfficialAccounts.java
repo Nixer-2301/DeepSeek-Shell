@@ -186,21 +186,35 @@ public final class OfficialAccounts {
                     String key=state.getString("key");
                     boolean active=state.optBoolean("active");
                     boolean canReturn=state.optBoolean("canReturn");
-                    current.setText(active?(canReturn?"当前对话 · 回到官网":"当前对话 · 已接管，等待官网额度恢复"):"接管当前对话");
-                    current.setEnabled(!active||canReturn);
-                    current.setOnClickListener(v->{
+                    boolean needsApproval=state.optBoolean("needsApproval");
+                    current.setText(active?(canReturn?"当前对话 · 回到官网":needsApproval?"重新启用 API 接管":"当前对话 · 已接管，等待官网额度恢复"):"接管当前对话");
+                    current.setEnabled(!active||canReturn||needsApproval);
+                    TextView reauthorize=current;
+                    if(needsApproval&&canReturn){
+                        reauthorize=MarketUi.action(owner,"重新启用 API 接管",false);
+                        content.addView(reauthorize,content.indexOfChild(current)+1,MarketUi.spaced(owner,-2,8));
+                    }
+                    if(!active||needsApproval)reauthorize.setOnClickListener(v->{
                         try {
-                            JSONObject action=new JSONObject().put("key",key).put("action",active?"restore":"activate");
-                            if(!active)action.put("approval",ContinuationConsent.activate(owner,key));
-                            dialog.dismiss();
-                            takeoverControl(owner,action,result->{
-                                if(!"true".equals(result))owner.runOnUiThread(()->android.widget.Toast.makeText(owner,"当前对话已变化，请重新打开接管设置",android.widget.Toast.LENGTH_SHORT).show());
-                            });
-                        } catch(Exception error){current.setText("接管不可用，请检查已配置的 API");}
+                            applyTakeoverAction(owner,dialog,key,true);
+                        } catch(Exception error){((TextView)v).setText("接管不可用，请检查已配置的 API");}
+                    });
+                    if(active&&canReturn)current.setOnClickListener(v->{
+                        try{applyTakeoverAction(owner,dialog,key,false);}
+                        catch(Exception error){current.setText("暂时无法回到官网，请重试");}
                     });
                 }catch(Exception error){current.setText("打开官网聊天页后可管理当前对话");}
             }));
         }catch(Exception error){current.setText("打开官网聊天页后可管理当前对话");}
+    }
+
+    private static void applyTakeoverAction(Activity owner,Dialog dialog,String key,boolean activate) throws Exception {
+        JSONObject action=new JSONObject().put("key",key).put("action",activate?"activate":"restore");
+        if(activate)action.put("approval",ContinuationConsent.activate(owner,key));
+        dialog.dismiss();
+        takeoverControl(owner,action,result->{
+            if(!"true".equals(result))owner.runOnUiThread(()->android.widget.Toast.makeText(owner,"当前对话已变化，请重新打开接管设置",android.widget.Toast.LENGTH_SHORT).show());
+        });
     }
 
     private static void takeoverControl(Activity owner,JSONObject input,ValueCallback<String> callback) throws Exception {

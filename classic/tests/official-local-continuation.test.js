@@ -22,7 +22,7 @@ async function waitFor(check,message){
 }
 const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:{'Content-Type':'application/json'}});
 const sse=(...frames)=>new Response(frames.join(''),{headers:{'Content-Type':'text/event-stream'}});
-const offerLabel='用当前配置的 API 继续聊天',restoreLabel='回到官网账号';
+const offerLabel='用当前配置的 API 继续聊天';
 const quotaNotice='服务器繁忙，使用额度已达上限，将于明天 01:00 恢复';
 const key='fixture-account|fixture',at=Date.parse('2026-11-20T17:00:00Z');
 const headers={authorization:'fixture-only'};
@@ -90,8 +90,8 @@ function ui(env){
   a.context.document.createTreeWalker=()=>{let first=true;return {nextNode(){if(!first)return null;first=false;return {nodeValue:quotaNotice,parentElement:quotaCard};}};};
   await body.find(offerLabel).onclick();
   assert(!body.find(offerLabel));assert.equal(websiteCalls,2);assert.equal(a.calls.length,0);
-  assert(a.notices.includes('API已接管当次对话'));
-  assert.deepEqual(footer.children.map(n=>[n.tag,n.textContent]),[['#text',' · 已被API接管']]);
+  assert(!a.notices.includes('API已接管当次对话'));
+  assert.deepEqual(footer.children.map(n=>[n.tag,n.textContent]),[['#text',' · 已被 API 接管']]);
   await waitFor(()=>quotaCard.attrs.has('data-shell-quota-hidden'),'the quota card fades out after takeover');
   const send=async request=>(await a.window.fetch(request)).text();
   const wire=await send(post('fixture',2,'original composer',['image-new']));
@@ -117,9 +117,10 @@ function ui(env){
   assert(!JSON.stringify(written).includes('approval'),'a fresh installation does not restore API authorization');
   const legacy=fixture();ui(legacy);
   legacy.host.continuationArchiveRead=async()=>({[key]:{messages:P.copy(disk[key].messages)}});
-  await (await legacy.window.fetch(historyRequest())).json();
+  const legacyHistory=(await (await legacy.window.fetch(historyRequest())).json()).data.biz_data;
   await waitFor(()=>legacy.saved.continuations?.[key]?.rows?.length===2,'older transcript-only backups are recovered');
   assert.equal(P.messageText(legacy.saved.continuations[key].rows.at(-1)),'fixture answer');
+  assert.equal(P.messageText(legacyHistory.chat_messages.at(-1)),'fixture answer');
 
   const deletion=new Request(api+'chat_session/delete',{method:'POST',headers,body:JSON.stringify({chat_session_ids:['fixture']})});
   await reload.window.fetch(deletion.clone());
@@ -140,13 +141,17 @@ function ui(env){
   assert.equal(apiContext.at(-2).content,'fixture answer');
   assert.equal(apiContext.at(-1).content,'second turn');
   assert.equal(websiteCalls,2);
-  assert(!body.find(restoreLabel));now=at+1000;timers.shift()();
-  assert(body.find(restoreLabel));assert.equal(websiteCalls,2,'the timer does not send');
-  await body.find(restoreLabel).onclick();
+  const settings=a.window.__shellOfficialTakeoverSettings;
+  assert.equal(settings({}).canReturn,false);now=at+1000;timers.shift()();
+  assert.equal(settings({}).canReturn,true);
+  assert(!body.find('回到官网账号'));assert.equal(websiteCalls,2,'the timer does not send');
+  assert.equal(settings({action:'restore',key}),true);
+  await waitFor(()=>a.notices.some(text=>/额度仍未恢复/.test(text)),'settings can attempt to return');
   assert.equal(a.saved.continuations[key].inline,true);
   assert.equal(a.saved.continuations[key].offset,0);
   assert(a.notices.some(text=>/额度仍未恢复/.test(text)));
-  await body.find(restoreLabel).onclick();
+  assert.equal(settings({action:'restore',key}),true);
+  await waitFor(()=>a.saved.continuations[key].inline===false,'settings can return to the website');
   assert.equal(returnCalls,3,'the reading limit gets a smaller retry');
   assert.equal(a.saved.continuations[key].inline,false);
   assert.equal(footer.children.length,0);
@@ -244,8 +249,12 @@ function ui(env){
   activeApproval='connection changed';
   const stale=await (await fresh.window.fetch(retryRequest())).text();
   assert(stale.includes('当前会话的 API 连接已经改变')&&!stale.includes('event: ready'));
-  assert(freshBody.find('重新启用 API 接管'),'a persisted stale authorization can be renewed in place');
-  await freshBody.find('重新启用 API 接管').onclick();
+  const freshSettings=fresh.window.__shellOfficialTakeoverSettings;
+  assert.equal(freshSettings({}).needsApproval,true);
+  assert(!freshBody.find('重新启用 API 接管'));
+  const renewal=await fresh.host.continuationCheck(newKey);
+  assert.equal(freshSettings({action:'activate',key:newKey,approval:renewal}),true);
+  await waitFor(()=>fresh.saved.continuations[newKey].approval===renewal,'settings renew a stale authorization in place');
   const retried=await (await fresh.window.fetch(retryRequest())).text();
   assert(retried.includes('fixture answer'));assert.equal(homeScope,'new chat through API');
   const replay=fresh.saved.continuations[newKey];
@@ -331,10 +340,14 @@ function ui(env){
   assert.equal(websiteUploads,0);assert(!attachmentBody.find('photo.png ×'));
   assert.equal(attachments.saved.continuations[key].rows[0].ref_file_ids.length,2);
 
-  const sitePaths=[],homeKey='fixture-account|';
+  const sitePaths=[],homeKey='fixture-account|',photoSession='photo-chat',photoKey=homeKey+photoSession;
   const direct=environment(true,{fetch:async input=>{
     const path=new URL(input.url||input).pathname;
-    if(!path.endsWith('/users/current')){sitePaths.push(path);return json({code:0,data:{biz_code:1101}});}
+    if(path.endsWith('/users/current'))return;
+    sitePaths.push(path);
+    if(path.endsWith('/chat_session/create'))return json(P.envelope({chat_session:{id:photoSession}}));
+    if(path.endsWith('/history_messages'))return json(P.envelope({chat_session:{id:photoSession,current_message_id:null},chat_messages:[]}));
+    assert.fail('API generation cannot reach the official backend');
   }});
   direct.context.location.pathname='/';direct.config.memoryEnabled=false;
   direct.config.data.continuationQuota={[key]:{at:Date.now()+3600000}};
@@ -365,7 +378,7 @@ function ui(env){
   direct.host.memoryEnabled=false;
   direct.host.continuationCheck=async (conversation,automatic)=>{assert.equal(conversation,homeKey);assert.equal(automatic,undefined);approvalChecks++;return 'direct';};
   direct.host.continuationConsent=async (messages,conversation,approval)=>{
-    assert.equal(conversation,homeKey);assert.equal(approval,'direct');
+    assert.equal(conversation,photoKey);assert.equal(approval,'direct');
     const photo=direct.uploads[0].id;
     assert(messages.some(row=>row.shell_attachments?.includes(photo)));
     if(grants===1)assert(messages.some(row=>row.role==='system'&&row.content.includes('上次协议格式无效')));
@@ -379,7 +392,8 @@ function ui(env){
   };
   vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/skill-runtime.js'),'utf8'),direct.context);
   await direct.window.fetch(new Request(api+'users/current',{headers}));
-  await waitFor(()=>handlers.has('click'),'cold page installs the local send listener');
+  await waitFor(()=>handlers.has('change'),'cold page installs the attachment listener');
+  for(const event of ['click','keydown','submit'])assert(!handlers.has(event),'the composer send event belongs to the website');
   await waitFor(()=>directBody.find(offerLabel),'cold page shows the quota takeover button');
   const offer=directBody.find(offerLabel);
   await Promise.all([offer.onclick(),offer.onclick()]);
@@ -387,49 +401,38 @@ function ui(env){
   const attachEvent={type:'change',target:picker,preventDefault(){},stopImmediatePropagation(){}};
   handlers.get('change')(attachEvent);
   await waitFor(()=>directBody.find('cold-start.png ×')?.children[0]?.src===preview,'the file picker shows an image preview');
-  let sendBlocked=false;
-  const sendEvent={type:'click',target:sendButton,preventDefault(){},stopImmediatePropagation(){sendBlocked=true;}};
-  handlers.get('click')(sendEvent);
-  handlers.get('click')(sendEvent);
-  assert(sendBlocked,'the original website cannot receive this click');
-  await waitFor(()=>!!directBody.find('图片已收到。'),'cold-start send renders the API answer after safe tool repair');
-  assert.deepEqual(sitePaths,[],'the local compose path never dispatches website create, preflight, upload or completion');
+  await direct.window.fetch(new Request(api+'chat_session/create',{method:'POST',headers,body:'{}'}));
+  direct.context.location.pathname='/a/chat/s/'+photoSession;
+  const photoWire=await (await direct.window.fetch(post(photoSession,null,'请看图并回答'))).text();
+  assert.match(photoWire,/event: ready/);assert.match(photoWire,/图片已收到/);
   assert.equal(apiRounds,3);assert.equal(skillCount,1);
-  assert.equal(direct.saved.continuations[homeKey].rows.filter(row=>row.role==='USER').length,1);
-  assert.equal(direct.saved.continuations[homeKey].rows[0].shellTakeoverOriginalFiles[0].preview,preview);
-  assert(!JSON.stringify(direct.saved.continuations[homeKey].messages).includes(preview),'the exported transcript omits thumbnail bytes');
-  assert.equal(directBody.find('cold-start.png').children[0].src,preview);
-  const labelled=(node,label)=>node.getAttribute?.('aria-label')===label?node:node.children.map(child=>labelled(child,label)).find(Boolean);
-  assert(!directBody.find('重试'),'API replies have no separate text retry button');
-  const regenerate=labelled(directBody,'重新生成'),firstAnswer=direct.saved.continuations[homeKey].rows.at(-1);
-  assert(regenerate&&labelled(directBody,'复制'),'the newest API reply carries the website copy and regenerate actions');
-  let retryConsents=0,retryMessages,releaseRetry;
+  assert.equal(direct.saved.continuations[homeKey],undefined);
+  assert.equal(direct.saved.continuations[photoKey].rows[0].shellTakeoverOriginalFiles[0].preview,preview);
+  assert(!JSON.stringify(direct.saved.continuations[photoKey].messages).includes(preview),'the exported transcript omits thumbnail bytes');
+  const firstAnswer=direct.saved.continuations[photoKey].rows.at(-1);
   direct.host.continuationConsent=async(messages,conversation,approval)=>{
-    assert.equal(conversation,homeKey);assert.equal(approval,'direct');
-    retryConsents++;retryMessages=messages;await new Promise(resolve=>{releaseRetry=resolve;});
-    return 'official-cont-direct-retry';
+    assert.equal(conversation,photoKey);assert.equal(approval,'direct');
+    assert.equal(messages.at(-1).content,'请看图并回答');
+    assert(messages.at(-1).shell_attachments.includes(direct.uploads[0].id),'regenerate keeps the original attachments');
+    return 'official-photo-retry';
   };
   direct.host.stream=(id,messages,cb)=>{
-    assert.equal(id,'official-cont-direct-retry');
+    assert.equal(id,'official-photo-retry');
     const content='<final_answer>重新生成的回答。</final_answer>';
     queueMicrotask(()=>{cb({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content},finish_reason:'stop'}]})+'\n\n'});cb({type:'end'});});
   };
-  regenerate.onclick({isTrusted:false});
-  regenerate.onclick({isTrusted:true});regenerate.onclick({isTrusted:true});
-  await waitFor(()=>regenerate.getAttribute('aria-busy')==='true'&&regenerate.getAttribute('aria-disabled')==='true','regenerate shows a pending state');
-  assert.equal(retryConsents,1,'untrusted or repeated regenerate clicks never start another request');
-  assert.equal(retryMessages.at(-1).content,'请看图并回答','regenerate resends the prompt of the newest API reply');
-  assert(retryMessages.at(-1).shell_attachments.includes(direct.uploads[0].id),'regenerate keeps the original attachments');
-  releaseRetry();
-  await waitFor(()=>!!directBody.find('重新生成的回答。'),'the regenerated answer is rendered');
-  assert(!directBody.find('图片已收到。'),'the regenerated answer replaces the previous one in place');
-  const regenerated=direct.saved.continuations[homeKey];
+  const retryPic=new Request(api+'chat/regenerate',{method:'POST',headers,
+    body:JSON.stringify({chat_session_id:photoSession,child_message_id:firstAnswer.message_id})});
+  assert.match(await (await direct.window.fetch(retryPic)).text(),/重新生成的回答/);
+  const regenerated=direct.saved.continuations[photoKey];
   assert.deepEqual(regenerated.rows.map(row=>row.role),['USER','ASSISTANT','ASSISTANT']);
   assert.equal(regenerated.rows.at(-1).parent_id,firstAnswer.parent_id);
   assert.notEqual(regenerated.rows.at(-1).message_id,firstAnswer.message_id);
   assert.deepEqual(regenerated.messages.filter(row=>row.role==='assistant').map(row=>row.content),['重新生成的回答。']);
-  await waitFor(()=>labelled(directBody,'重新生成')?.getAttribute('aria-disabled')==='false','regenerate is available again for the new answer');
-  assert.deepEqual(sitePaths,[],'regenerating an API reply never reaches the website');
+  const photoHistory=await direct.window.fetch(new Request(api+'chat/history_messages?chat_session_id='+photoSession,{headers})).then(r=>r.json()).then(r=>r.data.biz_data);
+  assert.equal(photoHistory.chat_session.current_message_id,regenerated.rows.at(-1).message_id);
+  assert.equal(photoHistory.chat_messages.length,3);
+  assert.deepEqual(sitePaths,['/api/v0/chat_session/create','/api/v0/chat/history_messages']);
 
   for(const [memoryEnabled,legacy,withAttachment] of [[false,false,false],[true,false,true],[false,true,true]]){
     let officialGeneration=0,registered=false,snapshots=0;
@@ -443,7 +446,7 @@ function ui(env){
     }});
     const {body:autoBody}=ui(auto);
     auto.context.queueMicrotask=queueMicrotask;
-    const autoEvents=new Map(),sendButton={},editor={value:'automatic first'},box={contains:node=>node===sendButton,before:node=>autoBody.append(node)};
+    const autoEvents=new Map(),editor={value:'automatic first'},box={before:node=>autoBody.append(node)};
     editor.parentElement={parentElement:box};
     const picker={value:'selected',files:[new File(['attachment content'],'first-turn.txt',{type:'text/plain'})]};
     Object.assign(auto.context.document,{
@@ -497,13 +500,12 @@ function ui(env){
     await auto.window.fetch(new Request(api+'users/current',{headers}));
     assert(!autoBody.find(offerLabel));
     assert.equal(auto.calls.length,0);
-    await waitFor(()=>autoEvents.has('click'),'home installs the takeover controls');
+    await waitFor(()=>autoEvents.has('change'),'home installs the attachment controls');
+    assert(!autoEvents.has('click'));
     if(withAttachment){
       autoEvents.get('change')({type:'change',target:picker,preventDefault(){},stopImmediatePropagation(){}});
       await waitFor(()=>autoBody.find('first-turn.txt ×'),'attachment is staged locally before the website creates the chat');
     }
-    autoEvents.get('click')({type:'click',target:{closest:()=>sendButton},
-      preventDefault:()=>assert.fail('the website must receive the first send event'),stopImmediatePropagation(){}});
     await auto.window.fetch(new Request(api+'chat_session/create',{method:'POST',headers,body:'{}'}));
     auto.context.location.pathname='/a/chat/s/global-new';
     if(legacy){
@@ -514,15 +516,12 @@ function ui(env){
     assert.match(await (await auto.window.fetch(post('global-new',null,'automatic first'))).text(),/fixture answer/);
     assert.equal(officialGeneration,0);
     assert.equal(snapshots,memoryEnabled?1:0);
-    assert.equal(auto.saved.continuations[sessionKey].nativeMessages,true);
     assert.equal(auto.saved.continuations[homeKey],undefined);
     if(legacy)assert(auto.saved.continuations[otherHome]);
     const autoHistory=()=>auto.window.fetch(new Request(api+'chat/history_messages?chat_session_id=global-new',{headers})).then(r=>r.json()).then(r=>r.data.biz_data);
     const projected=await autoHistory(),answerId=projected.chat_session.current_message_id;
     assert.deepEqual(projected.chat_messages.map(P.messageText),legacy?['old question','**old answer**','automatic first','fixture answer']:['automatic first','fixture answer']);
     assert.equal(answerId,projected.chat_messages.at(-1).message_id);
-    autoEvents.get('click')({type:'click',target:{closest:()=>sendButton},
-      preventDefault:()=>assert.fail('the website must receive subsequent send events'),stopImmediatePropagation(){}});
     auto.result='hold';
     const second=await auto.window.fetch(post('global-new',answerId,'automatic second'));
     await waitFor(()=>!!auto.pending,'second turn reaches the same API branch');
@@ -559,5 +558,5 @@ function ui(env){
   await waitFor(()=>manual.saved.continuations?.[choice.key]?.inline,'settings can take over the currently open new chat');
   assert.equal(manual.window.__shellOfficialTakeoverSettings({key:choice.key,action:'restore'}),true);
   await waitFor(()=>manual.saved.continuations?.[choice.key]?.inline===false,'settings can return without a quota deadline');
-  console.log('official continuation: new and existing chats, quota fade, local attachments, reasoning timing, tools, retry, history, and verified return passed');
+  console.log('official continuation: new and existing chats, native transport, local image attachments and previews, reasoning timing, tools, retry, history, and settings return passed');
 })().catch(error=>{console.error(error);process.exitCode=1;});

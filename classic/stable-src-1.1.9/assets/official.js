@@ -19,7 +19,7 @@
     const id={};officialTransports.add(id);
     return ()=>officialTransports.delete(id);
   }
-  window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy||officialTransports.size>0||takeoverRuns.size>0||!!inlineSend||!!quotaProbe;
+  window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy||officialTransports.size>0||takeoverRuns.size>0||!!quotaProbe;
   let noticeTimer;
   function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice){el?.remove?.();host.notice(text,temporary?'info':kind);return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:2500);}
   function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(()=>notify('本机保存失败，请勿清除数据'));return pending;}
@@ -38,7 +38,7 @@
   });}
   function privateHeaders(source){const h=new Headers();for(const [k,v]of new Headers(source||{}))if(k==='authorization'||k.startsWith('x-client-'))h.set(k,v);return h;}
   function clearPending(){document.getElementById('shell-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
-  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();inlineSend?.controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;newTakeoverSession=null;pendingHomeTakeover=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;scheduleQuotaBanner();if(next)void loadContinuations(next);}
+  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;newTakeoverSession=null;pendingHomeTakeover=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;scheduleQuotaBanner();if(next)void loadContinuations(next);}
   async function ensureScope(headers,signal){
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader)){
@@ -350,7 +350,7 @@
     }
     let branch=takeoverBranch(session);
     if(scope&&!branch&&c.newChatTakeover===true&&emptyQuotaSessions.has(key)&&data.parent_message_id==null&&url.pathname.endsWith('/completion')){
-      const entry={id:session,key,account:scope,newSession:true,nativeMessages:true};
+      const entry={id:session,key,account:scope,newSession:true};
       const approval=await host.continuationCheck?.(key,true);
       check(transport.signal);
       if(approval&&entry.account===scope&&(quotaPage()===session||quotaPage()==='')){
@@ -630,22 +630,12 @@
         const id=business.chat_session.id,home=scope+'|',branch=archive.continuations?.[home];
         emptyQuotaSessions.add(scope+'|'+id);
         const page=quotaPage();
-        if(branch?.inline&&config?.newChatTakeover===true&&(page===''||page===id)){
+        if(branch?.inline&&(page===''||page===id)){
           if(!pendingHomeTakeover?.binding)pendingHomeTakeover={id,account:scope,branch};
           if(page==='')newTakeoverSession=pendingHomeTakeover.id;
-        }else if(branch?.inline&&branch.inlineStart==null&&(page===''||page===id)){
-          branch.history={chat_session:{current_message_id:null},chat_messages:[]};
-          archive.continuations[scope+'|'+id]=branch;
-          if(archive.continuationQuota?.[home]){
-            archive.continuationQuota[scope+'|'+id]=archive.continuationQuota[home];
-            delete archive.continuationQuota[home];
-          }
-          delete archive.continuations[home];
-          if(page==='')newTakeoverSession=id;
-          void saveTakeover(scope+'|'+id,[home]).catch(()=>{});
         }
         scheduleQuotaBanner();
-        refreshToolView(id);if(config?.newChatTakeover!==true&&!takeoverBranch(id)?.inline)warmNext(id);
+        refreshToolView(id);if(config?.newChatTakeover!==true&&!takeoverBranchForPage(id)?.inline)warmNext(id);
       }
       if(url.pathname==='/api/v0/chat/history_messages'&&scope&&business?.chat_session&&Array.isArray(business.chat_messages)){
         const id=business.chat_session.id,rawHead=business.chat_session.current_message_id;
@@ -667,7 +657,7 @@
           restoreLegacyRows(continuation,business);
           void saveTakeover(scope+'|'+id).catch(()=>{});
         }
-        takeoverHistory(business,continuation,false);
+        takeoverHistory(business,continuation);
         if(!archive.continuationQuota?.[key]){
           const last=raw.find(row=>row.message_id===rawHead);
           const notice=last?.role==='ASSISTANT'?quotaNotice(null,quotaTemplate(last)):'';
@@ -706,7 +696,6 @@
     if(!removed.length)return;
     for(const key of removed){
       const branch=items[key];
-      if(inlineSend?.branch===branch&&branch)inlineSend.controller.abort();
       takeoverRuns.get(key)?.abort();
       delete items[key];delete quotas[key];
       if(branch?.approval)host.continuationEnd?.(branch.approvalKey,branch.approval).catch(()=>{});
@@ -758,14 +747,12 @@
   function scanQuotaBanner(){
     const id=quotaPage();
     bannerPath=location.pathname;
-    if(inlineSend&&inlineSend.page!==id)inlineSend.controller.abort();
     if(id!==''&&newTakeoverSession)newTakeoverSession=null;
-    const active=!!scope&&id!==null&&!!takeoverBranchForPage(id)?.inline;
+    const branch=scope&&id!==null?takeoverBranchForPage(id):null,active=!!branch?.inline;
     resetQuotaCards(active);
     takeoverFooter(active);
     renderAttachmentDraft();
-    renderInlineReplies();
-    fitInlineReplies();
+    renderTakeoverRows(branch);
     if(!scope||id===null||!document.body||persistenceError)return;
     const key=scope+'|'+id;
     if(active||archive.continuations?.[key]||quotaForPage(id))offerLocalBranch(id);
@@ -801,17 +788,16 @@
   function watchQuotaBanner(){
     if(!host.continuationConsent||!document.body||!document.createTreeWalker||bannerObserver)return;
     for(const event of ['change','paste','drop'])document.addEventListener(event,stageTakeoverAttachments,true);
-    for(const event of ['click','keydown','submit'])document.addEventListener(event,handleTakeoverSend,true);
-    const composerChanged=node=>node.nodeType===1&&(node.matches?.('textarea')||node.querySelector?.('textarea'));
+    const tracked='textarea,[data-virtual-list-item-key],.db183363';
+    const changed=node=>node.nodeType===1&&(node.matches?.(tracked)||node.querySelector?.(tracked));
     bannerObserver=new MutationObserver(records=>{
-      if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||inlinePane&&!inlinePane.isConnected||
-        inlinePane&&inlineScroller!==inlinePane&&!inlinePane.previousElementSibling?.matches('.ds-virtual-list-items,.ds-virtual-list-empty')||records.some(row=>row.type==='characterData'
+      if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||records.some(row=>row.type==='attributes'||(row.type==='characterData'
         ?/服务器|使用|额度|将于|AI\s*生成|AI-generated/.test(row.target.parentElement?.textContent||'')||fadedQuotaCards.size>0
-        :Array.from(row.addedNodes||[]).some(node=>composerChanged(node)||/服务器|使用额度|额度已达|将于|AI\s*生成|AI-generated/.test(node.textContent||''))||
-          Array.from(row.removedNodes||[]).some(composerChanged)))scheduleQuotaBanner();
+        :Array.from(row.addedNodes||[]).some(node=>changed(node)||/服务器|使用额度|额度已达|将于|AI\s*生成|AI-generated/.test(node.textContent||''))||
+          Array.from(row.removedNodes||[]).some(changed))))scheduleQuotaBanner();
     });
-    bannerObserver.observe(document.body,{childList:true,subtree:true,characterData:true});
-    const relayout=()=>{fitInlineReplies();if(localBranchEntry?.box)placeTakeoverAction(localBranchEntry);};
+    bannerObserver.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['data-virtual-list-item-key']});
+    const relayout=()=>{if(localBranchEntry?.box)placeTakeoverAction(localBranchEntry);};
     window.addEventListener('resize',relayout);
     window.visualViewport?.addEventListener('resize',relayout);
     scheduleQuotaBanner();
@@ -854,22 +840,20 @@
   }
   const takeoverRuns=new Map();
   const takeoverBranch=(id,account=scope)=>archive.continuations?.[account+'|'+id];
-  const takeoverBranchForPage=id=>takeoverBranch(id)||(id===''&&newTakeoverSession?takeoverBranch(newTakeoverSession):null);
-  const useNativeTakeoverPage=(id,branch)=>branch?.nativeMessages||config?.newChatTakeover===true&&
-    (id===''||!branch&&emptyQuotaSessions.has(scope+'|'+id));
+  const takeoverBranchForPage=id=>takeoverBranch(id)||
+    (pendingHomeTakeover?.account===scope&&pendingHomeTakeover.id===id?pendingHomeTakeover.branch:
+      id===''&&newTakeoverSession?takeoverBranch(newTakeoverSession):null);
   async function bindHomeTakeover(home){
     const {account,id,branch}=home,homeKey=account+'|',key=homeKey+id;
     const store=archive.continuations,quotas=archive.continuationQuota||={};
     if(store[homeKey]!==branch||store[key])throw Error('新对话接管状态已改变，请重试');
-    const homeQuota=quotas[homeKey],previousQuota=quotas[key],previousNative=branch.nativeMessages;
+    const homeQuota=quotas[homeKey],previousQuota=quotas[key];
     const hadRemoval=archive.continuationRemovals?.[homeKey];
-    branch.nativeMessages=true;
     store[key]=branch;delete store[homeKey];
     if(homeQuota){quotas[key]=homeQuota;delete quotas[homeKey];}
     try{await saveTakeover(key,[homeKey]);}
     catch(error){
       delete store[key];store[homeKey]=branch;
-      if(previousNative===undefined)delete branch.nativeMessages;else branch.nativeMessages=previousNative;
       if(homeQuota)quotas[homeKey]=homeQuota;
       if(previousQuota===undefined)delete quotas[key];else quotas[key]=previousQuota;
       if(!hadRemoval)delete archive.continuationRemovals?.[homeKey];
@@ -881,8 +865,6 @@
   }
   const attachmentDrafts=new WeakMap();
   let attachmentStrip,attachmentBox;
-  let inlineSend,inlinePane,inlineBox,inlinePaneBranch,inlineRender,inlineStop;
-  const inlineNodes=new Map();
   function takeoverUploadsHere(){
     const id=quotaPage();
     if(id===null)return false;
@@ -919,7 +901,7 @@
     const branch=takeoverBranchForPage(quotaPage()),draft=branch?.inline&&attachmentDrafts.get(branch);
     const box=composer()?.parentElement?.parentElement;
     if(!draft?.files?.length||!box){
-      if(attachmentStrip){attachmentStrip.remove();attachmentStrip=null;fitInlineReplies();}
+      if(attachmentStrip){attachmentStrip.remove();attachmentStrip=null;}
       return;
     }
     if(!attachmentStrip?.isConnected||attachmentBox!==box){
@@ -941,7 +923,6 @@
       return button;
     });
     attachmentStrip.replaceChildren(...chips);
-    fitInlineReplies();
   }
   function stageTakeoverAttachments(event){
     if(event.isTrusted===false||!takeoverUploadsHere())return;
@@ -960,7 +941,7 @@
       if(!branch&&config?.newChatTakeover===true){
         const approval=await host.continuationCheck(key,true);
         if(scope!==account||quotaPage()!==id)return;
-        branch=takeoverBranchForPage(id)||await activateTakeover({id,key,account,newSession:emptyQuotaSessions.has(key),nativeMessages:true},approval,quotaForPage(id));
+        branch=takeoverBranchForPage(id)||await activateTakeover({id,key,account,newSession:emptyQuotaSessions.has(key)},approval,quotaForPage(id));
       }
       if(!branch?.approval)throw Error('请先重新启用 API 接管');
       let draft=attachmentDrafts.get(branch);
@@ -1002,271 +983,35 @@
     }
     throw Error('附件解析超时，请稍后重试');
   }
-  // Paths of the website's own message-action icons (copy, copied, regenerate, read aloud).
-  const inlineIconPaths={
-    copy:"M6.14929 4.02032C7.11197 4.02032 7.87983 4.02016 8.49597 4.07598C9.12128 4.13269 9.65792 4.25188 10.1415 4.53106C10.7202 4.8653 11.2008 5.3459 11.535 5.92462C11.8142 6.40818 11.9334 6.94481 11.9901 7.57012C12.0459 8.18625 12.0458 8.95419 12.0458 9.9168C12.0458 10.8795 12.0459 11.6473 11.9901 12.2635C11.9334 12.8888 11.8142 13.4254 11.535 13.909C11.2008 14.4877 10.7202 14.9683 10.1415 15.3025C9.65792 15.5817 9.12128 15.7009 8.49597 15.7576C7.87984 15.8134 7.11196 15.8133 6.14929 15.8133C5.18667 15.8133 4.41874 15.8134 3.80261 15.7576C3.1773 15.7009 2.64067 15.5817 2.1571 15.3025C1.5784 14.9683 1.09778 14.4877 0.76355 13.909C0.484366 13.4254 0.365184 12.8888 0.308472 12.2635C0.252649 11.6473 0.252808 10.8795 0.252808 9.9168C0.252808 8.95418 0.252664 8.18625 0.308472 7.57012C0.365184 6.94481 0.484366 6.40818 0.76355 5.92462C1.09777 5.34589 1.57839 4.86529 2.1571 4.53106C2.64067 4.25188 3.1773 4.13269 3.80261 4.07598C4.41874 4.02017 5.18666 4.02032 6.14929 4.02032ZM6.14929 5.37774C5.16181 5.37774 4.46634 5.37761 3.92566 5.42657C3.39434 5.47472 3.07859 5.56574 2.83582 5.70587C2.4632 5.92106 2.15354 6.2307 1.93835 6.60333C1.79823 6.8461 1.70721 7.16185 1.65906 7.69317C1.6101 8.23385 1.61023 8.92933 1.61023 9.9168C1.61023 10.9043 1.61009 11.5998 1.65906 12.1404C1.70721 12.6717 1.79823 12.9875 1.93835 13.2303C2.15356 13.6029 2.46321 13.9126 2.83582 14.1277C3.07859 14.2679 3.39434 14.3589 3.92566 14.407C4.46634 14.456 5.16182 14.4559 6.14929 14.4559C7.13682 14.4559 7.83224 14.456 8.37292 14.407C8.90425 14.3589 9.21999 14.2679 9.46277 14.1277C9.83535 13.9126 10.145 13.6029 10.3602 13.2303C10.5004 12.9875 10.5914 12.6717 10.6395 12.1404C10.6885 11.5998 10.6884 10.9043 10.6884 9.9168C10.6884 8.92934 10.6885 8.23384 10.6395 7.69317C10.5914 7.16185 10.5004 6.8461 10.3602 6.60333C10.1451 6.23071 9.83536 5.92107 9.46277 5.70587C9.21999 5.56574 8.90424 5.47472 8.37292 5.42657C7.83224 5.3776 7.13682 5.37774 6.14929 5.37774ZM9.80164 0.367975C10.7638 0.367975 11.5314 0.36788 12.1473 0.423639C12.7726 0.480307 13.3093 0.598759 13.7928 0.877741C14.3717 1.21192 14.8521 1.69355 15.1864 2.27227C15.4655 2.75574 15.5857 3.29164 15.6425 3.9168C15.6983 4.53301 15.6971 5.3016 15.6971 6.26446V7.82989C15.6971 8.29264 15.6989 8.58993 15.6649 8.84844C15.4668 10.3525 14.401 11.5738 12.9833 11.9988V10.5467C13.6973 10.1903 14.2105 9.49662 14.3192 8.67169C14.3387 8.52347 14.3407 8.3358 14.3407 7.82989V6.26446C14.3407 5.27706 14.3398 4.58149 14.2909 4.04083C14.2428 3.50968 14.1526 3.19372 14.0126 2.95098C13.7974 2.57849 13.4876 2.26869 13.1151 2.05352C12.8724 1.91347 12.5564 1.82237 12.0253 1.77423C11.4847 1.72528 10.7888 1.7254 9.80164 1.7254H7.71472C6.7562 1.72558 5.92665 2.27697 5.52332 3.07891H4.07019C4.54221 1.51132 5.9932 0.368186 7.71472 0.367975H9.80164Z",
-    copied:"M15.0498 3.92579L8.49512 12.3818C8.25774 12.6881 8.04517 12.9645 7.84668 13.1689C7.63957 13.3823 7.38732 13.5841 7.04492 13.6719C6.86373 13.7183 6.6757 13.7346 6.48926 13.7197C6.13666 13.6915 5.8528 13.5355 5.6123 13.3604C5.38201 13.1926 5.12573 12.9567 4.83984 12.6953L1.03125 9.21289L1.96875 8.1875L5.77734 11.6699C6.08684 11.9529 6.27773 12.1249 6.43066 12.2363C6.50183 12.2882 6.54699 12.3135 6.57324 12.3252C6.58525 12.3305 6.59269 12.3322 6.5957 12.333C6.59802 12.3336 6.59961 12.334 6.59961 12.334C6.63317 12.3367 6.66758 12.3335 6.7002 12.3252C6.7002 12.3252 6.70211 12.3251 6.7041 12.3242C6.70698 12.3229 6.71348 12.319 6.72461 12.3115C6.74849 12.2956 6.78843 12.2642 6.84961 12.2012C6.98138 12.0654 7.13957 11.8628 7.39648 11.5313L13.9502 3.07422L15.0498 3.92579Z",
-    regenerate:"M7.92136 0.349152C10.3744 0.349234 12.5564 1.5052 13.9557 3.29894L15.1281 2.12759C15.3303 1.92546 15.6767 2.06943 15.6767 2.35538V5.53923C15.6766 5.71626 15.5329 5.85976 15.3559 5.86002H12.171C11.8854 5.8597 11.7426 5.51465 11.9443 5.31249L12.9641 4.29056C11.8237 2.74305 9.98908 1.74106 7.92136 1.74097C4.46436 1.74097 1.66233 4.543 1.66233 8C1.66233 11.457 4.46436 14.259 7.92136 14.259C11.3782 14.2589 14.1804 11.4569 14.1804 8H15.5722C15.5722 12.2251 12.1465 15.6507 7.92136 15.6508C3.69614 15.6508 0.270508 12.2252 0.270508 8C0.270508 3.77478 3.69614 0.349152 7.92136 0.349152Z",
-    speak:"M9.31006 14.8936C9.30005 14.9767 9.26249 15.2257 9.03858 15.4171C8.95084 15.492 8.84784 15.5468 8.73682 15.5782C8.45324 15.6584 8.22543 15.5514 8.15088 15.5137C8.07158 15.4737 7.98931 15.4174 7.95068 15.3917L3.15479 12.1944H2.86572C2.50642 12.1944 2.18033 12.195 1.91358 12.1661C1.63391 12.1357 1.33732 12.0666 1.0669 11.8702C0.922729 11.7654 0.795709 11.6383 0.690919 11.4942C0.494309 11.2236 0.424376 10.9264 0.394044 10.6466C0.365138 10.3798 0.365724 10.0538 0.365724 9.69441V6.29206C0.365723 5.933 0.365196 5.60754 0.394044 5.34089C0.42437 5.06099 0.494281 4.76388 0.690919 4.49323C0.795763 4.34895 0.922602 4.22209 1.0669 4.11726C1.33741 3.92073 1.6338 3.85073 1.91358 3.82038C2.18033 3.79148 2.50642 3.79206 2.86572 3.79206H3.71826L7.91065 0.647532C7.95088 0.617359 8.03247 0.555178 8.11084 0.509836C8.18041 0.469607 8.41182 0.341459 8.71045 0.41511C8.79681 0.436447 8.87927 0.471498 8.95361 0.519602L9.0249 0.57136L9.10498 0.647532C9.27169 0.829111 9.30067 1.03833 9.30908 1.10847C9.31986 1.19842 9.31885 1.30131 9.31885 1.35163V14.6593C9.31885 14.7057 9.32069 14.8054 9.31006 14.8936ZM1.76611 9.69441C1.76611 10.0846 1.76686 10.3213 1.78565 10.4952C1.79436 10.5757 1.805 10.6216 1.81299 10.6466C1.81667 10.658 1.81947 10.6644 1.8208 10.6671C1.8219 10.6693 1.82275 10.671 1.82275 10.671C1.84121 10.6964 1.86377 10.7189 1.88916 10.7374C1.88916 10.7374 1.8908 10.7382 1.89307 10.7393C1.89569 10.7406 1.90216 10.7435 1.91358 10.7471C1.93852 10.7551 1.98446 10.7658 2.06494 10.7745C2.23879 10.7933 2.47538 10.795 2.86572 10.795H3.57959L7.91943 13.6876V2.3907L4.18408 5.19245H2.86572C2.47542 5.19245 2.23878 5.19317 2.06494 5.21198C1.98446 5.2207 1.93852 5.23134 1.91358 5.23933C1.90209 5.24302 1.8957 5.24584 1.89307 5.24714C1.89068 5.24833 1.88916 5.25007 1.88916 5.25007C1.86389 5.26851 1.84114 5.29117 1.82275 5.31648L1.8208 5.31941C1.8195 5.32203 1.81666 5.3285 1.81299 5.33991C1.805 5.36486 1.79436 5.4108 1.78565 5.49128C1.76682 5.66512 1.76611 5.90173 1.76611 6.29206V9.69441Z|M11.2036 4.90008C12.9119 6.60839 12.9118 9.37826 11.2036 11.0866L10.2133 10.0964C11.3748 8.93476 11.3749 7.05189 10.2133 5.89032L11.2036 4.90008Z|M13.4306 2.67302C16.3689 5.61129 16.3688 10.3753 13.4306 13.3136L12.4404 12.3234C14.8319 9.93183 14.8319 6.0548 12.4404 3.66326L13.4306 2.67302Z"
-  };
-  const inlineActionClass='ds-button ds-button--iconLabelTertiary ds-button--icon ds-button--capsule ds-button--xs ds-button--icon-relative-l db183363';
-  const inlinePaneStyle='display:block;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important;overflow-anchor:none';
-  let inlineScroller,inlinePlaced=false,inlineAudio=null;
-  function setInlineIcon(button,name){
-    const icon=button.shellIcon;
-    if(icon.name===name)return;
-    icon.name=name;
-    icon.glyph.innerHTML='<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">'
-      +inlineIconPaths[name].split('|').map(d=>'<path d="'+d+'" fill="currentColor"></path>').join('')+'</svg>';
-  }
-  // Same markup and classes as the website's message actions, so the website
-  // styles, Shell themes and tool badges treat API replies like native ones.
-  function inlineAction(label,name,handler){
-    const button=document.createElement('div'),background=document.createElement('div'),slot=document.createElement('div'),glyph=document.createElement('div');
-    button.setAttribute('role','button');button.setAttribute('tabindex','0');button.setAttribute('aria-label',label);
-    button.setAttribute('data-shell-inline-action',name);button.className=inlineActionClass;
-    background.className='ds-button__background';slot.className='ds-button__icon ds-button__icon--last-child';glyph.className='ds-icon';
-    slot.append(glyph);button.append(background,slot);button.shellIcon={glyph,name:''};setInlineIcon(button,name);
-    const activate=event=>{
-      if(event?.isTrusted===false||button.getAttribute('aria-disabled')==='true')return;
-      Promise.resolve().then(handler).catch(error=>notify(error.message));
-    };
-    button.onclick=activate;
-    button.onkeydown=event=>{
-      if(event.key!=='Enter'&&event.key!==' ')return;
-      event.preventDefault();event.stopPropagation();activate(event);
-    };
-    return button;
-  }
-  function setInlineDisabled(button,disabled,busy){
-    const state=String(disabled),className=inlineActionClass+(disabled?' ds-button--disabled':'');
-    if(button.getAttribute('aria-disabled')!==state)button.setAttribute('aria-disabled',state);
-    if(button.className!==className)button.className=className;
-    if(busy)button.setAttribute('aria-busy','true');else button.removeAttribute('aria-busy');
-  }
-  async function copyInline(button,row){
-    try{await navigator.clipboard.writeText(P.messageText(row));}catch{throw Error('复制失败');}
-    setInlineIcon(button,'copied');clearTimeout(button.shellIcon.timer);
-    button.shellIcon.timer=setTimeout(()=>setInlineIcon(button,'copy'),1200);
-  }
-  function stopInlineAudio(){
-    const current=inlineAudio;
-    if(!current)return;
-    inlineAudio=null;
-    if(current.audio){current.audio.pause();current.audio.src='';}
-    current.button.setAttribute('aria-label','朗读');current.button.removeAttribute('aria-busy');
-  }
-  async function speakInline(button,row){
-    if(inlineAudio?.button===button){stopInlineAudio();return;}
-    stopInlineAudio();
-    const current={button};inlineAudio=current;
-    button.setAttribute('aria-busy','true');
-    try{
-      const result=await host.speechTts({text:P.messageText(row),format:'wav',filter_markdown:true});
-      if(inlineAudio!==current)return;
-      if(result?.ok!==true||!result.base64)throw Error(result?.error||'TTS 请求失败');
-      current.audio=new Audio('data:'+(result.mime||'audio/wav')+';base64,'+result.base64);
-      current.audio.onended=current.audio.onerror=()=>{if(inlineAudio===current)stopInlineAudio();};
-      button.removeAttribute('aria-busy');button.setAttribute('aria-label','停止朗读');
-      await current.audio.play();
-    }catch(error){
-      if(inlineAudio===current)stopInlineAudio();
-      throw Error(error.message||'朗读失败');
-    }
-  }
-  // The regenerate action of an API reply only ever retries the newest reply of
-  // the branch it was rendered for; streamTakeover checks the id once more.
-  async function retryInline(branch,row){
-    if(inlineSend||takeoverBranchForPage(quotaPage())!==branch||branch.rows?.at(-1)?.message_id!==row.message_id)return;
-    await sendInline(composer(),row.message_id);
-  }
-  function inlineItems(box){
-    const list=box.closest?.('.ds-virtual-list');
-    return list&&Array.from(list.children).find(el=>el.matches?.('.ds-virtual-list-items,.ds-virtual-list-empty'))||null;
-  }
-  function placeInlinePane(box,items){
-    if(items){
-      // In a chat the website renders its composer as the sticky footer of the
-      // message scroller: the replies follow the website messages there.
-      if(inlinePane.previousElementSibling!==items)items.after(inlinePane);
-      const column=Array.from(items.classList).filter(name=>!name.startsWith('ds-virtual-list')).join(' ');
-      if(inlineScroller!==items.parentElement||inlinePane.className!==column){
-        inlinePane.className=column;
-        inlinePane.style.cssText=inlinePaneStyle+(column?'':';margin-inline:20px');
-        inlineScroller=items.parentElement;
+  let takeoverReplyStyle;
+  function renderTakeoverRows(branch){
+    const rows=new Map((branch?.rows||[]).map(row=>[String(row.message_id),row]));
+    for(const el of document.querySelectorAll?.('[data-virtual-list-item-key]')||[]){
+      const row=rows.get(el.getAttribute('data-virtual-list-item-key'));
+      el.toggleAttribute?.('data-shell-api-reply',row?.role==='ASSISTANT');
+      if(row?.role==='ASSISTANT'&&!takeoverReplyStyle){
+        // The native icon buttons do not all expose a label until their tooltip opens.
+        takeoverReplyStyle=document.createElement('style');
+        takeoverReplyStyle.textContent=`
+          [data-shell-api-reply] .db183363:is([aria-label="点赞"],[aria-label="点踩"],[aria-label="分享"],
+            [aria-label="Like" i],[aria-label="Dislike" i],[aria-label="Share" i],
+            :has(svg path:is([d^="M8.27868 0.811572"],[d^="M14.0593 12.922"],[d^="M7.72451 15.1086"],
+            [d^="M1.92838 3.06811"],[d^="M7.95889 1.52285"]))){display:none!important}
+        `;
+        (document.head||document.body).append(takeoverReplyStyle);
       }
-      return;
-    }
-    // Without a website message list (the new-chat home) the replies stay just
-    // above the composer card, never inside it.
-    const card=box.parentElement;
-    if(card?.before&&card.parentElement){if(inlinePane.nextElementSibling!==card)card.before(inlinePane);}
-    else if(!inlinePlaced)box.before(inlinePane);
-    inlinePlaced=true;
-    if(inlineScroller!==inlinePane){
-      inlinePane.className='';
-      inlinePane.style.cssText=inlinePaneStyle+';overflow:auto;overscroll-behavior:contain;margin:0 0 12px;padding:8px 12px';
-      inlineScroller=inlinePane;
-      fitInlineReplies();
-    }
-  }
-  function renderInlineReplies(){
-    const id=quotaPage(),branch=takeoverBranchForPage(id);
-    const box=composer()?.parentElement?.parentElement;
-    const all=!useNativeTakeoverPage(id,branch)&&branch?.inline&&branch.inlineStart!=null?branch.rows?.slice(branch.inlineStart):null;
-    if(!box||!all?.length){stopInlineAudio();inlinePane?.remove();inlinePane=null;inlineStop=null;inlineScroller=null;inlineNodes.clear();return;}
-    let created=false;
-    if(!inlinePane?.isConnected||inlinePaneBranch!==branch||inlineBox!==box){
-      stopInlineAudio();inlinePane?.remove();inlineNodes.clear();inlinePane=document.createElement('section');inlinePaneBranch=branch;inlineBox=box;
-      inlineScroller=null;inlinePlaced=false;created=true;
-      inlinePane.setAttribute('aria-label','API 续聊');
-      inlinePane.setAttribute('data-shell-inline-pane','');
-      inlineStop=document.createElement('button');inlineStop.type='button';inlineStop.textContent='停止回复';
-      inlineStop.style.cssText='margin:0 0 12px;padding:4px 12px;border:1px solid currentColor;border-radius:999px;background:transparent;color:inherit;font:inherit;font-size:13px;opacity:.72';
-      inlineStop.onclick=()=>inlineSend?.controller.abort();inlinePane.append(inlineStop);
-    }
-    // Follow new output only while the reader is already at the bottom.
-    const items=inlineItems(box),measured=items?.parentElement||(created?null:inlinePane);
-    const before=measured?.scrollHeight;
-    const follow=!measured||before-measured.clientHeight-measured.scrollTop<=8;
-    placeInlinePane(box,items);
-    inlineStop.hidden=inlineSend?.branch!==branch;
-    // Show the active branch: a regenerated answer replaces its sibling.
-    const byId=new Map(all.map(row=>[row.message_id,row])),rows=[];
-    for(let row=all.at(-1);row&&rows.length<all.length;row=byId.get(row.parent_id))rows.unshift(row);
-    const shown=new Set(rows.map(row=>row.message_id)),latest=rows.at(-1);
-    for(const [id,node] of inlineNodes){
-      if(shown.has(id))continue;
-      if(node.speak&&inlineAudio?.button===node.speak)stopInlineAudio();
-      node.group.remove();inlineNodes.delete(id);
-    }
-    for(const row of rows){
-      let node=inlineNodes.get(row.message_id);
-      if(!node){
-        const group=document.createElement('article'),message=document.createElement('div'),user=row.role==='USER';
-        group.setAttribute('data-virtual-list-item-key',String(row.message_id));
-        group.setAttribute('data-message-id',String(row.message_id));
-        group.setAttribute('data-message-role',row.role.toLowerCase());
-        group.style.cssText=(user?'display:flex;flex-direction:column;align-items:flex-end;':'')+'margin:0 0 16px;min-width:0;background:transparent!important;border:0!important;border-radius:0!important;box-shadow:none!important';
-        message.className=user?'fbb737a4':'ds-assistant-message-main-content';
-        message.style.cssText='white-space:pre-wrap;overflow-wrap:anywhere';
-        if(user){
-          for(const file of row.shellTakeoverOriginalFiles||[]){
-            const preview=imagePreview(file),label=document.createElement('span');
-            label.textContent=file.name;label.style.cssText='display:inline-flex;flex-direction:column;gap:4px;margin:0 8px 4px 0;font-size:12px';
-            if(preview)label.append(preview);group.append(label);
-          }
-        }
-        group.append(message);node={group,message};
-        if(!user){
-          const toolbar=document.createElement('div');
-          toolbar.className='ds-flex';toolbar.setAttribute('data-shell-inline-actions','');
-          toolbar.style.cssText='display:flex;align-items:center;gap:10px;margin-top:8px';
-          node.toolbar=toolbar;
-          node.copy=inlineAction('复制','copy',()=>copyInline(node.copy,node.row));toolbar.append(node.copy);
-          if(typeof host.speechTts==='function'){
-            node.speak=inlineAction('朗读','speak',()=>speakInline(node.speak,node.row));toolbar.append(node.speak);
-          }
-          group.append(toolbar);
-        }
-        inlineStop.before(group);inlineNodes.set(row.message_id,node);
+      const existing=el.querySelector?.(':scope > [data-shell-takeover-previews]');
+      const files=row?.role==='USER'?row.shellTakeoverOriginalFiles:null;
+      if(existing?.getAttribute('data-shell-takeover-previews')===String(row?.message_id)&&files?.some(file=>file.preview))continue;
+      existing?.remove();
+      const previews=(files||[]).map(imagePreview).filter(Boolean);
+      if(previews.length){
+        const strip=document.createElement('div');
+        strip.setAttribute('data-shell-takeover-previews',String(row.message_id));
+        strip.style.cssText='display:flex;justify-content:flex-end;flex-wrap:wrap;gap:6px';
+        strip.append(...previews);el.append(strip);
       }
-      node.row=row;
-      const content=P.messageText(row);
-      if(node.message.textContent!==content)node.message.textContent=content;
-      const thinking=row.fragments?.find(fragment=>fragment.type==='THINK');
-      if(thinking){
-        if(!node.think){
-          const details=document.createElement('details'),label=document.createElement('summary'),text=document.createElement('div');
-          label.setAttribute('data-shell-reasoning-label','');details.setAttribute('data-shell-reasoning-state','expanded');
-          text.style.cssText='white-space:pre-wrap;color:inherit;opacity:.8';
-          details.append(label,text);node.message.before(details);node.think={details,label,text};
-        }
-        const active=row.status==='WIP'&&thinking.elapsed_secs==null;
-        const {details,label,text}=node.think;
-        const caption=active?'正在思考':'思考完成'+(thinking.elapsed_secs==null?'':' '+thinking.elapsed_secs+' s');
-        details.toggleAttribute('data-shell-reasoning-active',active);
-        if(label.textContent!==caption)label.textContent=caption;
-        if(text.textContent!==thinking.content)text.textContent=thinking.content;
-      }
-      if(!node.toolbar)continue;
-      const display=row.status==='WIP'?'none':'flex';
-      if(node.toolbar.style.display!==display)node.toolbar.style.display=display;
-      if(row===latest&&!node.regenerate){
-        node.regenerate=inlineAction('重新生成','regenerate',()=>retryInline(branch,node.row));
-        if(node.speak)node.speak.before(node.regenerate);else node.toolbar.append(node.regenerate);
-      }else if(row!==latest&&node.regenerate){node.regenerate.remove();node.regenerate=null;}
-      if(node.regenerate)setInlineDisabled(node.regenerate,!!inlineSend,inlineSend?.retry===row.message_id);
     }
-    if(follow&&inlineScroller&&(created||inlineScroller.scrollHeight!==before))inlineScroller.scrollTop=inlineScroller.scrollHeight;
-  }
-  function fitInlineReplies(){
-    if(!inlinePane||inlineScroller!==inlinePane)return;
-    const card=(inlinePane.nextElementSibling||inlineBox)?.getBoundingClientRect?.();
-    if(!card)return;
-    const viewport=window.visualViewport,top=viewport?.offsetTop||0,height=viewport?.height||innerHeight;
-    const header=document.querySelector('#root header,#root [role=banner],#root .the-header')?.getBoundingClientRect();
-    const margin=header&&header.top<top+24&&header.height<144?Math.max(16,header.bottom-top+8):16;
-    // Size from the surrounding column without the pane itself, so the result
-    // does not depend on the pane's own height.
-    const column=inlinePane.parentElement?.parentElement?.getBoundingClientRect?.();
-    const others=column?Math.max(card.height,column.height-inlinePane.getBoundingClientRect().height-12):card.height;
-    const limit=Math.round(Math.max(72,Math.min(height-2*margin-others,height-margin-card.height-24)))+'px';
-    if(inlinePane.style.maxHeight===limit)return;
-    const follow=inlinePane.scrollHeight-inlinePane.clientHeight-inlinePane.scrollTop<=8;
-    inlinePane.style.maxHeight=limit;
-    if(follow)inlinePane.scrollTop=inlinePane.scrollHeight;
-  }
-  function scheduleInlineReplies(){
-    if(inlineRender!=null)return;
-    inlineRender=setTimeout(()=>{inlineRender=null;renderInlineReplies();},33);
-  }
-  function handleTakeoverSend(event){
-    if(event.isTrusted===false||!takeoverUploadsHere())return;
-    const id=quotaPage();
-    if(useNativeTakeoverPage(id,takeoverBranchForPage(id)))return;
-    const editor=composer(),box=editor?.parentElement?.parentElement;
-    if(!box)return;
-    const target=event.target;
-    if(event.type==='keydown'){
-      if(target!==editor||event.key!=='Enter'||event.shiftKey||event.altKey||event.isComposing||event.keyCode===229)return;
-    }else if(event.type==='submit'){
-      if(!target.contains(editor))return;
-    }else{
-      const button=target.closest?.('.ds-button--primary.ds-button--circle,button[type=submit]');
-      if(!button||!box.contains(button))return;
-    }
-    if(event.type==='keydown'&&!editor.value.trim()&&!attachmentDrafts.get(takeoverBranchForPage(quotaPage()))?.files.length)return;
-    event.preventDefault();event.stopImmediatePropagation();
-    if(inlineSend)return;
-    void sendInline(editor);
-  }
-  async function sendInline(editor,retryId){
-    if(!editor||inlineSend)return;
-    const id=quotaPage(),account=scope,session=id||newTakeoverSession||'',key=account+'|'+session,prompt=editor.value;
-    const controller=new AbortController();inlineSend={controller,page:id,retry:retryId};scheduleInlineReplies();
-    try{
-      if(!account||id===null)throw Error('请等待官网会话加载完成');
-      let branch=takeoverBranchForPage(id);
-      if(!branch&&config.newChatTakeover===true){
-        const approval=await host.continuationCheck(key,true);
-        check(controller.signal);
-        if(scope!==account||quotaPage()!==id)return;
-        branch=takeoverBranchForPage(id)||await activateTakeover({id,key,account},approval,quotaForPage(id));
-      }
-      if(!branch?.inline)return;
-      inlineSend.branch=branch;
-      const draft=attachmentDrafts.get(branch);
-      await draft?.pending;check(controller.signal);
-      if(scope!==account||quotaPage()!==id||!retryId&&!prompt.trim()&&!draft?.files.length)return;
-      const thinking=Array.from(editor.parentElement.parentElement.querySelectorAll('.ds-toggle-button')).find(button=>/深度思考|DeepThink/i.test(button.textContent));
-      const data={chat_session_id:session,prompt:prompt.trim()?prompt:'请参阅附件内容',ref_file_ids:[],
-        thinking_enabled:thinking?.matches('[aria-pressed=true],[aria-checked=true],.ds-toggle-button--selected,.ds-toggle-button--active')||false,
-        child_message_id:retryId};
-      await streamTakeover({branch,scope:account,session,data,retry:!!retryId,direct:true,headers:resumeHeaders?.headers,
-        accepted:()=>{if(!retryId&&composer()===editor&&editor.value===prompt)changeDraft(editor,'');}},scheduleInlineReplies,controller.signal);
-    }catch(error){if(!controller.signal.aborted)notify(error.message);}
-    finally{inlineSend=null;scheduleInlineReplies();}
   }
   let takeoverFooterText;
   function takeoverFooter(active){
@@ -1276,7 +1021,7 @@
     for(const el of Array.from(candidates).reverse()){
       if(el.childElementCount||!/^内容由\s*AI\s*生成|^AI-generated content|^AI can make mistakes/i.test(el.textContent.trim()))continue;
       if(el.closest?.('.ds-markdown,.ds-message,[data-message-id],[data-message-role]'))continue;
-      takeoverFooterText=document.createTextNode(' · 已被API接管');el.append(takeoverFooterText);return;
+      takeoverFooterText=document.createTextNode(' · 已被 API 接管');el.append(takeoverFooterText);return;
     }
   }
   let takeoverActionStyle;
@@ -1310,9 +1055,7 @@
       setTimeout(track,1000);
     }
     const entry=localBranchEntry;
-    const mode=active?(branch!==takeoverBranch(id)?'':!branch.approval?'reauthorize':
-      quota?.at&&Date.now()>=quota.at&&!entry.dismissed?'restore':''):
-      config?.quotaTakeover!==false&&quota&&!quota.restored?'takeover':'';
+    const mode=!active&&config?.quotaTakeover!==false&&quota&&!quota.restored?'takeover':'';
     if(entry.mode===mode){placeTakeoverAction(entry);return;}
     entry.mode=mode;entry.box?.remove();entry.box=null;
     if(!mode)return;
@@ -1333,7 +1076,6 @@
     box.setAttribute('data-shell-takeover-action','');
     const action=(label,fn,pending)=>{
       const button=document.createElement('button');button.type='button';button.textContent=label;
-      if(label==='×')button.setAttribute('aria-label','关闭接管提示');
       button.onclick=async event=>{
         if(event?.isTrusted===false||button.disabled||entry.account!==scope||quotaPage()!==id)return;
         button.disabled=true;
@@ -1350,16 +1092,12 @@
       };
       box.append(button);
     };
-    if(mode==='takeover'||mode==='reauthorize')action(mode==='reauthorize'?'重新启用 API 接管':'用当前配置的 API 继续聊天',async()=>{
+    action('用当前配置的 API 继续聊天',async()=>{
       if(localBranchBusy||running.size||toolRuns.size||officialTransports.size)throw Error('请先结束正在进行的回复');
       const approval=await host.continuationCheck?.(key);
       if(entry.account!==scope||quotaPage()!==id)return;
       await activateTakeover(entry,approval,quota);
     },'正在接管…');
-    else{
-      action('回到官网账号',()=>restoreTakeover(entry),'正在返回…');
-      action('×',()=>{entry.dismissed=true;offerLocalBranch(id);});
-    }
     placeTakeoverAction(entry);
   }
   async function activateTakeover(entry,approval,quota){
@@ -1367,8 +1105,6 @@
     await loadContinuations(account);
     if(!approval)throw Error('无法启用 API 接管，请检查已配置的 API');
     const old=store[key],next={messages:[],offset:0,...old,inline:true,approval,approvalKey:key};
-    if(entry.nativeMessages)next.nativeMessages=true;
-    if(old&&!old.inline)delete next.inlineStart;
     if(!next.history&&id&&!entry.newSession&&resumeHeaders?.scope===account){
       next.history=takeoverSnapshot(await readHistory(id,resumeHeaders.headers));
     }else if(!next.history&&(!id||emptyQuotaSessions.has(key)))next.history={chat_session:{current_message_id:null},chat_messages:[]};
@@ -1381,7 +1117,7 @@
     void writeTakeoverArchive(id,account);
     if(old&&attachmentDrafts.has(old))attachmentDrafts.set(next,attachmentDrafts.get(old));
     for(const item of warmed.values())item.controller.abort();
-    warmed.clear();offerLocalBranch(id);scanQuotaBanner();notify('API已接管当次对话',true,'success');
+    warmed.clear();offerLocalBranch(id);scanQuotaBanner();
     return next;
   }
   window.__shellOfficialTakeoverSettings=(input={})=>{
@@ -1394,8 +1130,8 @@
     const key=scope+'|'+id,entry={id,key,account:scope},branch=takeoverBranch(id);
     const quota=archive.continuationQuota?.[key];
     if(input.action){
-      if(input.key!==key||inlineSend||localBranchBusy||takeoverRuns.size||running.size||toolRuns.size||officialTransports.size)return false;
-      if(input.action==='activate'&&!branch?.inline&&typeof input.approval==='string'&&input.approval){
+      if(input.key!==key||localBranchBusy||takeoverRuns.size||running.size||toolRuns.size||officialTransports.size)return false;
+      if(input.action==='activate'&&(!branch?.inline||!branch.approval)&&typeof input.approval==='string'&&input.approval){
         void activateTakeover(entry,input.approval,quotaForPage(id)).catch(error=>notify(error.message));return true;
       }
       if(input.action==='restore'&&branch?.inline&&(!quota?.at||Date.now()>=quota.at)){
@@ -1403,7 +1139,7 @@
       }
       return false;
     }
-    return {key,active:!!branch?.inline,canReturn:!quota?.at||Date.now()>=quota.at};
+    return {key,active:!!branch?.inline,needsApproval:!!branch?.inline&&!branch.approval,canReturn:!quota?.at||Date.now()>=quota.at};
   };
   async function refreshOfficialFeatures(){
     const c=await ready,wasEnabled=c.memoryEnabled===true;
@@ -1417,7 +1153,7 @@
     +(row.systemFiles||[]).map(file=>'[系统提示词 '+file.name+']\n'+file.text+'\n\n').join('')).join('');
   const continuationReads=new Map(),continuationWarnings=new Set();
   let continuationWrites=Promise.resolve();
-  const continuationFields=['inline','inlineStart','nativeMessages','rows','history','systemPreset','offset',
+  const continuationFields=['inline','rows','history','systemPreset','offset',
     'officialHead','receipts','returnSession','delivery','limit','legacy'];
   function continuationSnapshot(key,current){
     const branch=Object.fromEntries(continuationFields.filter(field=>Object.hasOwn(current,field)).map(field=>[field,current[field]]));
@@ -1485,7 +1221,6 @@
     let next=Math.max(1000000000,...history.chat_messages.map(row=>row.message_id));
     let parent=history.chat_session.current_message_id;
     branch.history=takeoverSnapshot(history);
-    branch.inlineStart=0;
     branch.rows=branch.messages.filter(row=>row&&typeof row.content==='string'&&['user','assistant'].includes(row.role)).map(row=>{
       const user=row.role==='user',messageId=++next;
       const files=Array.isArray(row.files)?row.files:[];
@@ -1504,13 +1239,11 @@
       return {name,text:cached?.text??('[当前 API 无法读取此附件：'+name+']')};
     }).filter(Boolean);
   }
-  function takeoverHistory(history,branch,direct=true){
+  function takeoverHistory(history,branch){
     if(!branch?.rows?.length)return;
     const map=new Map(Object.entries(branch.receipts||{}).map(([id,parent])=>[Number(id),parent]));
     const actual=history.chat_session.current_message_id;
-    const selected=!direct&&branch.inline&&!branch.nativeMessages&&branch.inlineStart!=null?branch.rows.slice(0,branch.inlineStart):branch.rows;
-    const local=selected.map(row=>row.status==='WIP'?{...row,status:'INCOMPLETE'}:P.copy(row));
-    if(!local.length)return;
+    const local=branch.rows.map(row=>row.status==='WIP'?{...row,status:'INCOMPLETE'}:P.copy(row));
     history.chat_messages=history.chat_messages.filter(row=>!map.has(row.message_id)).map(row=>map.has(row.parent_id)?{...row,parent_id:map.get(row.parent_id)}:row);
     history.chat_messages.push(...local);
     history.chat_session.current_message_id=branch.inline?local.at(-1).message_id:map.get(actual)??actual;
@@ -1625,8 +1358,7 @@
       const grant=await authorize(messages);
       answer={message_id:id+1,parent_id:user.message_id,role:'ASSISTANT',status:'WIP',thinking_enabled:!!data.thinking_enabled,fragments:[],inserted_at:now,updated_at:now};
       branch.rows||=[];
-      const oldHistory=branch.history,oldPreset=branch.systemPreset,oldInlineStart=branch.inlineStart;
-      if(binding.direct&&branch.inlineStart==null)branch.inlineStart=branch.rows.length;
+      const oldHistory=branch.history,oldPreset=branch.systemPreset;
       branch.history||=takeoverSnapshot({chat_session:history.chat_session,chat_messages:raw});
       branch.systemPreset=preset;
       if(!retry&&files.length)user.shellTakeoverOriginalFiles=files;
@@ -1638,7 +1370,7 @@
         if(systemFiles.length)branch.messages.at(-1).systemFiles=systemFiles;
       }
       branch.rows.push(answer);
-      try{await persist();}catch(error){branch.rows.splice(retry?-1:-2);if(!retry)branch.messages.pop();branch.history=oldHistory;branch.systemPreset=oldPreset;branch.inlineStart=oldInlineStart;answer=null;throw error;}
+      try{await persist();}catch(error){branch.rows.splice(retry?-1:-2);if(!retry)branch.messages.pop();branch.history=oldHistory;branch.systemPreset=oldPreset;answer=null;throw error;}
       void writeTakeoverArchive(session,account);
       if(localFiles.length){
         const draft=attachmentDrafts.get(branch),sent=new Set(localFiles.map(file=>file.localId));
@@ -1646,8 +1378,7 @@
       }
       write('ready',{request_message_id:user.message_id,response_message_id:answer.message_id,model_type:'default'});
       write('delta',{v:{response:answer}});
-      binding.accepted?.();
-      const encoder=new P.SnapshotEncoder(undefined,{deferEmptyResponse:true});
+        const encoder=new P.SnapshotEncoder(undefined,{deferEmptyResponse:true});
       let reasoningStarted,reasoningSeconds;
       const finishReasoning=()=>{
         if(reasoningStarted==null||reasoningSeconds!=null)return;
@@ -1718,7 +1449,7 @@
     }
   }
   async function restoreTakeover(entry){
-    if(inlineSend||localBranchBusy||takeoverRuns.size||running.size||toolRuns.size||officialTransports.size)throw Error('请先结束当前回复');
+    if(localBranchBusy||takeoverRuns.size||running.size||toolRuns.size||officialTransports.size)throw Error('请先结束当前回复');
     const branch=takeoverBranch(entry.id),quota=archive.continuationQuota?.[entry.key];
     if(!branch?.inline||quota?.at&&Date.now()<quota.at)throw Error('尚未到官网额度恢复时间');
     let session=entry.id||branch.returnSession;
@@ -2080,7 +1811,7 @@
   attachWithdrawn=diagnosticStage('attach_retained_text',attachWithdrawn);
   finishPrepare=diagnosticStage('turn_attachments',finishPrepare);
   persist=diagnosticStage('local_archive_save',persist);
-  window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();inlineSend?.controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
+  window.addEventListener('pagehide',()=>{for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();if(saveTimer){clearTimeout(saveTimer);saveTimer=null;persist().catch(()=>{});}});
   window.addEventListener('pageshow',scheduleQuotaBanner);
   window.addEventListener('popstate',scheduleQuotaBanner);
   window.addEventListener('focus',()=>{void refreshOfficialFeatures();});
