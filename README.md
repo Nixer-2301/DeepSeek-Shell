@@ -1,8 +1,8 @@
 # DeepSeek Shell
 
-*The repo is **private** repo,Codex commit repair or new-version.No README,GPLv3 For OpenSourse in Future.*
+*The repo is **private** repo
 
-Make by **Nixer** with **ChatGPT** by *openai*
+Welcome to DeepSeek shell！You can use better with chat.DeepSeek.com
 
 [WebSite](https://shell.nixer.top/ "The website of deepseek-shell by Nixer")
 [QQ-Group](https://qm.qq.com/q/Jpy4Nj6V8e)
