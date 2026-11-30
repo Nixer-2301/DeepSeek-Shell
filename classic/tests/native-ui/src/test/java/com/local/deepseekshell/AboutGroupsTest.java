@@ -121,8 +121,16 @@ public class AboutGroupsTest {
         owner.finish();
     }
 
-    @Test public void donorsAreListedAlongsideAbout() {
+    @Test public void donorsAreListedAlongsideAbout() throws Exception {
         RecordingActivity owner=Robolectric.buildActivity(RecordingActivity.class).setup().get();
+        java.nio.file.Path packaged=java.nio.file.Files.createTempFile("shell-donors-", ".apk");
+        packaged.toFile().deleteOnExit();
+        try(java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(packaged))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("assets/"+ContributorContent.ASSET));
+            zip.write(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("../../stable-src-1.1.9/assets/"+ContributorContent.ASSET)));
+        }
+        java.lang.reflect.Method addAsset=android.content.res.AssetManager.class.getDeclaredMethod("addAssetPath",String.class);
+        assertTrue((Integer)addAsset.invoke(owner.getAssets(),packaged.toString())>0);
         LinearLayout quick=MarketUi.vertical(owner);
         TextView legacy=MarketUi.text(owner,"关于",14,MarketUi.TEXT);legacy.setContentDescription("关于");quick.addView(legacy);
         FloatingSettings.install(owner,quick,15);quick.getChildAt(0).performClick();
@@ -134,6 +142,43 @@ public class AboutGroupsTest {
         String labels=LocalToolsTest.views(content,TextView.class).stream().map(v->v.getText().toString()).collect(java.util.stream.Collectors.joining("\n"));
         for(String donor:new String[]{"江\n10 元 · 2026.9.24","夏夏\n6.66 元 · 2026.9.25","東野圭吾\n1 元 · 2026.10.6","又见江\n6.66 元 · 2026.10.6","九七\n2.24 元 · 2026.10.6","李子饼\n1 元 · 2026.10.6","曹越玮（Nya_Hotaru）\n5 元 · 2026.10.7","梨花菠\n5 元 · 2026.10.15"})assertTrue(labels.contains(donor));
         owner.finish();
+    }
+
+    @Test public void donorRefreshReplacesOnlyWithValidServerData() throws Exception {
+        Activity owner=Robolectric.buildActivity(Activity.class).setup().get();
+        java.util.concurrent.atomic.AtomicReference<String> body=new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.atomic.AtomicInteger status=new java.util.concurrent.atomic.AtomicInteger(200);
+        java.util.concurrent.atomic.AtomicInteger requests=new java.util.concurrent.atomic.AtomicInteger();
+        com.sun.net.httpserver.HttpServer server=com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1",0),0);
+        server.createContext("/donors.json",exchange->{
+            try {
+                if("GET".equals(exchange.getRequestMethod())&&"no-cache".equals(exchange.getRequestHeaders().getFirst("Cache-Control")))
+                    requests.incrementAndGet();
+                byte[] bytes=body.get().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(status.get(),bytes.length);
+                exchange.getResponseBody().write(bytes);
+            } finally { exchange.close(); }
+        });
+        server.start();
+        try {
+            java.net.URL endpoint=new java.net.URL("http://127.0.0.1:"+server.getAddress().getPort()+"/donors.json");
+            for(String name:new String[]{"第一版","第二版"}) {
+                body.set("[{\"name\":\""+name+"\",\"contribution\":\"1 元\"}]");
+                assertEquals(name,ContributorContent.refreshList(owner,endpoint).getJSONObject(0).getString("name"));
+            }
+            for(String invalid:new String[]{"<html>maintenance</html>","[{\"name\":\"无详情\"}]","[] trailing"," ".repeat(65537)}) {
+                body.set(invalid);
+                try { ContributorContent.refreshList(owner,endpoint);fail("invalid server list"); }
+                catch(java.io.IOException|org.json.JSONException expected) {}
+            }
+            body.set("[]");status.set(404);
+            try { ContributorContent.refreshList(owner,endpoint);fail("missing server file"); }
+            catch(java.io.IOException expected) {}
+            assertEquals("第二版",ContributorContent.saved(owner).getJSONObject(0).getString("name"));
+            assertEquals(7,requests.get());
+            LinearLayout content=ContributorContent.view(owner);
+            assertEquals("第二版",((TextView)content.getChildAt(1)).getText().toString());
+        } finally { server.stop(0);owner.finish(); }
     }
 
     @Test public void policyDocumentsOpenOnlyFromTheirButtons() throws Exception {

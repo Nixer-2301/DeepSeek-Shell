@@ -43,7 +43,9 @@ final class FloatingSettings {
     }
     private static void openDonors(Activity owner){
         dismiss(owner);
-        ShellPage.show(owner,"捐赠名单",ContributorContent.view(owner));
+        LinearLayout content=ContributorContent.view(owner);
+        ShellPage.show(owner,"捐赠名单",content);
+        ContributorContent.refresh(owner,content);
     }
     private static void openBeauty(Activity owner,LinearLayout parent,int size){
         List<View> home=new ArrayList<>();for(int i=0;i<parent.getChildCount();i++)home.add(parent.getChildAt(i));parent.removeAllViews();

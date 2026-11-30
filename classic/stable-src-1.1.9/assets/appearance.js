@@ -135,6 +135,43 @@
   if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
 })();
 
+/* Double-tap the conversation title, not the toolbar or a rendered message. */
+(()=>{
+  if(!window.ShellHost||window.__shellChatTitleJump)return;
+  window.__shellChatTitleJump=true;
+  const selector='.the-header :is(.d00ed9c9,._05e9ed8,.afa34042),._03eadec ._05e9ed8';
+  const style=document.createElement('style');
+  style.textContent=`${selector}{touch-action:manipulation}`;
+  (document.head||document.documentElement).append(style);
+  let tap=null,renameTimer=0;
+  const titleFor=event=>event.target?.closest?.(selector);
+  const isPointerClick=event=>event.detail>0&&event.button===0&&!event.altKey&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey;
+  document.addEventListener('mousedown',event=>{
+    // The desktop title enters rename on focus, before the first click.
+    if(event.button===0&&!event.ctrlKey&&!event.metaKey&&!event.shiftKey&&!event.altKey&&titleFor(event)?.matches('.afa34042.e0a1edb7'))event.preventDefault();
+  },true);
+  document.addEventListener('click',event=>{
+    const title=titleFor(event);
+    if(!title||!isPointerClick(event)){tap=null;return;}
+    const editable=title.matches('.afa34042.e0a1edb7'),page=location.href,now=performance.now();
+    if(tap?.title===title&&tap.page===page&&now-tap.time<=320){
+      tap=null;clearTimeout(renameTimer);
+      const list=Array.from(document.querySelectorAll('#root .ds-virtual-list')).find(
+        el=>el.getClientRects().length&&el.querySelector('[data-virtual-list-item-key] .ds-message'));
+      if(list){
+        event.preventDefault();event.stopImmediatePropagation();
+        list.scrollTo({top:0,behavior:'instant'});
+        return;
+      }
+    }
+    tap={title,page,time:now};
+    if(editable){
+      event.preventDefault();event.stopImmediatePropagation();clearTimeout(renameTimer);
+      renameTimer=setTimeout(()=>{if(title.isConnected&&location.href===page)title.click();},320);
+    }
+  },true);
+})();
+
 /* Reasoning presentation for pinned renderer e76f2210, shared by API and Web.
  * Never rewrite fragments, intercept transport, persist state or use the native
  * two-state toggle (it unmounts fragments). Unknown markup is left untouched. */
