@@ -45,10 +45,10 @@ function environment(official=false,options={}){
  class ProgressEvent extends Event {constructor(type,data){super(type);Object.assign(this,data);}}
  class NativeXHR extends EventTarget {
   constructor(){super();this.upload=new EventTarget();this.headers=new Headers();this.readyState=0;this.responseText='';this.responseType='';}
-  open(method,url){this.method=method;this.url=url;this.readyState=1;}
+  open(method,url){this.method=method;this.url=url;this.responseURL='';this.readyState=1;}
   setRequestHeader(k,v){this.headers.set(k,v);}
   getResponseHeader(k){return k.toLowerCase()==='content-type'?'text/event-stream':null;}
-  async send(body){try{const r=await rawFetch(new URL(this.url,location).href,{method:this.method,headers:this.headers,body});this.status=r.status;this.responseText=await r.text();this.response=this.responseText;this.readyState=3;this.dispatchEvent(new Event('progress'));this.readyState=4;for(const t of ['readystatechange','load','loadend'])this.dispatchEvent(new Event(t));}catch{this.dispatchEvent(new Event('error'));}}
+  async send(body){try{const url=new URL(this.url,location).href,r=await rawFetch(url,{method:this.method,headers:this.headers,body});this.responseURL=r.url||url;this.status=r.status;this.responseText=await r.text();this.response=this.responseText;this.readyState=3;this.dispatchEvent(new Event('progress'));this.readyState=4;for(const t of ['readystatechange','load','loadend'])this.dispatchEvent(new Event(t));}catch{this.dispatchEvent(new Event('error'));}}
   abort(){this.dispatchEvent(new Event('abort'));}
  }
  const window={ShellProtocol:P,ShellHost:host,ShellNative:{},fetch:rawFetch,XMLHttpRequest:NativeXHR,addEventListener(){},localStorage:storage(),sessionStorage:storage(),__shellSeedFiles:host.seedFiles};window.window=window;window.self=window;

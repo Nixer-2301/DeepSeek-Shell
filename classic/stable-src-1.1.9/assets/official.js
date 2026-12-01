@@ -38,7 +38,7 @@
   });}
   function privateHeaders(source){const h=new Headers();for(const [k,v]of new Headers(source||{}))if(k==='authorization'||k.startsWith('x-client-'))h.set(k,v);return h;}
   function clearPending(){document.getElementById('shell-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
-  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;newTakeoverSession=null;pendingHomeTakeover=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;scheduleQuotaBanner();if(next)void loadContinuations(next);}
+  function setScope(next){if(scope!==next){host.localToolContext?.('').catch(()=>{});for(const value of running.values())value.controller.abort();for(const controller of toolControllers.values())controller.abort();for(const controller of takeoverRuns.values())controller.abort();skillDispatch?.controller.abort();quotaProbe?.abort();resumeHeaders=null;if(scope)healthSessionHeaders=null;newTakeoverSession=null;pendingHomeTakeover=null;clearPending();for(const entry of warmed.values())entry.controller.abort();warmed.clear();}scope=next;scheduleQuotaBanner();if(next)void loadContinuations(next);}
   async function ensureScope(headers,signal){
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader)){
@@ -791,9 +791,10 @@
     const tracked='textarea,[data-virtual-list-item-key],.db183363';
     const changed=node=>node.nodeType===1&&(node.matches?.(tracked)||node.querySelector?.(tracked));
     bannerObserver=new MutationObserver(records=>{
+      if(bannerTimer!=null)return;
       if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||records.some(row=>row.type==='attributes'||(row.type==='characterData'
-        ?/服务器|使用|额度|将于|AI\s*生成|AI-generated/.test(row.target.parentElement?.textContent||'')||fadedQuotaCards.size>0
-        :Array.from(row.addedNodes||[]).some(node=>changed(node)||/服务器|使用额度|额度已达|将于|AI\s*生成|AI-generated/.test(node.textContent||''))||
+        ?((row.target.nodeValue?.length||0)<240&&/服务器|使用|额度|将于|AI\s*生成|AI-generated/.test(row.target.nodeValue||''))||fadedQuotaCards.size>0
+        :Array.from(row.addedNodes||[]).some(node=>changed(node)||((node.nodeType===3?node.nodeValue?.length:node.textContent?.length)||0)<240&&/服务器|使用额度|额度已达|将于|AI\s*生成|AI-generated/.test((node.nodeType===3?node.nodeValue:node.textContent)||''))||
           Array.from(row.removedNodes||[]).some(changed))))scheduleQuotaBanner();
     });
     bannerObserver.observe(document.body,{childList:true,subtree:true,characterData:true,attributes:true,attributeFilter:['data-virtual-list-item-key']});
@@ -817,6 +818,9 @@
     return typeof value==='string'?quotaNotice(null,value):quotaNotice(value,value?.content);
   }
   function offerAfterLimit(binding,notice){
+    if(notice&&currentHealthTurn(binding)&&binding.operation==='/api/v0/chat/completion'&&!binding.healthQuota){
+      binding.healthQuota=true;accountHealth('quota');
+    }
     if(!notice||!host.continuationConsent||binding.quotaHit||binding.operation!=='/api/v0/chat/completion'||!scope||binding.scope!==scope)return;
     binding.quotaHit=true;
     try{host.officialAccountObservation?.('quota');}catch{}
@@ -1575,6 +1579,142 @@
       catch(error){if(window.__shellPendingExplicitRetry===retryKey)delete window.__shellPendingExplicitRetry;button.disabled=false;notify(error?.message||'继续发送失败');}
     };panel.append(button);if(empty){const back=document.createElement('button');back.type='button';back.textContent='新会话';back.style.cssText='min-height:44px;padding:0 18px;border:0;background:transparent;color:#666';back.onclick=()=>{location.href=location.origin+'/';};panel.append(back);}document.body.append(panel);
   }
+
+  // Observe responses from the official page and support user-initiated
+  // same-origin training setting checks/disable without exposing credentials
+  // or headers across the native bridge.
+  let healthIdentity=null,healthQueue=Promise.resolve(),healthRead=0,healthExpiryRead=0,healthSettingsRead=0;
+  let healthSessionHeaders=null,healthTrainingBusy=false;
+  function healthPath(url){
+    return url?.origin===location.origin&&['/api/v0/users/current','/api/v0/users/settings'].includes(url.pathname);
+  }
+  function captureHealthHeaders(url,source){
+    if(url?.origin!==location.origin||!url.pathname.startsWith('/api/v0/'))return;
+    const incoming=new Headers(source||{});
+    const auth=incoming.get('authorization');
+    if(!auth||!auth.trim())return;
+    const kept=new Headers();
+    for(const [k,v] of incoming){
+      if(k==='authorization'||k.startsWith('x-client-')||k==='x-app-version'||k==='x-device-id')kept.set(k,v);
+    }
+    healthSessionHeaders={auth,headers:kept};
+  }
+  function storedAuthHeader(){
+    try{
+      const raw=window.localStorage?.getItem('userToken');
+      if(!raw)return '';
+      let stored=raw;
+      try{stored=JSON.parse(raw);}catch{}
+      const token=typeof stored==='string'?stored:stored?.value||stored?.token||stored?.access_token;
+      if(typeof token!=='string'||!token.trim())return '';
+      return /^Bearer /i.test(token.trim())?token.trim():'Bearer '+token.trim();
+    }catch{return '';}
+  }
+  function buildHealthHeaders(jsonBody){
+    const stored=storedAuthHeader();
+    const out=new Headers();
+    if(healthSessionHeaders&&(!stored||healthSessionHeaders.auth===stored)){
+      for(const [k,v] of healthSessionHeaders.headers)out.set(k,v);
+    }else if(stored){
+      out.set('authorization',stored);
+    }else{
+      return null;
+    }
+    if(jsonBody)out.set('content-type','application/json');
+    return out;
+  }
+  function accountHealth(kind,identity=healthIdentity){
+    if(!host.officialHealthObservation||(!identity&&kind!=='expired'))return;
+    healthQueue=healthQueue.then(async()=>{
+      const key=identity?await identity.key:'';
+      host.officialHealthObservation(kind,key);
+    }).catch(()=>{});
+  }
+  function observeAccountHealth(url,body,ticket,hasAuthorization){
+    if(!healthPath(url)||!body||!host.officialHealthObservation)return;
+    const data=body.data?.biz_data,ok=body.code===0&&body.data?.biz_code===0;
+    if(url.pathname.endsWith('/users/settings')){
+      if(ok&&healthIdentity&&ticket>Math.max(healthIdentity.since,healthSettingsRead)&&
+         typeof data?.training_allowed==='boolean'){
+        healthSettingsRead=ticket;
+        accountHealth(data.training_allowed?'training-on':'training-off');
+      }
+      return;
+    }
+    if(ticket<healthExpiryRead)return;
+    if(body.code===40003){
+      // A guest request after normal logout must not count as a session loss.
+      if(!hasAuthorization)return;
+      healthExpiryRead=ticket;
+      healthSessionHeaders=null;
+      accountHealth('expired');
+      return;
+    }
+    if(!ok)return;
+    const account=data?.user||data?.account||data;
+    const id=String(account?.id||account?.user_id||'');
+    if(!id||id.length>128)return;
+    healthExpiryRead=ticket;
+    if(healthIdentity?.id!==id){
+      const key=crypto.subtle.digest('SHA-256',new TextEncoder().encode('shell-account-health:'+id))
+        .then(hash=>Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join(''));
+      healthIdentity={id,key,since:ticket};
+    }
+    const restricted=account.chat?.is_muted===true||account.is_banned===true||account.is_suspended===true;
+    accountHealth(restricted?'restricted':'signed-in');
+  }
+  async function officialJsonRequest(path,method,body,signal){
+    const headers=buildHealthHeaders(body!==undefined);
+    if(!headers)return {state:'not-logged-in'};
+    const url=new URL(location.origin+path);
+    const ticket=healthPath(url)?++healthRead:0;
+    const response=await nativeFetch(url.href,{
+      method,headers,body:body!==undefined?JSON.stringify(body):undefined,
+      credentials:'same-origin',cache:'no-store',redirect:'error',signal
+    });
+    if(response.status===401)return {state:'not-logged-in'};
+    if(response.status===429)return {state:'rate-limited'};
+    if(!response.ok||!response.headers.get('content-type')?.includes('application/json'))return {state:'unavailable'};
+    const value=await response.json();
+    if(ticket&&!response.redirected)observeAccountHealth(url,value,ticket,true);
+    if(value?.code===40002||value?.code===40003)return {state:'not-logged-in'};
+    if(value?.code!==0||value?.data?.biz_code!==0)return {state:'failed'};
+    return {state:'ok',data:value.data?.biz_data};
+  }
+  window.__shellOfficialTrainingControl=async function(input={}){
+    const action=input?.action;
+    if(action!=='read'&&action!=='disable')return {state:'invalid'};
+    if(healthTrainingBusy)return {state:'busy'};
+    healthTrainingBusy=true;
+    const abort=new AbortController();
+    const timer=setTimeout(()=>abort.abort(),8000);
+    try{
+      if(!healthIdentity){
+        const current=await officialJsonRequest('/api/v0/users/current','GET',undefined,abort.signal);
+        if(current.state!=='ok')return {state:current.state};
+      }
+      if(action==='disable'){
+        const updated=await officialJsonRequest('/api/v0/users/update_settings','POST',{training_allowed:false},abort.signal);
+        if(updated.state!=='ok')return {state:updated.state};
+      }
+      const checked=await officialJsonRequest('/api/v0/users/settings','GET',undefined,abort.signal);
+      if(checked.state!=='ok')return {state:checked.state};
+      if(typeof checked.data?.training_allowed!=='boolean')return {state:'failed'};
+      return {state:'ok',training:checked.data.training_allowed?'on':'off'};
+    }catch{
+      return {state:'unavailable'};
+    }finally{
+      clearTimeout(timer);
+      healthTrainingBusy=false;
+    }
+  };
+  function currentHealthTurn(binding){
+    return !!scope&&binding.scope===scope&&healthIdentity?.id===scope;
+  }
+  function confirmedModeration(value){
+    return [value?.code,value?.finish_reason,value?.status,value?.data?.biz_code]
+      .some(code=>typeof code==='string'&&/^(content_filter|content_filtered|content_blocked)$/i.test(code));
+  }
   function replaceText(list,display){return [...list.filter(f=>!['THINK','RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(display.text,display.reasoning)];}
   function capture(binding){
     let output='',messageId=null,changed=false,reported=false,uncertain=false,finalized=false,toolWork=null,completion,initialized=false;
@@ -1589,6 +1729,10 @@
         output+=(e.event==='message'?'':'event: '+e.event+'\n')+'data: '+e.data+'\n\n';return;
       }
       offerAfterLimit(binding,streamQuota(e.event,data));
+      if(!binding.healthModeration&&currentHealthTurn(binding)&&binding.operation!=='/api/v0/chat/resume_stream'&&
+         (confirmedModeration(data)||confirmedModeration(data?.v?.response))){
+        binding.healthModeration=true;accountHealth('moderation');
+      }
       const ended=!finalized&&(e.event==='finish'||e.event==='close');if(ended)finalized=true;
       if(ended)diagnostic('official_model_stream_end',{flowId:binding.flowId,messageId,messageStatus:reducer.root.response?.status||'UNKNOWN',parserEvents:binding.diagnosticEvents});
       if(e.event==='ready'){
@@ -1608,6 +1752,7 @@
         if(window.ShellToolsAgent&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){const initialRaw=P.messageText(reducer.root.response),initialParsed=P.ToolProtocol.parse(initialRaw);if(initialParsed.hasProtocol)diagnostic('visible_tool_response_complete',{phase:'visible_response',messageId,messageStatus:reducer.root.response?.status||'UNKNOWN',hasProtocol:initialParsed.hasProtocol,hasTool:initialParsed.hasTool,hasFinal:initialParsed.hasFinal,pending:initialParsed.pending,parseError:!!initialParsed.error,tagNames:diagnosticTags(initialRaw),callCount:initialParsed.calls.length,stepCount:initialParsed.steps.length});toolWork=officialToolTurn(binding,messageId,initialRaw)||null;}
         if(binding.scope===scope&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){
           if(scope&&!binding.quotaHit&&binding.operation==='/api/v0/chat/completion')try{host.officialAccountObservation?.('quota-cleared');}catch{}
+          if(currentHealthTurn(binding)&&!binding.healthQuota&&!binding.healthModeration&&binding.operation==='/api/v0/chat/completion')accountHealth('quota-cleared');
           Promise.resolve(toolWork).catch(()=>{}).finally(()=>setTimeout(()=>warmNext(null),0));
         }
         else setTimeout(()=>window.__shellSkillHandle?.(P.messageText(reducer.root.response),'official:'+binding.session+':'+messageId),250);
@@ -1669,7 +1814,11 @@
       const headers=init?.headers||(typeof input==='object'?input.headers:undefined),signal=init?.signal||(typeof input==='object'?input.signal:undefined);
       const expectedScope=projectedPath(url)?await ensureScope(headers,signal):scope;
       let target=input;if(url.pathname==='/api/v0/chat/history_messages')target=typeof input==='object'?new Request(fullHistoryUrl(url).href,input):fullHistoryUrl(url).href;
+      captureHealthHeaders(url,headers);
+      const healthTicket=healthPath(url)?++healthRead:0;
       const response=await nativeFetch(target,init);
+      if(healthTicket&&response.ok&&!response.redirected)
+        response.clone().json().then(value=>observeAccountHealth(url,value,healthTicket,new Headers(headers||{}).has('authorization'))).catch(()=>{});
       if(url.pathname==='/api/v0/file/upload_file'&&response.ok&&init?.body instanceof FormData)
         response.clone().json().then(body=>cacheUploadedText(expectedScope,init.body,body)).catch(()=>{});
       if(url.pathname==='/api/v0/users/current'||projectedPath(url)){
@@ -1685,7 +1834,7 @@
     }
     const releaseTransport=enterOfficialTransport();
     let request,binding;
-    try{request=new Request(input,init);const body=await request.clone().text();binding=await prepare(url,body,{headers:request.headers,signal:request.signal});}
+    try{request=new Request(input,init);captureHealthHeaders(url,request.headers);const body=await request.clone().text();binding=await prepare(url,body,{headers:request.headers,signal:request.signal});}
     catch(error){releaseTransport();throw error;}
     if(binding.takeover){
       const ctrl=new AbortController(),abort=()=>ctrl.abort(),encoder=new TextEncoder();
@@ -1709,7 +1858,7 @@
     const options=['GET','HEAD'].includes(request.method)?{headers}:{body:binding.body,headers};
     let response;try{check(request.signal);diagnostic('official_http_start',{flowId:binding.flowId,phase:'model_http',method:request.method,requestPath:url.pathname.split('/').at(-1)});response=await nativeFetch(new Request(request,options));diagnostic('official_http_response',{flowId:binding.flowId,phase:'model_http',httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-binding.diagnosticStarted});}catch(error){diagnostic('official_http_error',{flowId:binding.flowId,phase:'model_http',errorType:error?.name||'Error'});binding.skillDelivery?.reject(error);binding.release?.();throw error;}
     if(binding.release&&response.body){const read=response.body.getReader();response=new Response(new ReadableStream({async pull(controller){try{const p=await read.read();if(p.done){binding.release();controller.close();}else controller.enqueue(p.value);}catch(error){binding.release();controller.error(error);}},cancel(){binding.release();return read.cancel();}}),{status:response.status,statusText:response.statusText,headers:response.headers});}else binding.release?.();
-    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){diagnostic('official_stream_rejected',{flowId:binding.flowId,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other'});binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));if(host.continuationConsent&&binding.operation==='/api/v0/chat/completion'&&response.headers.get('content-type')?.includes('application/json'))response.clone().json().then(value=>offerAfterLimit(binding,quotaNotice(value))).catch(()=>{});return response;}
+    if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){diagnostic('official_stream_rejected',{flowId:binding.flowId,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other'});binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));if((host.continuationConsent||host.officialHealthObservation)&&binding.operation==='/api/v0/chat/completion'&&response.headers.get('content-type')?.includes('application/json'))response.clone().json().then(value=>offerAfterLimit(binding,quotaNotice(value))).catch(()=>{});return response;}
     const parser=capture(binding),decoder=new TextDecoder(),encoder=new TextEncoder();
     // Tool rounds produce no model bytes for a while; SSE comments keep the renderer's idle watchdog alive.
     let streamChunks=0;const stream=response.body.pipeThrough(new TransformStream({transform(chunk,controller){if(++streamChunks===1||streamChunks%50===0)diagnostic('official_transport_chunk',{flowId:binding.flowId,chunkCount:streamChunks,responseBytes:chunk.byteLength});controller.enqueue(encoder.encode(parser.feed(decoder.decode(chunk,{stream:true}))));},async flush(controller){controller.enqueue(encoder.encode(parser.feed(decoder.decode())));const keepalive=parser.waiting?setInterval(()=>{try{controller.enqueue(encoder.encode(KEEPALIVE));}catch{}},KEEPALIVE_MS):null;try{controller.enqueue(encoder.encode(await parser.complete()));diagnostic('official_renderer_stream_closed',{flowId:binding.flowId,chunkCount:streamChunks,durationMs:Date.now()-binding.diagnosticStarted});}finally{if(keepalive)clearInterval(keepalive);}}}));
@@ -1734,6 +1883,13 @@
           return;
         }
         const event=type==='progress'?new ProgressEvent(type,{loaded:e.loaded,total:e.total,lengthComputable:e.lengthComputable}):new Event(type);
+        if(type==='load'&&this.healthTicket&&this.real.status>=200&&this.real.status<300&&
+           this.real.responseURL===this.url.href){
+          try{
+            const value=this.real.responseType==='json'?this.real.response:JSON.parse(this.real.responseText);
+            observeAccountHealth(this.url,value,this.healthTicket,this.headers.has('authorization'));
+          }catch{}
+        }
         if(type==='loadend'&&this.binding&&!this.parser)offerAfterLimit(this.binding,quotaNotice(this.jsonOutput||this.output));
         if(type==='loadend'&&this.url?.origin===location.origin&&this.url.pathname==='/api/v0/file/upload_file'&&this.real.status===200)
           cacheUploadedText(this.uploadAccount,this.requestBody,this.response).catch(()=>{});
@@ -1743,6 +1899,8 @@
     }
     open(method,url,async=true,user,password){this.abortController?.abort();this.binding?.release?.();this.releaseTransport?.();this.releaseTransport=null;this.epoch++;this.deferred=false;this.headers=new Headers();this.virtual=false;this.failed=false;this.httpLogged=false;this.transportProgress=0;this.jsonOutput=null;this.deletionHandled=false;this.url=urlOf(url);this.binding=null;this.parser=null;this.output='';this.seen=0;this.async=async;this.real.open(method,this.url?fullHistoryUrl(this.url).href:url,async,user,password);}
     send(body){
+      captureHealthHeaders(this.url,this.headers);
+      this.healthTicket=healthPath(this.url)?++healthRead:0;
       const epoch=this.epoch;
       const dispatch=(body,overrides)=>{const headers=new Headers(this.headers);if(overrides)for(const[k,v]of overrides)headers.set(k,v);for(const[k,v]of headers)this.real.setRequestHeader(k,v);this.real.send(body);};
       this.requestBody=body;

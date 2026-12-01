@@ -21421,6 +21421,8 @@
     :goto_0
     iput-boolean p1, p0, Lcom/local/deepseekshell/MainActivity;->api:Z
 
+    invoke-static {p0}, Lcom/local/deepseekshell/AccountHealth;->onPageChanged(Landroid/app/Activity;)V
+
     .line 30
     .line 31
     iget-object p1, p0, Lcom/local/deepseekshell/MainActivity;->fileSelection:Landroid/webkit/ValueCallback;
@@ -24721,6 +24723,7 @@
     nop
 
     :cookie_flush_done
+    invoke-static {p0}, Lcom/local/deepseekshell/AccountHealth;->onPause(Landroid/app/Activity;)V
     invoke-super {p0}, Landroid/app/Activity;->onPause()V
 
     .line 26
@@ -24755,6 +24758,8 @@
 
     .line 5
     iput-boolean v0, p0, Lcom/local/deepseekshell/MainActivity;->foreground:Z
+
+    invoke-static {p0}, Lcom/local/deepseekshell/AccountHealth;->onResume(Landroid/app/Activity;)V
 
     .line 6
     .line 7

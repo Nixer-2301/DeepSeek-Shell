@@ -74,6 +74,9 @@
   window.ShellHost.continuationConsent=(messages,conversation='',approval='',approvalKey='',thinking=false)=>local('continuation-consent',{messages,conversation,approval,approvalKey,thinking});
   window.ShellHost.continuationArchiveRead=async account=>JSON.parse(await local('continuation-archive-read',{account}));
   window.ShellHost.continuationArchive=data=>local('continuation-archive',data);
+  window.ShellHost.officialHealthObservation=(kind,account)=>{
+    ShellNative.postMessage(JSON.stringify({id:'official-health-'+documentNonce+'-'+(++sequence),action:'official-health-observation',kind,account}));
+  };
   window.ShellHost.officialAccountObservation=kind=>{
     if(kind!=='quota'&&kind!=='quota-cleared')return;
     ShellNative.postMessage(JSON.stringify({id:'official-status-'+documentNonce+'-'+(++sequence),action:'official-account-observation',kind}));

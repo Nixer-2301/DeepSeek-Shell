@@ -23,6 +23,9 @@
     else if (value.command === 'beauty-open') window.__shellOpenBeauty?.();
     else if (value.command === 'context-compress-arm') result = Boolean(window.__shellArmContextCompact?.());
     else if (value.command === 'takeover-settings' && origin === 'https://chat.deepseek.com') result = window.__shellOfficialTakeoverSettings?.(value.value) ?? null;
+    else if (value.command === 'account-health-training' && origin === 'https://chat.deepseek.com') {
+      result = window.__shellOfficialTrainingControl ? await window.__shellOfficialTrainingControl(value.value) : null;
+    }
     else if (value.command === 'onboarding-login-status' && origin === 'https://chat.deepseek.com') {
       result = await onboardingLoginStatus();
     }

@@ -131,6 +131,8 @@ node "$PSScriptRoot\tests\official-agent.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official hidden-tool regression failed" }
 node "$PSScriptRoot\tests\official-diagnostics.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Official diagnostics regression failed" }
+node "$PSScriptRoot\tests\official-account-health.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Official account health regression failed" }
 node "$PSScriptRoot\tests\model-flow-diagnostics.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Model flow diagnostics regression failed" }
 node "$PSScriptRoot\tests\onboarding-gecko-login.test.js"
@@ -214,6 +216,10 @@ javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes;$androidJar" -d "$m
 if ($LASTEXITCODE -ne 0) { throw "Official accounts test compilation failed" }
 java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes;$androidJar" com.local.deepseekshell.OfficialAccountsTest
 if ($LASTEXITCODE -ne 0) { throw "Official accounts tests failed" }
+javac -encoding UTF-8 -cp "$jsonFixture;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\AccountHealthStateTest.java"
+if ($LASTEXITCODE -ne 0) { throw "Account health state test compilation failed" }
+java -cp "$jsonFixture;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.AccountHealthStateTest
+if ($LASTEXITCODE -ne 0) { throw "Account health state tests failed" }
 javac -encoding UTF-8 -source 8 -target 8 -cp "$androidJar;$moduleBuild\classes" -d "$moduleBuild\test-classes" "$PSScriptRoot\tests\com\local\deepseekshell\SkillStoreJvmTest.java"
 if ($LASTEXITCODE -ne 0) { throw "SKILL JVM test compilation failed" }
 java -cp "$androidJar;$moduleBuild\classes;$moduleBuild\test-classes" com.local.deepseekshell.SkillStoreJvmTest

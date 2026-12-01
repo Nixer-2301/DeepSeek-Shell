@@ -66,5 +66,34 @@ const account = user => ({ok: true, status: 200, json: async () => ({
   assert.equal(rejected.result.state, 'waiting');
   const offline = await probe({token, response: new Error('offline')});
   assert.equal(offline.result.state, 'unavailable');
-  console.log('Gecko onboarding login probe: 8 cases passed');
+  // Verify account-health-training control forwarding on official origin only
+  {
+    const sent = [];
+    let listener, receivedInput = null;
+    const w = {
+      postMessage: (data, target) => sent.push({data, target}),
+      addEventListener: (event, fn) => { if (event === 'message') listener = fn; },
+      __shellOfficialTrainingControl: async input => { receivedInput = input; return {state: 'ok', training: 'off'}; }
+    };
+    w.top = w;
+    vm.runInNewContext(source, {window: w, location: {origin}, AbortController, setTimeout, clearTimeout, localStorage: {getItem: () => null}, document: {querySelectorAll: () => []}, fetch: async () => { throw new Error('unused'); }});
+    await listener({source: w, origin, data: {channel: 'shell-native-v1', type: 'control', id: 'tr1', command: 'account-health-training', value: {action: 'disable'}}});
+    assert.deepEqual(receivedInput, {action: 'disable'});
+    assert.equal(sent.length, 1);
+    assert.deepEqual(JSON.parse(sent[0].data.payload), {state: 'ok', training: 'off'});
+
+    // Non-official origin must ignore account-health-training
+    const sent2 = [];
+    let listener2;
+    const w2 = {
+      postMessage: (data, target) => sent2.push({data, target}),
+      addEventListener: (event, fn) => { if (event === 'message') listener2 = fn; },
+      __shellOfficialTrainingControl: async () => { throw new Error('must not call'); }
+    };
+    w2.top = w2;
+    vm.runInNewContext(source, {window: w2, location: {origin: 'http://127.0.0.1:1234'}, AbortController, setTimeout, clearTimeout, localStorage: {getItem: () => null}, document: {querySelectorAll: () => []}, fetch: async () => { throw new Error('unused'); }});
+    await listener2({source: w2, origin: 'http://127.0.0.1:1234', data: {channel: 'shell-native-v1', type: 'control', id: 'tr2', command: 'account-health-training', value: {action: 'read'}}});
+    assert.equal(sent2.length, 0);
+  }
+  console.log('Gecko onboarding login probe + training control dispatch passed');
 })().catch(error => { console.error(error); process.exitCode = 1; });

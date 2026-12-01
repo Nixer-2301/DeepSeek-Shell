@@ -65,6 +65,15 @@ public final class ShellTheme {
             }
             surfaces.put(root, surface);
             root.getViewTreeObserver().addOnGlobalLayoutListener(surface);
+            final Surface tracked = surface;
+            root.addOnAttachStateChangeListener(new View.OnAttachStateChangeListener() {
+                @Override public void onViewAttachedToWindow(View v) {}
+                @Override public void onViewDetachedFromWindow(View v) {
+                    v.removeOnAttachStateChangeListener(this);
+                    if (v.getViewTreeObserver().isAlive()) v.getViewTreeObserver().removeOnGlobalLayoutListener(tracked);
+                    surfaces.remove(v);
+                }
+            });
         }
         surface.apply();
     }
@@ -77,9 +86,20 @@ public final class ShellTheme {
     private static final class Surface implements ViewTreeObserver.OnGlobalLayoutListener {
         final WeakReference<View> root;
         final WeakHashMap<View, Style> styles = new WeakHashMap<>();
+        float appliedFraction = -1f;
         Surface(View v) { root = new WeakReference<>(v); }
-        public void onGlobalLayout() { apply(); }
-        void apply() { View view = root.get(); if (view != null) visit(view); }
+        public void onGlobalLayout() {
+            View view = root.get();
+            if (view == null || !view.isAttachedToWindow()) return;
+            if (fraction == 0f && appliedFraction == 0f) return;
+            apply();
+        }
+        void apply() {
+            View view = root.get();
+            if (view == null) return;
+            appliedFraction = fraction;
+            visit(view);
+        }
         void visit(View v) {
             Style style = styles.get(v);
             if (style == null) { style = new Style(); styles.put(v, style); }

@@ -321,7 +321,7 @@ public final class OfficialAccounts {
         }catch(Exception error){dialog.getWindow().getDecorView().setTag(null);notice.setText("无法检查当前会话是否正在生成");}
     }
 
-    private static Object field(Activity owner,String name) throws Exception {
+    static Object field(Activity owner,String name) throws Exception {
         Field field=owner.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(owner);
     }
 }

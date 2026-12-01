@@ -300,9 +300,10 @@
   function bind(){
     scheduled=false;
     updateStatus();
-    bindWebTrace();
+    if(webMessages.size)bindWebTrace();
     const keys=new Set(view.map(entry=>entry.record.key));
     document.querySelectorAll('[data-shell-tool-actions]').forEach(el=>{if(!keys.has(el.getAttribute('data-shell-tool-actions')))el.remove();});
+    if(!view.length)return;
     const rows=[...document.querySelectorAll('[data-virtual-list-item-key]')];
     for(const entry of view){
       const r=entry.record,id=String(entry.id);
@@ -386,7 +387,7 @@
     @keyframes shell-tool-fade{from{opacity:0}to{opacity:1}}
     @media(prefers-reduced-motion:reduce){#shell-tool-panel,#shell-tool-status,[data-shell-tool-actions] button{animation:none;transition:none}}`;
     (document.head||document.documentElement).append(style);
-    new MutationObserver(changes=>{if(changes.some(change=>![...change.addedNodes,...change.removedNodes].every(node=>node.nodeType===1&&node.hasAttribute?.('data-shell-tool-actions'))))schedule();}).observe(document.body,{childList:true,subtree:true});schedule();
+    new MutationObserver(changes=>{if(scheduled||(!view.length&&!webMessages.size&&!live.size&&!errorNotice))return;if(changes.some(change=>![...change.addedNodes,...change.removedNodes].every(node=>node.nodeType===1&&node.hasAttribute?.('data-shell-tool-actions'))))schedule();}).observe(document.body,{childList:true,subtree:true});schedule();
   }
   window.ShellToolsAgent={protocol:T,record,register,addSteps,execute,exchange,apiTurn,memoryContext,maintenance,setView,openPanel,displayText,confirmInstruction:T.confirmation,webTurn,webVisible,webPolicy};
   // Only completed transport messages may dispatch; never replay commands from a DOM scan.

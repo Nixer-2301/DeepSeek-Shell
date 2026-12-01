@@ -181,7 +181,7 @@
       record.bubble.removeAttribute('data-shell-beauty-bubble');marked.delete(row);
     }
     function decorate(){
-      frame=0;if(!active)return;
+      frame=0;if(!active)return;syncObserver();
       if(mode)root.setAttribute('data-shell-beauty',mode);else root.removeAttribute('data-shell-beauty');
       if(mode==='claude')decorateClaudeThinking();else if(claudeThinkingStates.size)clearClaudeThinking();
       for(const role of ['user','assistant']){const k='--shell-beauty-'+role;if(validColor(colors[role]))root.style.setProperty(k,colors[role]);else root.style.removeProperty(k);}
@@ -213,7 +213,7 @@
         else if(mode||colors.assistant||colors.user)saveSharedState();
       }).catch(()=>{});
     }
-    function setMode(value){const next=modes.includes(value)?value:'';if(mode==='chatgpt'&&next!=='chatgpt')clearChatgptChars();if(mode==='claude'&&next!=='claude')clearClaudeThinking();mode=next;if(mode==='chatgpt')chatgptCharStates=new WeakMap();stateRevision++;persist();saveSharedState();schedule();if(panel)renderPanel();}
+    function setMode(value){const next=modes.includes(value)?value:'';if(mode==='chatgpt'&&next!=='chatgpt')clearChatgptChars();if(mode==='claude'&&next!=='claude')clearClaudeThinking();mode=next;if(mode==='chatgpt')chatgptCharStates=new WeakMap();stateRevision++;persist();saveSharedState();syncObserver();schedule();if(panel)renderPanel();}
     function close(){if(!panel)return;panel.remove();panel=null;}
     function button(text,fn,cls){const b=document.createElement('button');b.type='button';b.textContent=text;if(cls)b.className=cls;b.addEventListener('click',fn);return b;}
     function renderPanel(){
@@ -237,7 +237,20 @@
       uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();clearComposer();clearChatgptChars();clearClaudeThinking();if(reducedMotionQuery?.removeEventListener)reducedMotionQuery.removeEventListener('change',onReducedMotionChange);else reducedMotionQuery?.removeListener?.(onReducedMotionChange);document.removeEventListener('focusin',focusComposer);document.removeEventListener('focusout',blurComposer);document.removeEventListener('pointerdown',focusComposer);window.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('scroll',schedule);for(const [row,record] of marked)forget(row,record);mode='';decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
     };
     window.__shellMessageBeautyApi=api;
-    function start(){observer=new MutationObserver(schedule);observer.observe(document.body,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['data-shell-reasoning-active']});schedule();}
+    let observingMode=null;
+    function syncObserver(){
+      if(!observer||!document.body)return;
+      if(!active||!mode){
+        if(observingMode!==null){observer.disconnect();observingMode=null;}
+        return;
+      }
+      const next=mode==='chatgpt'?'chatgpt':'other';
+      if(observingMode===next)return;
+      observer.disconnect();
+      observer.observe(document.body,mode==='chatgpt'?{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['data-shell-reasoning-active']}:{childList:true,subtree:true,attributes:true,attributeFilter:['data-shell-reasoning-active']});
+      observingMode=next;
+    }
+    function start(){observer=new MutationObserver(schedule);syncObserver();schedule();}
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel){e.preventDefault();close();}});
     document.addEventListener('focusin',focusComposer);document.addEventListener('focusout',blurComposer);document.addEventListener('pointerdown',focusComposer);
     window.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('scroll',schedule);window.addEventListener('popstate',schedule);

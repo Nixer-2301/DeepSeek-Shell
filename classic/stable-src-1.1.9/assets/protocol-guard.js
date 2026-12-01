@@ -27,8 +27,9 @@
     }
     return fallback(text);
   };
+  let guardObserver;
   const scan = () => {
-    if (window.ShellToolsAgent) return;
+    if (window.ShellToolsAgent) { guardObserver?.disconnect?.(); guardObserver = null; return; }
     for (const root of document.querySelectorAll('.ds-assistant-message-main-content')) {
       const raw = root.textContent || '';
       if (!protocolPrefix.test(raw)) continue;
@@ -37,10 +38,17 @@
     }
   };
   let timer;
-  const schedule = () => { clearTimeout(timer); timer = setTimeout(scan, 16); };
+  let pending = false;
+  const schedule = () => {
+    if (window.ShellToolsAgent) { guardObserver?.disconnect?.(); guardObserver = null; return; }
+    if (pending) return;
+    pending = true;
+    timer = setTimeout(() => { pending = false; timer = null; scan(); }, 40);
+  };
   const start = () => {
-    if (!document.documentElement) return;
-    new MutationObserver(schedule).observe(document.documentElement, {childList: true, subtree: true, characterData: true});
+    if (!document.documentElement || window.ShellToolsAgent) return;
+    guardObserver = new MutationObserver(schedule);
+    guardObserver.observe(document.documentElement, {childList: true, subtree: true, characterData: true});
     schedule();
   };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', start, {once: true});

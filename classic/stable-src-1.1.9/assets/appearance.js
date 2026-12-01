@@ -103,8 +103,9 @@
     const customCss=palette(dark),allCss=css+customCss;if(style&&style.textContent!==allCss)style.textContent=allCss;compactInputs();
     if(!enabled&&!Object.keys(colors[dark?'dark':'light']||{}).length){clear();return;}
     for(const[el,attrs]of marks){if(!el.isConnected){marks.delete(el);continue;}if(el.closest(blocked)){for(const attr of attrs)el.removeAttribute(attr);marks.delete(el);}}
-    const queue=[[document.getElementById('root')||document.body,0]];let count=0;
-    while(queue.length&&count++<180){const[el,depth]=queue.shift();if(el.matches(blocked))continue;const r=el.getBoundingClientRect();if(r.width>=innerWidth*.65&&r.height>=innerHeight*.55)mark(el,'background');if(depth<4)for(const child of el.children)queue.push([child,depth+1]);}
+    const bgToMark=[],queue=[[document.getElementById('root')||document.body,0]];let count=0;
+    while(queue.length&&count++<180){const[el,depth]=queue.shift();if(el.matches(blocked))continue;const r=el.getBoundingClientRect();if(r.width>=innerWidth*.65&&r.height>=innerHeight*.55)bgToMark.push(el);if(depth<4)for(const child of el.children)queue.push([child,depth+1]);}
+    for(const el of bgToMark)mark(el,'background');
     for(const input of document.querySelectorAll('textarea')){
       if(input.closest(blocked))continue;
       const editor=input.closest('[data-shell-editor-compact]')||input.parentElement;
@@ -121,11 +122,17 @@
       if(el.matches('header,[role=banner]')){mark(el,'header');ancestors(el.parentElement);for(const child of el.querySelectorAll('div'))if(surface(child))mark(child,'background');continue;}
       if(el.matches('._245c867')||el.matches('[aria-expanded]')&&/已思考|思考中|Thinking|Reasoning/.test(el.textContent.slice(0,100))){mark(el,'thinking-control');for(let p=el.parentElement,n=0;p&&n<4&&!p.matches('.ds-assistant-message-main-content');p=p.parentElement,n++){if(p.querySelector('textarea'))break;mark(p,'thinking');}}
     }
-    // Hashed official header/footer: bounded geometry scan, never a universal reset.
+    // Hashed official header/footer: bounded geometry scan batched read-then-write to avoid layout thrashing.
+    const headersFound=[],footersFound=[];
     let visited=0;for(const el of document.querySelectorAll('#root div')){if(++visited>900)break;if(el.closest(blocked))continue;const r=el.getBoundingClientRect();if(r.width<innerWidth*.6||r.height>130||r.height<12)continue;
-      const c=getComputedStyle(el);if(r.top>=0&&r.top<8&&!el.querySelector('textarea')&&(el.querySelectorAll('button,[role=button]').length>=2||['fixed','sticky','absolute'].includes(c.position))){mark(el,'header');for(const child of el.querySelectorAll('div'))if(surface(child))mark(child,'background');}
-      if(el.childElementCount<3&&/^(内容由 AI 生成|AI-generated|AI can make mistakes)/i.test(el.textContent.trim())){mark(el,'footer');if(el.parentElement.getBoundingClientRect().height<100)mark(el.parentElement,'footer');}
+      if(r.top>=0&&r.top<8&&!el.querySelector('textarea')&&(el.querySelectorAll('button,[role=button]').length>=2||['fixed','sticky','absolute'].includes(getComputedStyle(el).position)))headersFound.push(el);
+      if(el.childElementCount<3&&/^(内容由 AI 生成|AI-generated|AI can make mistakes)/i.test(el.textContent.trim())){footersFound.push(el);if(el.parentElement&&el.parentElement.getBoundingClientRect().height<100)footersFound.push(el.parentElement);}
     }
+    const headerBg=[];
+    for(const el of headersFound)for(const child of el.querySelectorAll('div'))if(surface(child))headerBg.push(child);
+    for(const el of headersFound)mark(el,'header');
+    for(const child of headerBg)mark(child,'background');
+    for(const el of footersFound)mark(el,'footer');
     for(const el of document.querySelectorAll('[data-shell-footer]'))if(!el.querySelector('[data-shell-footer]'))mark(el,'footer-leaf');
   }
   function schedule(){if(timer==null)timer=setTimeout(update,100);}
@@ -141,7 +148,7 @@
   window.__shellChatTitleJump=true;
   const selector='.the-header :is(.d00ed9c9,._05e9ed8,.afa34042),._03eadec ._05e9ed8';
   const style=document.createElement('style');
-  style.textContent=`${selector}{touch-action:manipulation}`;
+  style.textContent=`${selector}{touch-action:manipulation;-webkit-user-select:none!important;user-select:none!important}`;
   (document.head||document.documentElement).append(style);
   let tap=null,renameTimer=0;
   const titleFor=event=>event.target?.closest?.(selector);
