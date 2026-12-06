@@ -89,7 +89,8 @@
     // overwrite the user's existing encrypted data.
     persistenceError=true;config={};store=new P.Sessions();store.data.withdrawnRevisionsSent||={};
     preinjection=new P.Preinjection(store.data.preinjections,save,null);
-    host.notice?.('本机数据暂时无法读取，原数据未被覆盖；请重启应用后重试','warning');
+    if(window.ShellNative?.connected===false)note(error.message);
+    else host.notice?.('本机数据暂时无法读取，原数据未被覆盖；请重启应用后重试','warning');
   });
   const save=()=>{
     if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));
@@ -112,7 +113,8 @@
   let noticeTimer;
   function note(text,temporary=false,kind='warning'){
     let n=document.getElementById('shell-notice');
-    clearTimeout(noticeTimer);if(host.notice){n?.remove?.();host.notice(text,temporary?'info':kind);return;}
+    clearTimeout(noticeTimer);if(host.notice&&host.notice(text,temporary?'info':kind)!==false){n?.remove?.();return;}
+    if(!document.body){document.addEventListener('DOMContentLoaded',()=>note(text,temporary,kind),{once:true});return;}
     if(!n){n=document.createElement('div');n.id='shell-notice';n.setAttribute('role','status');n.style.cssText='position:fixed;top:52px;left:16px;right:16px;z-index:2147483647;background:#fff4df;color:#532d00;padding:12px;border-radius:12px;font:14px sans-serif;white-space:pre-wrap';document.body.append(n);}
     n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?1500:2500);
   }
@@ -597,7 +599,10 @@
         run.session.updated_at=Date.now()/1000;run.session.version++;
         const maintenance=memoryEnabled&&store.data.memoryMaintenance?.[run.session.id];
         if(maintenance&&window.ShellToolsAgent){window.ShellToolsAgent.maintenance(run.session.id,run.answer,maintenance);delete store.data.memoryMaintenance[run.session.id];}
-        try{if(legacyPending&&kind==='end')await preinjection.complete(seedKey);if(withdrawnSignatureSent&&kind==='end')store.data.withdrawnRevisionsSent[seedKey]=withdrawnSignatureSent;await save();}catch{error=Error('本机保存失败，当前内容仍在界面中，请勿清除数据');}
+        try{if(legacyPending&&kind==='end')await preinjection.complete(seedKey);if(withdrawnSignatureSent&&kind==='end')store.data.withdrawnRevisionsSent[seedKey]=withdrawnSignatureSent;await save();}catch(saveError){
+          const reason=window.ShellNative?.connected===false?(error||saveError).message:'本机保存失败';
+          error=Error(reason+'；当前内容仍在界面中，请勿清除数据');
+        }
         if(!error&&kind==='end'&&decoder.usage)note(usageText(decoder.usage),false,'success');
         if(!error&&kind==='end'&&P.messageText(run.answer).trim())try{await window.__shellOneShotPrompt?.complete(promptTurn,config);}catch{note('一次性提示词状态保存失败，预约已保留');}
         if(!error&&config.retention){if(retained){note('防撤回已生效',false,'success');reportRetention(run.answer);}else if(decoder.finishReason==='content_filter')note('防撤回未成功：未收到可保留内容');}

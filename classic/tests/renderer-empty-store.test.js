@@ -1,13 +1,17 @@
 const assert=require('assert'),fs=require('fs'),vm=require('vm'),path=require('path');
 const P=require('../stable-src-1.1.9/assets/protocol.js');
-async function run(mode,data,shouldSave){
+async function run(mode,data,shouldSave,disconnected=false){
  const writes=[],notices=[];
  const location={origin:mode==='official'?'https://chat.deepseek.com':'https://appassets.androidplatform.net',hostname:mode==='official'?'chat.deepseek.com':'appassets.androidplatform.net'};
- const host={load:async()=>({data}),save:async d=>{writes.push(d);},notice:m=>notices.push(m)};
- const window={ShellProtocol:P,ShellHost:host,ShellNative:{},fetch:async()=>{throw Error('Network forbidden in fixture');},XMLHttpRequest:class{},addEventListener(){}};
+ const disconnectMessage='本机通道已断开，请重新打开页面';
+ const host={load:async()=>{if(disconnected)throw Error(disconnectMessage);return {data};},save:async d=>{writes.push(d);},notice:m=>disconnected?false:notices.push(m)};
+ const window={ShellProtocol:P,ShellHost:host,ShellNative:{connected:!disconnected},fetch:async()=>{throw Error('Network forbidden in fixture');},XMLHttpRequest:class{},addEventListener(){}};
  window.window=window;
- const context={window,location,document:{readyState:'loading',addEventListener(){},getElementById(){return null;}},console,TextEncoder,TextDecoder,URL,Headers,Response,Request,ReadableStream,AbortController,EventTarget,Event,ProgressEvent:Event,
-  setTimeout(){return 1;},clearTimeout(){},setInterval(){return 1;},clearInterval(){},MutationObserver:class{observe(){}}};
+ const readyListeners=[],elements=[];
+ const document={readyState:'loading',head:{append(){}},addEventListener(name,fn){if(name==='DOMContentLoaded')readyListeners.push(fn);},
+  getElementById(id){return elements.find(el=>el.id===id)||null;},createElement(){return {style:{},setAttribute(){}};}};
+ const context={window,location,document,console,TextEncoder,TextDecoder,URL,Headers,Response,Request,ReadableStream,AbortController,EventTarget,Event,ProgressEvent:Event,
+  setTimeout(){return 1;},clearTimeout(){},setInterval(){return 1;},clearInterval(){},requestAnimationFrame(){},MutationObserver:class{observe(){}}};
  context.self=window;
  context.navigator={userAgent:'Shell local regression'};
  context.crypto=require('crypto').webcrypto;
@@ -44,6 +48,11 @@ async function run(mode,data,shouldSave){
  source=source.replace(/\}\)\(\);\s*$/,mode==='official'?'window.__probe={ready,save:persist};})();':'window.__probe={ready,save};})();');
  vm.createContext(context);vm.runInContext(source,context);assert.ok(window.__probe);
  await window.__probe.ready;
+ if(disconnected){
+  document.body={append:el=>elements.push(el)};
+  for(const listener of readyListeners)listener();
+  assert(elements.some(el=>el.textContent===disconnectMessage),'early disconnect remains visible after the body is ready');
+ }
  if(mode==='api'){
   const response=await window.fetch(location.origin+'/api/v0/client/settings');
   validateApiSettings(await response.json());
@@ -61,6 +70,7 @@ async function main(){
  for(const mode of ['api','official']){
   for(const value of [null,{}, {schema:1}, {schema:1,sessions:{}}, {schema:1,records:{}}])await run(mode,value,true);
   for(const value of [{schema:99},{unknown:'preserve this'},{schema:1,sessions:[]},'bad'])await run(mode,value,false);
+  await run(mode,null,false,true);
  }
  console.log('API adapter contract: empty stores, unrestricted model quotas and attachment count settings validated');
 }

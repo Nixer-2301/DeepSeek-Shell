@@ -34,4 +34,49 @@ assert.deepEqual(startupFixture('https://chat.deepseek.com/',null,true),[]);
 assert.deepEqual(startupFixture('https://chat.deepseek.com/sign_in',null),[]);
 assert.deepEqual(startupFixture('https://chat.deepseek.com/a/chat/s/existing',null),[]);
 assert.deepEqual(startupFixture('https://appassets.androidplatform.net/',null),[]);
-fixture(false).then(()=>fixture(true)).then(()=>console.log('bridge load: official login routing, normal reads and lost-first-reply recovery passed')).catch(e=>{console.error(e);process.exitCode=1;});
+
+async function geckoDisconnect(){
+ const origin='http://127.0.0.1:1234',listeners=[],requests=[],timers=new Map();
+ let sequence=0,disconnect;
+ const location={origin,href:origin+'/'};
+ const window={location,addEventListener:(type,fn)=>{if(type==='message')listeners.push(fn);},postMessage:(data,target)=>{
+  assert.equal(target,origin);
+  queueMicrotask(()=>{for(const listener of listeners)listener({source:window,origin,data});});
+ }};
+ window.top=window;
+ const port={postMessage:message=>requests.push(JSON.parse(message.payload)),onMessage:{addListener(){}},onDisconnect:{addListener:fn=>{disconnect=fn;}}};
+ const context=vm.createContext({window,location,browser:{runtime:{connectNative:()=>port}},crypto:require('node:crypto').webcrypto,
+  setTimeout:(f,ms)=>{timers.set(++sequence,{f,ms});return sequence;},clearTimeout:id=>timers.delete(id)});
+ for(const file of ['isolated.js','page.js'])vm.runInContext(fs.readFileSync(path.join(__dirname,'../stable-src-1.1.9/assets/gecko-extension',file),'utf8'),context);
+ context.ShellNative=window.ShellNative;
+ vm.runInContext(source,context);
+ const host=window.ShellHost,failures={},stream=[];
+ for(const [action,promise] of [['load',host.load()],['save',host.save({})],['search',host.webSearch('fixture')]]){
+  promise.catch(error=>{failures[action]=error.message;});
+ }
+ host.stream('fixture',[],event=>{stream.push(event.type);if(event.type==='error')host.cancel('fixture');});
+ const flush=()=>new Promise(resolve=>setImmediate(resolve));
+ const reply=(id,type)=>window.postMessage({channel:'shell-native-v1',type:'reply',payload:JSON.stringify({id,type})},origin);
+ await flush();
+ assert.deepEqual(requests.map(r=>r.action),['load','save','web-search','stream']);
+ reply(requests[3].id,'data');
+ await flush();
+ disconnect();
+ await flush();
+ const message='本机通道已断开，请重新打开页面';
+ assert.deepEqual(failures,{load:message,save:message,search:message});
+ assert.deepEqual(stream,['data','error']);
+ assert.equal(timers.size,0,'disconnect clears request and load retry timers');
+ reply(requests[1].id,'end');
+ reply(requests[3].id,'end');
+ disconnect();
+ await assert.rejects(host.authorize(),{message});
+ await assert.rejects(host.load(),{message});
+ assert.equal(host.notice('fixture','warning'),false);
+ assert.deepEqual(stream,['data','error'],'late replies cannot settle old requests again');
+ assert.deepEqual(failures,{load:message,save:message,search:message});
+ assert.equal(timers.size,0);
+ assert.equal(requests.length,4,'disconnect does not resend requests');
+}
+
+fixture(false).then(()=>fixture(true)).then(geckoDisconnect).then(()=>console.log('bridge load: login routing, lost-first-reply recovery and Gecko disconnect passed')).catch(e=>{console.error(e);process.exitCode=1;});

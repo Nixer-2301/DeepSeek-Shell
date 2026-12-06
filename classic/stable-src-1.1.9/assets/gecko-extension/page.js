@@ -4,17 +4,21 @@
   if (window !== window.top || window.ShellNative) return;
   const origin = location.origin, send = window.postMessage.bind(window);
   let connected = true;
-  const native = {onmessage: null, postMessage(payload) {
+  const native = {onmessage: null, ondisconnect: null, get connected() { return connected; }, postMessage(payload) {
     if (!connected) throw Error('本机通道已断开，请重新打开页面');
     if (typeof payload !== 'string' || payload.length > 16000000) throw Error('本机请求过大');
     send({channel: 'shell-page-v1', type: 'request', payload}, origin);
   }};
   Object.defineProperty(window, 'ShellNative', {value: native, configurable: false, writable: false});
   window.addEventListener('message', async event => {
-    if (event.source !== window || event.origin !== origin || event.data?.channel !== 'shell-native-v1') return;
+    if (!connected || event.source !== window || event.origin !== origin || event.data?.channel !== 'shell-native-v1') return;
     const value = event.data;
     if (value.type === 'reply') { native.onmessage?.({data: value.payload}); return; }
-    if (value.type === 'disconnected') { connected = false; return; }
+    if (value.type === 'disconnected') {
+      connected = false;
+      native.ondisconnect?.(Error('本机通道已断开，请重新打开页面'));
+      return;
+    }
     if (value.type !== 'control' || typeof value.id !== 'string') return;
     let result = null;
     // Fixed operations only: the native UI never exposes a page-code execution API.

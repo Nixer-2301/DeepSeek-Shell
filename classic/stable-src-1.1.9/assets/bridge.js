@@ -44,21 +44,35 @@
     if(p.callback){p.callback(value);if(['end','error','cancel'].includes(value.type))pending.delete(value.id);}
     else{pending.delete(value.id);clearTimeout(p.timer);value.type==='error'?p.reject(Error(value.message)):p.resolve(value);}
   };
+  if('ondisconnect' in ShellNative)ShellNative.ondisconnect=error=>{
+    const requests=[...pending];
+    pending.clear();
+    for(const [id,request] of requests){
+      clearTimeout(request.timer);
+      if(request.callback){
+        try{request.callback({id,type:'error',message:error.message});}
+        catch(callbackError){window.reportError?.(callbackError);}
+      }else request.reject(error);
+    }
+  };
   // A WebView reload can replace the native reply port during startup. Only
   // this read-only operation may race one replacement read; never retry writes.
   function loadConfig(){return new Promise((resolve,reject)=>{
     let settled=false,failures=0;
     const success=value=>{if(settled)return;settled=true;clearTimeout(retry);resolve(value);};
-    const failure=error=>{if(++failures===2&&!settled){settled=true;reject(error);}};
+    const failure=error=>{
+      if(settled||(++failures<2&&ShellNative.connected!==false))return;
+      settled=true;clearTimeout(retry);reject(error);
+    };
     const retry=setTimeout(()=>send('load',{}).then(success,failure),4000);
     send('load',{}).then(success,failure);
   });}
-  window.ShellHost={notice:(text,kind='info')=>{const safe=safeNotice(text);if(!safe)return;ShellNative.postMessage(JSON.stringify({id:'notice-'+documentNonce+'-'+(++sequence),action:'status-brief',text:safe,kind:['info','success','warning'].includes(kind)?kind:'info'}));},load:loadConfig,authorize:()=>send('authorize',{}),importAttachment:async (file,approval)=>{
+  window.ShellHost={notice:(text,kind='info')=>{const safe=safeNotice(text);if(!safe)return;if(ShellNative.connected===false)return false;ShellNative.postMessage(JSON.stringify({id:'notice-'+documentNonce+'-'+(++sequence),action:'status-brief',text:safe,kind:['info','success','warning'].includes(kind)?kind:'info'}));},load:loadConfig,authorize:()=>send('authorize',{}),importAttachment:async (file,approval)=>{
     if(file.size>10*1024*1024||file.size===0)throw Error('单个附件需在 1 字节到 10 MB 之间');
     const bytes=new Uint8Array(await file.arrayBuffer()),parts=[];for(let offset=0;offset<bytes.length;offset+=32768)parts.push(String.fromCharCode(...bytes.subarray(offset,offset+32768)));
     return (await send('attachment-import',{...approval,name:file.name,mime:file.type,base64:btoa(parts.join(''))})).file;
   },attachmentInfo:async (files,approval)=>(await send('attachment-info',{...approval,files})).files,retryAttachment:async file=>(await send('attachment-retry',{file})).file,
-  resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call})),settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
+  resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>{if(ShellNative.connected!==false)ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call}));},settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
   window.ShellHost.memoryEnabled=false;
   window.ShellHost.featureState=async()=>{
