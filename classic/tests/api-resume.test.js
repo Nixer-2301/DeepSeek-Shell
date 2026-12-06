@@ -34,6 +34,9 @@ async function main() {
   assert.match(body, /saved answer/);
   assert.match(body, /event: finish/);
   assert.match(body, /event: close/);
+  const missing = await window.fetch('/api/v0/chat/resume_stream?chat_session_id=' +
+    encodeURIComponent(session.id) + '&response_message_id=missing');
+  await assert.rejects(missing.text(), /从对话列表重新打开这段对话.*核对聊天记录/);
   assert.strictEqual(upstreamCalls, 0, 'resuming saved output must not call the model again');
   console.log('api-resume: saved answer recovered without duplicate upstream request');
 }

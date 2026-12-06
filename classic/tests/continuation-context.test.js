@@ -11,8 +11,8 @@ const rows=[
 assert.deepEqual(P.continuationContext(rows,5),[
   {role:'user',content:'问题'},{role:'assistant',content:'当前分支'},{role:'user',content:'续问'}
 ]);
-assert.throws(()=>P.continuationContext([msg(1,1,'USER',[])],1),/分支/);
-assert.throws(()=>P.continuationContext(rows,6),/分支/);
+assert.throws(()=>P.continuationContext([msg(1,1,'USER',[])],1),/无法确认当前对话记录.*从对话列表重新打开原对话/);
+assert.throws(()=>P.continuationContext(rows,6),/无法确认当前对话记录.*从对话列表重新打开原对话/);
 const source='汉字😀x'.repeat(20000);
 for(const limit of [50000,30000,20000,10000]){
   let rest=source,result='';

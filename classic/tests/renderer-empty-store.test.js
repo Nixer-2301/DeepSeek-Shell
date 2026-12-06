@@ -1,10 +1,10 @@
 const assert=require('assert'),fs=require('fs'),vm=require('vm'),path=require('path');
 const P=require('../stable-src-1.1.9/assets/protocol.js');
-async function run(mode,data,shouldSave,disconnected=false){
+async function run(mode,data,shouldSave,disconnected=false,readFailed=false){
  const writes=[],notices=[];
  const location={origin:mode==='official'?'https://chat.deepseek.com':'https://appassets.androidplatform.net',hostname:mode==='official'?'chat.deepseek.com':'appassets.androidplatform.net'};
- const disconnectMessage='本机通道已断开，请重新打开页面';
- const host={load:async()=>{if(disconnected)throw Error(disconnectMessage);return {data};},save:async d=>{writes.push(d);},notice:m=>disconnected?false:notices.push(m)};
+ const disconnectMessage='聊天页面与 App 的连接已断开。先复制当前内容，再点悬浮球里的「刷新页面」。菜单打不开或刷新无效时，从手机最近任务划掉 DeepSeek Shell，再点图标打开。';
+ const host={load:async()=>{if(disconnected)throw Error(disconnectMessage);if(readFailed)throw Error('fixture read failure');return {data};},save:async d=>{writes.push(d);},notice:m=>disconnected?false:notices.push(m)};
  const window={ShellProtocol:P,ShellHost:host,ShellNative:{connected:!disconnected},fetch:async()=>{throw Error('Network forbidden in fixture');},XMLHttpRequest:class{},addEventListener(){}};
  window.window=window;
  const readyListeners=[],elements=[];
@@ -53,6 +53,7 @@ async function run(mode,data,shouldSave,disconnected=false){
   for(const listener of readyListeners)listener();
   assert(elements.some(el=>el.textContent===disconnectMessage),'early disconnect remains visible after the body is ready');
  }
+ if(readFailed)assert(notices.some(text=>text.includes('原数据未被覆盖')&&text.includes('悬浮球')&&text.includes('刷新页面')));
  if(mode==='api'){
   const response=await window.fetch(location.origin+'/api/v0/client/settings');
   validateApiSettings(await response.json());
@@ -71,6 +72,7 @@ async function main(){
   for(const value of [null,{}, {schema:1}, {schema:1,sessions:{}}, {schema:1,records:{}}])await run(mode,value,true);
   for(const value of [{schema:99},{unknown:'preserve this'},{schema:1,sessions:[]},'bad'])await run(mode,value,false);
   await run(mode,null,false,true);
+  await run(mode,null,false,false,true);
  }
  console.log('API adapter contract: empty stores, unrestricted model quotas and attachment count settings validated');
 }

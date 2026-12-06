@@ -77,7 +77,7 @@ module.exports={inventory,run:async(page,out)=>{
  await header.click();assert.equal(await thinking.getAttribute('data-shell-reasoning-state'),'collapsed');
  await page.locator('[data-shell-beauty-icon="send"]').waitFor();
  assert.equal(await page.locator('[data-shell-reasoning-active]').count(),0);
- assert.equal(await page.getByText('连接提前中断，已收到内容保留',{exact:true}).count(),0);
+ assert.equal(await page.getByText('回复传输中断。先查看对话中已收到的内容，再决定是否重试。',{exact:true}).count(),0);
  assert(await page.getByText('这是本地模拟回答，验证思考收起后正文仍正常显示。',{exact:true}).last().isVisible());
  const completed=page.locator('[data-shell-reasoning-state]').last();
  assert.equal(await completed.getAttribute('data-shell-reasoning-state'),'collapsed');

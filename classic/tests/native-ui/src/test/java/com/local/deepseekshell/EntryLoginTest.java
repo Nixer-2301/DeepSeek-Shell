@@ -1,11 +1,15 @@
 package com.local.deepseekshell;
+import android.app.Activity;
 import android.graphics.*;
 import android.view.*;
 import android.widget.*;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.robolectric.annotation.*;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
+import org.robolectric.shadows.ShadowLooper;
+import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 import static com.local.deepseekshell.MarketLayoutTest.*;
 
@@ -13,6 +17,28 @@ import static com.local.deepseekshell.MarketLayoutTest.*;
 @Config(manifest=Config.NONE,sdk=28,qualifiers="w360dp-h800dp-xhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class EntryLoginTest {
+ public static class ChatHost extends Activity {
+  boolean recreated;
+  @Override public void recreate() { recreated=true; }
+ }
+
+ @Test public void stalledGeckoStartupOffersRetryAndExplainsHowToReopen() {
+  try(var controller=Robolectric.buildActivity(ChatHost.class).setup()) {
+   ChatHost host=controller.get();
+   FrameLayout root=new FrameLayout(host);
+   host.setContentView(root);
+   GeckoStartupStatus view=new GeckoStartupStatus(root);
+   TextView message=(TextView)view.getChildAt(0), retry=(TextView)view.getChildAt(1);
+   assertEquals(View.GONE,retry.getVisibility());
+   ShadowLooper.idleMainLooper(20,TimeUnit.SECONDS);
+   assertEquals(View.VISIBLE,retry.getVisibility());
+   assertEquals("重试打开聊天",retry.getText().toString());
+   assertTrue(message.getText().toString().contains("从手机最近任务划掉 DeepSeek Shell，再点图标打开"));
+   retry.performClick();
+   assertTrue(host.recreated);
+  }
+ }
+
  @Test public void launcherMatchesWhiteQuickMenuAndArrowFollowsTitle() throws Exception {
   PersonaMarketActivity a=attached().get();
   try {

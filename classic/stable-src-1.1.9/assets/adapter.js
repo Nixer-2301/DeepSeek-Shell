@@ -66,6 +66,8 @@
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installSearchGuard,{once:true});
   else installSearchGuard();
+  const saveUnconfirmed='未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。';
+  const saveBlocked='本机暂时无法保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。';
   let store, config, preinjection, writeQueue=Promise.resolve(), persistenceError=false;
   const ready=host.load().then(c=>{
     config=c&&typeof c==='object'?c:{};
@@ -78,9 +80,9 @@
     catch(error) {
       persistenceError=true;
       store=new P.Sessions();
-      host.notice?.('本机会话数据格式异常，原数据已保留；请先导出或重启后恢复','warning');
+      host.notice?.('会话存档格式异常，原数据已保留。请点悬浮球里的「刷新页面」。','warning');
     }
-    try { store.recover(); } catch(error) { persistenceError=true; host.notice?.('会话恢复失败，原数据已保留','warning'); }
+    try { store.recover(); } catch(error) { persistenceError=true; host.notice?.('会话恢复失败，原数据已保留。请点悬浮球里的「刷新页面」。','warning'); }
     store.data.preinjections||={};store.data.contextCompactions||={};store.data.memoryRevisions||={};store.data.withdrawnRevisionsSent||={};
     preinjection=new P.Preinjection(store.data.preinjections,save,host.usage?event=>host.usage(event):null);
   }).catch(error=>{
@@ -90,12 +92,15 @@
     persistenceError=true;config={};store=new P.Sessions();store.data.withdrawnRevisionsSent||={};
     preinjection=new P.Preinjection(store.data.preinjections,save,null);
     if(window.ShellNative?.connected===false)note(error.message);
-    else host.notice?.('本机数据暂时无法读取，原数据未被覆盖；请重启应用后重试','warning');
+    else host.notice?.('暂时读不到本机聊天，原数据未被覆盖。请点悬浮球里的「刷新页面」。','warning');
   });
   const save=()=>{
     if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));
     const snapshot=P.copy(store.data);
-    const write=writeQueue.then(()=>host.save(snapshot));
+    const write=writeQueue.then(()=>host.save(snapshot)).catch(error=>{
+      if(window.ShellNative?.connected===false)throw error;
+      throw Error(saveUnconfirmed,{cause:error});
+    });
     writeQueue=write.catch(()=>{persistenceError=true;});
     return write;
   };
@@ -116,7 +121,7 @@
     clearTimeout(noticeTimer);if(host.notice&&host.notice(text,temporary?'info':kind)!==false){n?.remove?.();return;}
     if(!document.body){document.addEventListener('DOMContentLoaded',()=>note(text,temporary,kind),{once:true});return;}
     if(!n){n=document.createElement('div');n.id='shell-notice';n.setAttribute('role','status');n.style.cssText='position:fixed;top:52px;left:16px;right:16px;z-index:2147483647;background:#fff4df;color:#532d00;padding:12px;border-radius:12px;font:14px sans-serif;white-space:pre-wrap';document.body.append(n);}
-    n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?1500:2500);
+    n.hidden=false;n.textContent=text;noticeTimer=setTimeout(()=>{n.hidden=true;},temporary?1500:window.ShellNative?.connected===false?10000:2500);
   }
   let contextNoticeTimer;
   function contextNote(text,temporary=false,kind='info'){
@@ -307,7 +312,7 @@
       if(!host.attachmentInfo)throw Error('附件状态通道不可用');return json((await host.attachmentInfo([data.file_id]))[0]);
     }
     const session=()=>store.get(data.chat_session_id||url.searchParams.get('chat_session_id'),config.connection);
-    if(path==='/api/v0/chat_session/create') {if(persistenceError)throw Error('本机保存失败，请先重启检查');const s=store.create(config.connection,config.prompt);window.ShellToolsAgent?.setView(s.id,[],config.connection+'|'+s.id);await save();return json({chat_session:store.metadata(s),ttl_seconds:3600});}
+    if(path==='/api/v0/chat_session/create') {if(persistenceError)throw Error(saveBlocked);const s=store.create(config.connection,config.prompt);window.ShellToolsAgent?.setView(s.id,[],config.connection+'|'+s.id);await save();return json({chat_session:store.metadata(s),ttl_seconds:3600});}
     const metadata=s=>{const meta=store.metadata(s),record=store.data.preinjections[s.id];if(record){meta.title=P.initializationTitle(record);const shown=P.projectInitialization(s.messages,record);if(!shown.some(m=>m.message_id===meta.current_message_id))meta.current_message_id=shown.at(-1)?.message_id??null;}return meta;};
     if(path==='/api/v0/chat_session/fetch_page')return json({has_more:false,chat_sessions:store.list(config.connection).filter(s=>s.messages.length).map(metadata)});
     if(path==='/api/v0/chat/history_messages'){
@@ -341,7 +346,7 @@
     }
     if(path==='/api/v0/chat_session/update' || path==='/api/v0/chat_session/update_title') {const s=session();if(typeof data.title==='string'){s.title=data.title.slice(0,200);if(store.data.preinjections[s.id])store.data.preinjections[s.id].userTitle=s.title;}if(typeof data.pinned==='boolean')s.pinned=data.pinned;s.updated_at=Date.now()/1000;await save();return json({chat_session:metadata(s),title:s.title,chat_session_updated_at:s.updated_at});}
     if(path==='/api/v0/chat_session/delete'||path==='/api/v0/chat_session/delete_all'){
-      if(persistenceError)throw Error('本机保存失败，请先重启检查');
+      if(persistenceError)throw Error(saveBlocked);
       const ids=path.endsWith('/delete_all')?store.list(config.connection).map(s=>s.id):
         data.chat_session_ids??[data.chat_session_id||url.searchParams.get('chat_session_id')];
       if(!Array.isArray(ids)||!ids.length&&!path.endsWith('/delete_all')||ids.some(id=>typeof id!=='string'||!id.trim()))throw Error('请选择要删除的对话');
@@ -360,7 +365,7 @@
     if(path==='/api/v0/chat/resume_stream'){
       const s=session(),requested=data.response_message_id??data.message_id??url.searchParams.get('response_message_id')??url.searchParams.get('message_id')??s.current_message_id;
       const answer=s.messages.find(message=>message.role==='ASSISTANT'&&String(message.message_id)===String(requested));
-      if(!answer)throw Error('无法恢复此回复，请刷新会话历史；未重复发送请求');
+      if(!answer)throw Error('无法恢复此回复。请从对话列表重新打开这段对话，先核对聊天记录再决定是否重试。');
       emit(P.frame('ready',{request_message_id:answer.parent_id,response_message_id:answer.message_id,model_type:'default'}));
       const projected=P.copy(answer);
       for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
@@ -391,7 +396,7 @@
       try {
       const operation=path.split('/').at(-1);
       flow('api_preparation_start',{requestPath:operation});
-      if(persistenceError)throw Error('本机保存失败，未发送消息');
+      if(persistenceError)throw Error('本条消息未发送。'+saveBlocked);
       Object.assign(config,await host.featureState?.());
       const memoryEnabled=config.memoryEnabled===true;
       const turnPlan=await window.__shellOneShotPrompt?.state(config);
@@ -600,8 +605,7 @@
         const maintenance=memoryEnabled&&store.data.memoryMaintenance?.[run.session.id];
         if(maintenance&&window.ShellToolsAgent){window.ShellToolsAgent.maintenance(run.session.id,run.answer,maintenance);delete store.data.memoryMaintenance[run.session.id];}
         try{if(legacyPending&&kind==='end')await preinjection.complete(seedKey);if(withdrawnSignatureSent&&kind==='end')store.data.withdrawnRevisionsSent[seedKey]=withdrawnSignatureSent;await save();}catch(saveError){
-          const reason=window.ShellNative?.connected===false?(error||saveError).message:'本机保存失败';
-          error=Error(reason+'；当前内容仍在界面中，请勿清除数据');
+          error=window.ShellNative?.connected===false?(error||saveError):Error(saveUnconfirmed);
         }
         if(!error&&kind==='end'&&decoder.usage)note(usageText(decoder.usage),false,'success');
         if(!error&&kind==='end'&&P.messageText(run.answer).trim())try{await window.__shellOneShotPrompt?.complete(promptTurn,config);}catch{note('一次性提示词状态保存失败，预约已保留');}

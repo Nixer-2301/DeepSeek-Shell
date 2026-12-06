@@ -35,6 +35,21 @@ assert.deepEqual(startupFixture('https://chat.deepseek.com/sign_in',null),[]);
 assert.deepEqual(startupFixture('https://chat.deepseek.com/a/chat/s/existing',null),[]);
 assert.deepEqual(startupFixture('https://appassets.androidplatform.net/',null),[]);
 
+async function bridgeTimeout(){
+ const requests=[],timers=new Map();let sequence=0;
+ const native={connected:true,postMessage:json=>requests.push(JSON.parse(json))};
+ const window={ShellNative:native};
+ vm.runInNewContext(source,{window,ShellNative:native,crypto:require('node:crypto').webcrypto,Uint8Array,
+  setTimeout:(f,ms)=>{timers.set(++sequence,{f,ms});return sequence;},clearTimeout:id=>timers.delete(id)});
+ const host=window.ShellHost,save=host.save({}),authorize=host.authorize();
+ const saved=assert.rejects(save,{message:'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。'});
+ const authorized=assert.rejects(authorize,{message:'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。'});
+ for(const [id,timer] of timers){assert.equal(timer.ms,15000);timers.delete(id);timer.f();}
+ await Promise.all([saved,authorized]);
+ assert.equal(native.connected,true);
+ assert.deepEqual(requests.map(r=>r.action),['save','authorize'],'an unconfirmed result must not replay the operation');
+}
+
 async function geckoDisconnect(){
  const origin='http://127.0.0.1:1234',listeners=[],requests=[],timers=new Map();
  let sequence=0,disconnect;
@@ -54,7 +69,7 @@ async function geckoDisconnect(){
  for(const [action,promise] of [['load',host.load()],['save',host.save({})],['search',host.webSearch('fixture')]]){
   promise.catch(error=>{failures[action]=error.message;});
  }
- host.stream('fixture',[],event=>{stream.push(event.type);if(event.type==='error')host.cancel('fixture');});
+ host.stream('fixture',[],event=>{stream.push(event.message||event.type);if(event.type==='error')host.cancel('fixture');});
  const flush=()=>new Promise(resolve=>setImmediate(resolve));
  const reply=(id,type)=>window.postMessage({channel:'shell-native-v1',type:'reply',payload:JSON.stringify({id,type})},origin);
  await flush();
@@ -63,9 +78,9 @@ async function geckoDisconnect(){
  await flush();
  disconnect();
  await flush();
- const message='本机通道已断开，请重新打开页面';
+ const message='聊天页面与 App 的连接已断开。先复制当前内容，再点悬浮球里的「刷新页面」。菜单打不开或刷新无效时，从手机最近任务划掉 DeepSeek Shell，再点图标打开。';
  assert.deepEqual(failures,{load:message,save:message,search:message});
- assert.deepEqual(stream,['data','error']);
+ assert.deepEqual(stream,['data',message]);
  assert.equal(timers.size,0,'disconnect clears request and load retry timers');
  reply(requests[1].id,'end');
  reply(requests[3].id,'end');
@@ -73,10 +88,10 @@ async function geckoDisconnect(){
  await assert.rejects(host.authorize(),{message});
  await assert.rejects(host.load(),{message});
  assert.equal(host.notice('fixture','warning'),false);
- assert.deepEqual(stream,['data','error'],'late replies cannot settle old requests again');
+ assert.deepEqual(stream,['data',message],'late replies cannot settle old requests again');
  assert.deepEqual(failures,{load:message,save:message,search:message});
  assert.equal(timers.size,0);
  assert.equal(requests.length,4,'disconnect does not resend requests');
 }
 
-fixture(false).then(()=>fixture(true)).then(geckoDisconnect).then(()=>console.log('bridge load: login routing, lost-first-reply recovery and Gecko disconnect passed')).catch(e=>{console.error(e);process.exitCode=1;});
+fixture(false).then(()=>fixture(true)).then(bridgeTimeout).then(geckoDisconnect).then(()=>console.log('bridge load: login routing, lost-first-reply recovery, timeout guidance and Gecko disconnect passed')).catch(e=>{console.error(e);process.exitCode=1;});

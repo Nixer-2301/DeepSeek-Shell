@@ -12,7 +12,7 @@
   const KEEPALIVE=': shell-keepalive\n\n',KEEPALIVE_MS=10000;
   // Observe the original runtime; never replace its auth or PoW modules.
   (window.rspackChunk_deepseek_chat ||= []).push([['shell-preinjection-runtime'],{},runtime=>{officialRuntime=runtime;}]);
-  const ready=host.load().then(c=>{config=c&&typeof c==='object'?c:{};if(config.serverPromptsOnly||config.managedPromptsOnly){config.prompt='';config.promptDelivery='file-first';}if(!P.emptyLocalData(config.data)){if(config.data.schema!==1||!config.data.records||typeof config.data.records!=='object'||Array.isArray(config.data.records))throw Error('保留数据格式不兼容');archive=config.data;archive.prompts ||= {};}archive.preinjections||={};archive.memoryRevisions||={};archive.withdrawnRevisionsSent||={};preinjection=new P.Preinjection(archive.preinjections,persist,host.usage?event=>host.usage(event):null);return config;}).catch(error=>{persistenceError=true;config={};archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}};preinjection=new P.Preinjection(archive.preinjections,persist,null);if(window.ShellNative?.connected===false)notify(error.message);else host.notice?.('本机保留数据暂时无法读取，原数据未被覆盖；请重启应用后重试','warning');return config;});
+  const ready=host.load().then(c=>{config=c&&typeof c==='object'?c:{};if(config.serverPromptsOnly||config.managedPromptsOnly){config.prompt='';config.promptDelivery='file-first';}if(!P.emptyLocalData(config.data)){if(config.data.schema!==1||!config.data.records||typeof config.data.records!=='object'||Array.isArray(config.data.records))throw Error('保留数据格式不兼容');archive=config.data;archive.prompts ||= {};}archive.preinjections||={};archive.memoryRevisions||={};archive.withdrawnRevisionsSent||={};preinjection=new P.Preinjection(archive.preinjections,persist,host.usage?event=>host.usage(event):null);return config;}).catch(error=>{persistenceError=true;config={};archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}};preinjection=new P.Preinjection(archive.preinjections,persist,null);if(window.ShellNative?.connected===false)notify(error.message);else host.notice?.('暂时读不到本机保留的聊天，原数据未被覆盖。请点悬浮球里的「刷新页面」。','warning');return config;});
   window.__shellOfficialScope=()=>scope||'';
   const officialTransports=new Set();
   function enterOfficialTransport(){
@@ -20,9 +20,10 @@
     return ()=>officialTransports.delete(id);
   }
   window.__shellOfficialBusy=()=>running.size>0||toolRuns.size>0||localBranchBusy||officialTransports.size>0||takeoverRuns.size>0||!!quotaProbe;
+  const refreshPage='先复制草稿，再点悬浮球里的「刷新页面」。';
   let noticeTimer;
-  function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice&&host.notice(text,temporary?'info':kind)!==false){el?.remove?.();return;}if(!document.body){document.addEventListener('DOMContentLoaded',()=>notify(text,temporary,kind),{once:true});return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:2500);}
-  function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(()=>notify('本机保存失败，请勿清除数据'));return pending;}
+  function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice&&host.notice(text,temporary?'info':kind)!==false){el?.remove?.();return;}if(!document.body){document.addEventListener('DOMContentLoaded',()=>notify(text,temporary,kind),{once:true});return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:window.ShellNative?.connected===false?10000:2500);}
+  function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(error=>notify(window.ShellNative?.connected===false?error.message:'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。'));return pending;}
   function save(){if(saveTimer)return;saveTimer=setTimeout(()=>{saveTimer=null;persist().catch(()=>{});},150);}
   const usagePending=new Set();
   function reportRetention(key){const record=archive.records[key];if(!host.usage||!record?.usageEventId||record.usageQueued||usagePending.has(record.usageEventId))return;const id=record.usageEventId;usagePending.add(id);Promise.resolve().then(()=>host.usage({event_id:id,kind:'retention_success'})).then(()=>{if(archive.records[key]?.usageEventId===id){archive.records[key].usageQueued=true;save();}}).catch(()=>{}).finally(()=>usagePending.delete(id));}
@@ -43,17 +44,17 @@
     await ready;check(signal);const authorization=new Headers(headers||{}).get('authorization');
     if(scope&&(!authorization||authorization===identityHeader)){
       const account=scope;await bounded(loadContinuations(account),signal);
-      if(scope!==account)throw Error('账号状态已变化，请刷新');
+      if(scope!==account)throw Error('账号状态已变化。'+refreshPage+'刷新后请确认当前账号。');
       return account;
     }
-    if(!authorization)throw Error('账号尚未就绪，请刷新');
+    if(!authorization)throw Error('官网账号尚未就绪。'+refreshPage+'刷新后请确认已登录。');
     if(identityPending?.authorization===authorization)return bounded(identityPending.promise,signal,20000);
     const epoch=++identityEpoch;setScope(null);
     const promise=(async()=>{const data=await business('/api/v0/users/current',privateHeaders(headers),undefined,undefined,'GET');
       const id=String(data?.user?.id||data?.id||'');
-      if(epoch!==identityEpoch||!id)throw Error('账号状态已变化，请刷新');
+      if(epoch!==identityEpoch||!id)throw Error('账号状态已变化。'+refreshPage+'刷新后请确认当前账号。');
       identityHeader=authorization;setScope(id);await loadContinuations(id);
-      if(scope!==id)throw Error('账号状态已变化，请刷新');
+      if(scope!==id)throw Error('账号状态已变化。'+refreshPage+'刷新后请确认当前账号。');
       return id;
     })();identityPending={authorization,promise};
     try{return await bounded(promise,signal,20000);}finally{if(identityPending?.promise===promise)identityPending=null;}
@@ -170,7 +171,7 @@
   }
   async function readHistory(sessionId,headers,signal){
     const data=await bounded(business('/api/v0/chat/history_messages?chat_session_id='+encodeURIComponent(sessionId),privateHeaders(headers),signal,undefined,'GET'),signal,20000);
-    if(data?.chat_session?.id!==sessionId||!Array.isArray(data.chat_messages))throw Error('会话记录未确认，请刷新后重试');return data;
+    if(data?.chat_session?.id!==sessionId||!Array.isArray(data.chat_messages))throw Error('无法确认会话记录。先复制草稿，再从对话列表重新打开原对话并核对记录。');return data;
   }
   window.__shellSkillSending=(key,id)=>skillDispatch?.record.key===key&&skillDispatch.item.id===id?'发送中…':'';
   window.__shellSendSkillAttachment=async(key,id)=>{
@@ -189,9 +190,9 @@
     const visible=el=>!!el?.isConnected&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0;
     const setText=text=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,text);editor.dispatchEvent(new Event('input',{bubbles:true}));};
     try{
-      current();if(!resumeHeaders||resumeHeaders.scope!==scope)throw Error('请先刷新页面，再发送 Skill');
+      current();if(!resumeHeaders||resumeHeaders.scope!==scope)throw Error('官网会话尚未就绪。'+refreshPage+'刷新后再发送 Skill。');
       editor=[...document.querySelectorAll('textarea')].reverse().find(el=>visible(el)&&!el.disabled&&!el.closest('[role="dialog"]'));
-      if(!editor)throw Error('未找到官网输入框，请刷新后重试');
+      if(!editor)throw Error('未找到官网输入框。'+refreshPage);
       if(editor.value!=='')throw Error('请先发送或清空输入框中的草稿，再发送 Skill');
       const headers=new Headers(resumeHeaders.headers),catalog=JSON.parse(await window.ShellSkills.list()||'[]');current();
       if(!catalog.some(skill=>skill.id===id))throw Error('该 Skill 已删除，请选择其他 Skill');
@@ -264,7 +265,7 @@
       if(receipt.seed?.complete)return {parent:receipt.seed.parent,requestId:receipt.seed.requestId};
       if(attempt<3)await bounded(new Promise(resolve=>setTimeout(resolve,300)),signal,600);
     }
-    throw Error('初始化仍未完成，请刷新后继续；不会重复发送');
+    throw Error('还无法确认对话是否已准备好。'+refreshPage+'刷新后先核对记录，再决定是否继续发送。');
   }
   function stop(body){try{const data=JSON.parse(body),key=scope+'|'+data.chat_session_id;for(const value of running.values())if(value.session===data.chat_session_id)value.controller.abort();toolControllers.get(key)?.abort();const takeover=takeoverRuns.get(key);takeover?.abort();return !!takeover;}catch{return false;}}
   async function attachChangedCommands(data,binding,transport){
@@ -346,7 +347,7 @@
     if(home?.account===scope&&home.id===session&&data.parent_message_id==null&&url.pathname.endsWith('/completion')){
       await (home.binding||=bindHomeTakeover(home));
       check(transport.signal);
-      if(scope!==home.account)throw Error('账号状态已变化，请刷新');
+      if(scope!==home.account)throw Error('账号状态已变化。'+refreshPage+'刷新后请确认当前账号。');
     }
     let branch=takeoverBranch(session);
     if(scope&&!branch&&c.newChatTakeover===true&&emptyQuotaSessions.has(key)&&data.parent_message_id==null&&url.pathname.endsWith('/completion')){
@@ -403,7 +404,7 @@
       for(const record of Object.values(archive.toolTraces||{}))if(record.account===scope&&record.session===data.chat_session_id&&record.messageId===data.parent_message_id&&record.head){data.parent_message_id=record.head;binding.body=JSON.stringify(data);break;}
       binding.toolHeaders=privateHeaders(transport.headers);binding.toolPayload=P.copy(data);binding.toolOrigin={content:typeof data.prompt==='string'?data.prompt:null,attachment_ids:[...(data.ref_file_ids||[])]};binding.toolSignal=transport.signal;refreshToolView(data.chat_session_id);
     }
-    if((c.serverPromptsOnly||c.managedPromptsOnly)&&!scope)throw Error('账号尚未就绪，请刷新后重试');
+    if((c.serverPromptsOnly||c.managedPromptsOnly)&&!scope)throw Error('官网账号尚未就绪。'+refreshPage+'刷新后请确认已登录。');
     if((c.serverPromptsOnly||c.managedPromptsOnly)&&scope){const key=scope+'|'+data.chat_session_id,record=archive.preinjections[key];if(archive.prompts[key]||record?.template&&!P.seedAllowed(record,{serverOnly:c.serverPromptsOnly,allowLocalPresets:c.allowLocalPresets}))throw Error('旧模板会话仅供查看，请新建会话');}
     if((turnPlan?.baseEveryMessage??c.promptEveryMessage)&&data.parent_message_id!==null&&promptEnabled&&url.pathname==='/api/v0/chat/completion'&&typeof data.prompt==='string'){
       const resolved=host.resolvePrompt?await host.resolvePrompt():{content:c.prompt||''};
@@ -678,7 +679,7 @@
         const record=sessionRecord(url.searchParams.get('chat_session_id'));if(record&&typeof business.title==='string')business.title=P.initializationTitle(record);
         return JSON.stringify(obj);
       }
-    }catch{if(projectedPath(url))return JSON.stringify({code:0,data:{biz_code:500,biz_msg:'会话展示暂不可用，请刷新',biz_data:null}});}
+    }catch{if(projectedPath(url))return JSON.stringify({code:0,data:{biz_code:500,biz_msg:'暂时无法显示对话。'+refreshPage,biz_data:null}});}
     return text;
   }
   function rememberRename(url,body){if(!scope||!['/api/v0/chat_session/update','/api/v0/chat_session/update_title'].includes(url?.pathname))return;try{const data=JSON.parse(body),record=sessionRecord(data.chat_session_id);if(record&&typeof data.title==='string'){record.userTitle=data.title.slice(0,200);save();}}catch{}}
@@ -1268,7 +1269,7 @@
     const visited=new Set(),context=[];
     while(parent!=null){
       const row=index.get(parent);
-      if(!row||visited.has(parent))throw Error('无法确认当前会话上下文，请刷新后重试');
+      if(!row||visited.has(parent))throw Error('无法确认当前对话记录。先复制草稿，再从对话列表重新打开原对话。');
       visited.add(parent);parent=row.parent_id;
       if(row.role!=='USER'&&row.role!=='ASSISTANT')continue;
       if(row.role==='ASSISTANT'&&(row.fragments||[]).some(f=>f.type==='TEMPLATE_RESPONSE'))continue;
@@ -1459,7 +1460,7 @@
     let session=entry.id||branch.returnSession;
     const auth=resumeHeaders;
     const text=returnText(branch);
-    if(text.length>(branch.offset||0)&&auth?.scope!==entry.account)throw Error('官网会话尚未就绪，请刷新后重试');
+    if(text.length>(branch.offset||0)&&auth?.scope!==entry.account)throw Error('官网会话尚未就绪。'+refreshPage);
     const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),240000);
     localBranchBusy=true;quotaProbe=controller;
     const guard=()=>{check(controller.signal);if(scope!==entry.account||quotaPage()!==entry.id)throw Error('账号或会话已切换');};
@@ -1547,12 +1548,12 @@
   // forwarded.  Prepare the seed once, send the returned original request
   // through the native transport, then verify history before clearing state.
   async function resumePending(id,record){
-    if(!resumeHeaders||resumeHeaders.scope!==scope)throw Error('请先刷新页面再继续');
+    if(!resumeHeaders||resumeHeaders.scope!==scope)throw Error(refreshPage+'刷新后先核对记录，再决定是否继续发送。');
     const key=scope+'|'+id, headers=new Headers(resumeHeaders.headers);headers.set('content-type','application/json');
     const controller=new AbortController(), original=P.copy(record.original);
     try{
       const binding=await prepare(new URL('/api/v0/chat/completion',location.origin),JSON.stringify(original),{headers,signal:controller.signal});
-      if(binding.replay)throw Error('预注入已完成，请刷新会话');
+      if(binding.replay)throw Error('对话已完成初始化。'+refreshPage+'刷新后先核对聊天记录。');
       const response=await nativeFetch(location.origin+'/api/v0/chat/completion',{method:'POST',headers:binding.headers||headers,body:binding.body,credentials:'same-origin',redirect:'error',signal:controller.signal});
       if(!response.ok||!response.body)throw Error('继续发送请求未成功');
       const reader=response.body.getReader();while(!(await reader.read()).done){}
@@ -1573,7 +1574,7 @@
     if(empty){const root=document.getElementById('root');if(root?.style&&root.dataset){root.dataset.shellPending=root.style.display||'default';root.style.display='none';}panel.style.cssText='position:fixed;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;background:var(--dsw-alias-bg-base,#fff);color:#315fef;z-index:2147483646;font:15px sans-serif';}
     const button=document.createElement('button');button.type='button';button.textContent='继续发送';button.style.cssText='margin-left:12px;min-height:44px;border:0;border-radius:8px;background:#fff;color:#315fef;padding:0 14px';
     button.onclick=async()=>{
-      if(!resumeHeaders||resumeHeaders.scope!==scope){notify('请先刷新页面再继续');return;}button.disabled=true;
+      if(!resumeHeaders||resumeHeaders.scope!==scope){notify(refreshPage+'刷新后先核对记录，再决定是否继续发送。');return;}button.disabled=true;
       const retryKey=scope+'|'+id;window.__shellPendingExplicitRetry=retryKey;
       try{await resumePending(id,record);if(window.__shellPendingExplicitRetry===retryKey)delete window.__shellPendingExplicitRetry;location.href=location.origin+'/a/chat/s/'+encodeURIComponent(id);}
       catch(error){if(window.__shellPendingExplicitRetry===retryKey)delete window.__shellPendingExplicitRetry;button.disabled=false;notify(error?.message||'继续发送失败');}

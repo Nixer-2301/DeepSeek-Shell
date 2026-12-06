@@ -45,7 +45,7 @@ assert(asset('fonts/OFL.txt').includes('SIL OPEN FONT LICENSE'));
 const channel=asset('gecko-extension/feature-bootstrap.js');
 assert(channel.includes('value.code.length > 1048576'));assert(channel.includes('shell_bootstrap'));
 assert(channel.includes("value.origin !== 'https://chat.deepseek.com'"));
-assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4030','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
+assert.equal(JSON.parse(asset('gecko-extension/manifest.json')).version,'110.53603.32234.4031','ensureBuiltIn must refresh changed extension assets after in-place upgrade');
 const scripts=['gecko-extension/page.js','bridge.js','protocol.js','skill-runtime.js','adapter.js','oneshot-prompt.js','readaloud.js','appearance.js','beauty-bootstrap.js'];
 const fontLimit=Number(native.match(/output\.size\(\)\+count>(\d+)\)throw/)?.[1]);
 assert(fontLimit>0,'the optional font must have a bounded native read');

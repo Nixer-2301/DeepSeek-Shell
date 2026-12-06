@@ -17,10 +17,10 @@ public final class GeckoStartupStatus extends LinearLayout {
         setGravity(Gravity.CENTER);
         int pad = MarketUi.dp(getContext(), 24);
         setPadding(pad, pad, pad, pad);
-        TextView status = MarketUi.text(getContext(), "正在启动 Gecko 内核…", 15, MarketUi.TEXT);
+        TextView status = MarketUi.text(getContext(), "正在打开聊天…", 15, MarketUi.TEXT);
         status.setGravity(Gravity.CENTER);
         addView(status);
-        TextView retry = MarketUi.action(getContext(), "重新打开", false);
+        TextView retry = MarketUi.action(getContext(), "重试打开聊天", false);
         LayoutParams row = new LayoutParams(-2, -2);
         row.topMargin = MarketUi.dp(getContext(), 12);
         addView(retry, row);
@@ -29,7 +29,7 @@ public final class GeckoStartupStatus extends LinearLayout {
             if (getContext() instanceof Activity) ((Activity) getContext()).recreate();
         });
         timeout = () -> {
-            status.setText("Gecko 暂未显示页面。可重试，或在「API 与内核」切换浏览内核。");
+            status.setText("聊天页面还没打开。请点「重试打开聊天」。如果仍打不开，从手机最近任务划掉 DeepSeek Shell，再点图标打开。");
             retry.setVisibility(VISIBLE);
         };
         parent.addView(this, new FrameLayout.LayoutParams(-1, -1));

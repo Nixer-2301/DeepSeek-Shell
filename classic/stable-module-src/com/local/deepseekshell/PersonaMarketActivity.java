@@ -445,15 +445,30 @@ public final class PersonaMarketActivity extends Activity {
         error -> {
           if (ticket != generation || local) return;
           busy = false;
-          if (error instanceof MarketApi.Failure && ((MarketApi.Failure) error).status == 429)
-            refreshGate.rateLimited(SystemClock.elapsedRealtime(), ((MarketApi.Failure) error).retryAfter);
+          MarketApi.Failure failure = error instanceof MarketApi.Failure ? (MarketApi.Failure) error : null;
+          String retry = reset ? "重新加载" : "重试下一页";
+          String action = "点「" + retry + "」。";
+          if (failure != null && failure.status == 429) {
+            long now = SystemClock.elapsedRealtime();
+            refreshGate.rateLimited(now, failure.retryAfter);
+            long seconds = (refreshGate.remaining(now) + 999) / 1000;
+            status.setText("人设请求太频繁。请等待 " + seconds + " 秒后" + action);
+          } else if (error instanceof java.net.SocketTimeoutException) {
+            status.setText("人设加载超时。请检查网络后" + action);
+          } else if (error instanceof java.io.IOException) {
+            status.setText("连接人设市场失败。请检查网络后" + action);
+          } else if (failure != null && failure.status >= 500) {
+            status.setText("人设市场暂时不可用。请稍后" + action);
+          } else {
+            status.setText(message(error));
+          }
+          if (!items.isEmpty()) status.append("仍显示上一次加载的结果。");
           updateRefresh();
-          status.setText(message(error));
           more.setVisibility(View.VISIBLE);
           more.setEnabled(true);
-          more.setText(reset ? "重新加载" : "重试下一页");
+          more.setText(retry);
           more.setOnClickListener(v -> { if (reset) refreshMarket(); else load(false); });
-          if (items.isEmpty()) empty("暂时无法加载", "已下载的人设仍然可用，网络恢复后可以重试。");
+          if (items.isEmpty()) empty("暂时无法加载人设", "已下载的人设仍然可用。");
         });
   }
 

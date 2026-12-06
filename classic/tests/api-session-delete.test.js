@@ -28,10 +28,10 @@ async function main(){
  await request(live,'delete_all',{});assert.deepEqual(Object.keys(live.saved.sessions),[]);
  await request(live,'delete_all',{});
  const failed=environment();await failed.send('preserve fixture on disk failure');failed.host.save=async()=>{throw Error('fixture disk failure');};
- await assert.rejects(request(failed,'delete',{chat_session_ids:[failed.s.id]}),/fixture disk failure/);
+ await assert.rejects(request(failed,'delete',{chat_session_ids:[failed.s.id]}),/未确认聊天是否已保存.*悬浮球.*核对聊天记录/);
  const recovered=await(await request(failed,'get?chat_session_id='+failed.s.id,undefined,'GET')).json();
  assert.equal(recovered.data.biz_data.chat_session.id,failed.s.id);
- await assert.rejects(request(failed,'delete',{chat_session_ids:[failed.s.id]}),/本机保存失败/);
+ await assert.rejects(request(failed,'delete',{chat_session_ids:[failed.s.id]}),/本机暂时无法保存.*悬浮球.*核对聊天记录/);
  console.log('API deletion: renderer array, batch, legacy/query, invalid/foreign atomicity, active-run guards and delete-all passed');
 }
 main().catch(error=>{console.error(error);process.exitCode=1;});

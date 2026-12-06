@@ -9,6 +9,7 @@ function stream(decoder, chunks) {
 
 function testApiFormats() {
   let snapshots = 0;
+  assert.throws(()=>new P.ApiDecoder(()=>{}).end(),/回复传输中断.*先查看.*决定是否重试/);
   const chat = stream(new P.ApiDecoder(() => snapshots++), [
     'data: {"choices":[{"delta":{"content":"hel"}}]}\n\n',
     'data: {"choices":[{"delta":{"content":"lo","reasoning_content":"r"},"finish_reason":"stop"}]}\n\n',

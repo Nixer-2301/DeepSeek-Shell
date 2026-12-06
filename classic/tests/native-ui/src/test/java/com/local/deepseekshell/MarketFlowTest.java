@@ -219,11 +219,13 @@ public class MarketFlowTest {
                 fixture.listError=503;
                 call(activity,"refreshMarket",new Class<?>[]{}); waitFor(()->!busy(activity));
                 assertEquals(3,fixture.lists.get()); assertNotNull("failure keeps old list",text((View)get(activity,"browse"),"Fixture 2"));
+                assertEquals("人设市场暂时不可用。请稍后点「重新加载」。仍显示上一次加载的结果。",((TextView)get(activity,"status")).getText().toString());
                 ShadowSystemClock.advanceBy(Duration.ofSeconds(5));
                 fixture.listError=429;
                 call(activity,"refreshMarket",new Class<?>[]{}); waitFor(()->!busy(activity));
                 MarketRefreshGate gate=(MarketRefreshGate)get(activity,"refreshGate");
                 assertTrue(gate.remaining(SystemClock.elapsedRealtime())>=14000);
+                assertEquals("人设请求太频繁。请等待 15 秒后点「重新加载」。仍显示上一次加载的结果。",((TextView)get(activity,"status")).getText().toString());
                 for(int i=0;i<20;i++) call(activity,"refreshMarket",new Class<?>[]{});
                 assertEquals("Retry-After prevents request flood",4,fixture.lists.get());
                 call(activity,"switchTab",new Class<?>[]{boolean.class},true);

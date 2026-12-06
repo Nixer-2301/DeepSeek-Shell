@@ -3,9 +3,10 @@
   'use strict';
   if (window !== window.top || window.ShellNative) return;
   const origin = location.origin, send = window.postMessage.bind(window);
+  const disconnectedMessage = '聊天页面与 App 的连接已断开。先复制当前内容，再点悬浮球里的「刷新页面」。菜单打不开或刷新无效时，从手机最近任务划掉 DeepSeek Shell，再点图标打开。';
   let connected = true;
   const native = {onmessage: null, ondisconnect: null, get connected() { return connected; }, postMessage(payload) {
-    if (!connected) throw Error('本机通道已断开，请重新打开页面');
+    if (!connected) throw Error(disconnectedMessage);
     if (typeof payload !== 'string' || payload.length > 16000000) throw Error('本机请求过大');
     send({channel: 'shell-page-v1', type: 'request', payload}, origin);
   }};
@@ -16,7 +17,7 @@
     if (value.type === 'reply') { native.onmessage?.({data: value.payload}); return; }
     if (value.type === 'disconnected') {
       connected = false;
-      native.ondisconnect?.(Error('本机通道已断开，请重新打开页面'));
+      native.ondisconnect?.(Error(disconnectedMessage));
       return;
     }
     if (value.type !== 'control' || typeof value.id !== 'string') return;

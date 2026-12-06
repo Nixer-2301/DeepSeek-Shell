@@ -139,7 +139,7 @@
       if(tool.function.arguments.length>16384)throw Error('工具参数过大');
     }
     get tools(){return [...this.toolParts.values()].map((tool,i)=>({...copy(tool),id:tool.id||'shell-call-'+i,function:{...copy(tool.function),arguments:tool.function.arguments||'{}'}}));}
-    end() { if (!this.finished) throw Error('连接提前中断，已收到内容保留'); }
+    end() { if (!this.finished) throw Error('回复传输中断。先查看对话中已收到的内容，再决定是否重试。'); }
   }
 
   // Official delta contract including v112 root initialization, nested batches,
@@ -266,7 +266,7 @@
     const index=new Map(messages.map(message=>[message.message_id,message])),visited=new Set(),branch=[];
     while(current!=null){
       const row=index.get(current);
-      if(!row||visited.has(current))throw Error('无法确认当前会话分支，请刷新后重试');
+      if(!row||visited.has(current))throw Error('无法确认当前对话记录。先复制草稿，再从对话列表重新打开原对话。');
       visited.add(current);
       const user=row.role==='USER',assistant=row.role==='ASSISTANT';
       if(!user&&!assistant)throw Error('无法识别当前会话消息');
@@ -350,7 +350,7 @@
         }
       }
       if(this.busy.has(key))throw Error('预注入正在进行，请勿重复发送');
-      if(this.failedWrites.has(key))throw Error('待发送消息保存失败，请重启后核对历史');
+      if(this.failedWrites.has(key))throw Error('未确认待发送的消息是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。');
       if(typeof original.prompt!=='string'||original.prompt.length>200000||!Array.isArray(original.ref_file_ids||[])||JSON.stringify(original).length>300000)throw Error('首轮消息或附件引用不受支持，未发送');
       assertAttachmentCapacity(original.ref_file_ids||[],0,'首轮消息');
       const check=()=>{if(signal?.aborted)throw Error('已停止预注入，原消息未继续发送');};
