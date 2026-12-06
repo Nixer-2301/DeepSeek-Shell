@@ -57,7 +57,10 @@ public final class PromptTurnState {
     try (InputStream input = activity.getAssets().open(name)) { return SkillStore.readUtf8(input, 256000); }
   }
   public static JSONObject state(Activity activity) throws Exception {
-    JSONObject c = config(activity), base = baseConfig(c), result = new JSONObject()
+    JSONObject c = config(activity);
+    if (AccountHealth.promptsPaused(activity))
+      return new JSONObject().put("baseEnabled", false).put("paused", true).put("settings", selection(c));
+    JSONObject base = baseConfig(c), result = new JSONObject()
         .put("baseEnabled", BuiltinPromptResources.baseEnabled(activity, base))
         .put("baseEveryMessage", base.optBoolean("promptEveryMessage"))
         .put("settings", selection(c));

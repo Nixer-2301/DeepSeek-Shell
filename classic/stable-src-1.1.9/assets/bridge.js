@@ -79,7 +79,7 @@
     let state;
     try{state=JSON.parse(await local('chat-features'));}catch{state={};}
     window.ShellHost.memoryEnabled=state?.memoryEnabled===true;
-    return {memoryEnabled:window.ShellHost.memoryEnabled,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
+    return {memoryEnabled:window.ShellHost.memoryEnabled,healthToolsPaused:state?.healthToolsPaused===true,healthPromptsPaused:state?.healthPromptsPaused===true,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
   };
   const loadWithFeatures=window.ShellHost.load;
   window.ShellHost.load=async()=>({...await loadWithFeatures(),...await window.ShellHost.featureState()});
@@ -91,6 +91,35 @@
   window.ShellHost.officialHealthObservation=(kind,account)=>{
     ShellNative.postMessage(JSON.stringify({id:'official-health-'+documentNonce+'-'+(++sequence),action:'official-health-observation',kind,account}));
   };
+  if(window.location?.origin==='https://chat.deepseek.com'){
+    window.ShellHost.officialLatencyObservation=samples=>{
+      try{
+        ShellNative.postMessage(JSON.stringify({id:'official-latency-'+documentNonce+'-'+(++sequence),
+          action:'official-latency-observation',samples:samples.slice(-30)}));
+      }catch{}
+    };
+  }
+  if(window.ShellHost.officialLatencyObservation&&typeof PerformanceObserver==='function'){
+    const origin=window.location.origin;
+    const latencyPaths=new Set(['/api/v0/users/current','/api/v0/users/settings',
+      '/api/v0/chat/history_messages','/api/v0/chat_session/fetch_page']);
+    try{
+      new PerformanceObserver(list=>{
+        const samples=[];
+        for(const entry of list.getEntries()){
+          if(entry.initiatorType!=='fetch'&&entry.initiatorType!=='xmlhttprequest')continue;
+          if(!entry.name.startsWith(origin+'/api/v0/')||
+            !latencyPaths.has(entry.name.slice(origin.length).split('?',1)[0]))continue;
+          if(entry.transferSize<=0||entry.workerStart>0||entry.redirectStart>0||
+            entry.responseStatus&&!(entry.responseStatus>=200&&entry.responseStatus<300)||
+            entry.requestStart<=0)continue;
+          const duration=entry.responseStart-entry.requestStart;
+          if(Number.isFinite(duration)&&duration>0)samples.push(Math.max(1,Math.round(duration)));
+        }
+        if(samples.length)window.ShellHost.officialLatencyObservation(samples);
+      }).observe({type:'resource',buffered:true});
+    }catch{} // Timing support is optional.
+  }
   window.ShellHost.officialAccountObservation=kind=>{
     if(kind!=='quota'&&kind!=='quota-cleared')return;
     ShellNative.postMessage(JSON.stringify({id:'official-status-'+documentNonce+'-'+(++sequence),action:'official-account-observation',kind}));

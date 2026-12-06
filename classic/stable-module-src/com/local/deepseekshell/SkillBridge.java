@@ -42,6 +42,8 @@ public final class SkillBridge {
             reply.put("type", "end");
             if(action.startsWith("memory-")&&!ChatFeatures.enabled(activity,ChatFeatures.MEMORY))
                 throw new IllegalStateException("对话记忆已关闭");
+            if ((action.equals("skill-read") || action.equals("skill-prompt")) && AccountHealth.toolsPaused(activity))
+                throw new IllegalStateException("防封引擎已暂停工具调用");
             String result;
             SkillBridge skills = new SkillBridge(activity);
             MemoryBridge memory = new MemoryBridge(activity);
