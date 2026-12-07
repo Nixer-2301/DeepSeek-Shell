@@ -114,16 +114,21 @@ public class AccountHealthUiTest {
         Field tick = chart.getClass().getDeclaredField("tick");
         tick.setAccessible(true);
         long before = tick.getLong(chart), sampledAt = AccountHealth.latencyAt(owner);
+        AccountHealth.Trend samples = AccountHealth.trend(owner);
+        assertEquals(40, samples.count);
+        assertEquals(40, samples.ms[samples.next - 1]);
         ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertTrue(tick.getLong(chart) > before);
         assertEquals(sampledAt, AccountHealth.latencyAt(owner));
         assertEquals(30, AccountHealth.latency(owner).length);
+        assertEquals(40, samples.count);
         WindowManager.LayoutParams bounds = dialog.getWindow().getAttributes();
         layout(root, bounds.width, bounds.height);
         assertEquals(MarketUi.dp(owner, 66), chart.getHeight());
         owner.epoch++;
         AccountHealth.onPageChanged(owner);
         ShadowLooper.idleMainLooper();
+        assertNull(AccountHealth.trend(owner));
         assertNotNull(text(root, "等待官网请求产生样本"));
         assertNull(text(root, "40 ms"));
     }
@@ -406,25 +411,27 @@ public class AccountHealthUiTest {
         Object entry = ((java.util.Map<?, ?>) entries.get(null)).get(owner);
         Field pending = entry.getClass().getDeclaredField("pendingSpike");
         pending.setAccessible(true);
-        ShadowLooper.idleMainLooper(449, java.util.concurrent.TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(149, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertTrue(pending.getBoolean(entry));
         ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertFalse(pending.getBoolean(entry));
-        ShadowLooper.idleMainLooper(250, java.util.concurrent.TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS);
         AccountHealth.observe(owner, spike);
-        ShadowLooper.idleMainLooper(199, java.util.concurrent.TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(99, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertTrue(pending.getBoolean(entry));
         ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertFalse(pending.getBoolean(entry));
         assertEquals(5, renders[0]);
         assertEquals(4, AccountHealth.latency(owner).length);
+        AccountHealth.listen(owner, null, () -> renders[0]++);
         AccountHealth.onPause(owner);
         AccountHealth.observe(owner, spike);
-        ShadowLooper.idleMainLooper(900, java.util.concurrent.TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(149, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertTrue(pending.getBoolean(entry));
-        AccountHealth.onResume(owner);
-        ShadowLooper.idleMainLooper(450, java.util.concurrent.TimeUnit.MILLISECONDS);
+        ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertFalse(pending.getBoolean(entry));
+        assertEquals(5, renders[0]);
+        AccountHealth.listen(owner, null, null);
     }
 
     @Test public void strongWarningLocksEffectiveFeaturesAndOnlyPromptCanBeConfirmed() throws Exception {
@@ -456,26 +463,20 @@ public class AccountHealthUiTest {
         assertFalse(AccountHealth.toolsPaused(owner));
     }
 
-    @Test public void ipinfoDeductionsRequireMatchingIpAndForeignHosting() throws Exception {
-        JSONObject observed = new JSONObject().put("ip", "8.8.8.8").put("country", "TW");
+    @Test public void idleProbeDoesNotRetryBlocksOrArtificiallySample() {
+        assertEquals(31000L, AccountHealth.nextProbeAt(1000L, 100));
+        assertEquals(61000L, AccountHealth.nextProbeAt(1000L, 0));
+        assertEquals(61000L, AccountHealth.nextProbeAt(1000L, -500));
+        assertEquals(Long.MAX_VALUE, AccountHealth.nextProbeAt(1000L, -403));
+        assertEquals(Long.MAX_VALUE, AccountHealth.nextProbeAt(1000L, -429));
+    }
+
+    @Test public void ipQueryDeductionsRequirePublicForeignHosting() throws Exception {
         JSONObject geo = new JSONObject().put("country_code", "TW").put("timezone", "Asia/Taipei");
-        JSONObject as = new JSONObject().put("type", "hosting");
-        JSONObject lookup = new JSONObject().put("ip", "8.8.8.8").put("geo", geo)
-                .put("as", as).put("is_anycast", true);
+        JSONObject risk = new JSONObject().put("is_datacenter", true);
+        JSONObject lookup = new JSONObject().put("ip", "8.8.8.8").put("location", geo).put("risk", risk);
         java.util.Locale local = java.util.Locale.CHINA;
-        java.util.function.BiFunction<String, String, JSONObject> fetch = (url, token) -> {
-            switch (url) {
-                case "https://ipinfo.io/json":
-                    assertEquals("", token);
-                    return observed;
-                case "https://api.ipinfo.io/lookup/8.8.8.8":
-                    assertEquals("test-token", token);
-                    return lookup.isNull("ip") ? null : lookup;
-                default:
-                    throw new AssertionError(url);
-            }
-        };
-        AccountHealthNetwork.Result result = AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch);
+        AccountHealthNetwork.Result result = AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai");
         assertEquals(5, result.quality);
         AccountHealthState state = new AccountHealthState(new JSONObject());
         assertTrue(state.observeNetwork("ip-key", result.quality, result.mismatch(local, local, "Asia/Shanghai"), 1000));
@@ -483,28 +484,25 @@ public class AccountHealthUiTest {
         assertFalse(state.observeNetwork("ip-key", result.quality, true, 1001));
         assertTrue(state.observeNetwork("other-ip-key", result.quality, true, 1002));
         assertEquals(90.5d, state.score(1002), 0d);
-        assertTrue(result.note.contains("Anycast"));
+        assertTrue(result.note.contains("机房"));
         assertFalse(result.mismatch(java.util.Locale.TAIWAN, local, "Asia/Shanghai"));
-        assertEquals(0, AccountHealthNetwork.check("test-token", local, local, "Asia/Taipei", fetch).quality);
+        assertEquals(0, AccountHealthNetwork.classify(lookup, local, local, "Asia/Taipei").quality);
         geo.put("country_code", "CN");
-        assertEquals(0, AccountHealthNetwork.check("test-token", java.util.Locale.US, java.util.Locale.US,
-                "America/New_York", fetch).quality);
+        assertEquals(0, AccountHealthNetwork.classify(lookup, java.util.Locale.US, java.util.Locale.US,
+                "America/New_York").quality);
 
         geo.put("country_code", "TW");
-        lookup.put("ip", "1.1.1.1");
-        assertEquals(0, AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).quality);
+        risk.put("is_datacenter", false);
+        assertEquals(0, AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").quality);
+        risk.put("is_datacenter", "true");
+        assertTrue(AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").note.contains("类型未知"));
+        assertEquals(0, AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").quality);
+        lookup.put("ip", "192.168.1.2");
+        assertEquals("", AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").ip);
         lookup.put("ip", "8.8.8.8");
-        as.put("type", "isp");
-        assertEquals(0, AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).quality);
-        lookup.put("private", true);
-        assertEquals("", AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).ip);
-        lookup.remove("private");
-        lookup.remove("ip");
-        assertTrue(AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).note.contains("类型未知"));
-        observed.put("ip", "192.168.1.2");
-        assertEquals("", AccountHealthNetwork.check("", local, local, "Asia/Shanghai", fetch).ip);
-        observed.put("ip", "8.8.8.8").put("anycast", true);
-        assertEquals(0, AccountHealthNetwork.check("", local, local, "Asia/Shanghai", fetch).quality);
+        assertEquals("", AccountHealthNetwork.classify(null, local, local, "Asia/Shanghai").ip);
+        geo.remove("country_code");
+        assertEquals("", AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").ip);
     }
 
     private static void expandDrawer(View root) {

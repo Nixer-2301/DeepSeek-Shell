@@ -1,20 +1,20 @@
 package com.local.deepseekshell;
 
 import android.icu.util.TimeZone;
+import android.os.SystemClock;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.InetAddress;
-import java.net.URL;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Locale;
-import java.util.function.BiFunction;
 import javax.net.ssl.HttpsURLConnection;
 import org.json.JSONObject;
 
 final class AccountHealthNetwork {
-    private static final String IPINFO = "https://ipinfo.io/json";
-    private static final String IPINFO_LOOKUP = "https://api.ipinfo.io/lookup/";
+    private static final String IP_QUERY = "https://api.ipquery.io/?format=json";
+    private static final String DEEPSEEK = "https://chat.deepseek.com/";
 
     private AccountHealthNetwork() {}
 
@@ -44,51 +44,42 @@ final class AccountHealthNetwork {
         }
     }
 
-    static Result check(String token, Locale app, Locale system, String deviceZone) {
-        return check(token, app, system, deviceZone, AccountHealthNetwork::request);
+    static Result check(Locale app, Locale system, String deviceZone) {
+        return classify(request(), app, system, deviceZone);
     }
 
-    static Result check(String token, Locale app, Locale system, String deviceZone,
-                        BiFunction<String, String, JSONObject> fetch) {
-        JSONObject observed = fetch.apply(IPINFO, "");
-        String address = ip(observed);
-        if (address.isEmpty() || privateAddress(observed))
-            return unavailable("IPinfo 未返回可验证的公网出口");
-
-        JSONObject lookup = token.isEmpty() ? null : fetch.apply(IPINFO_LOOKUP + address, token);
-        boolean verified = address.equals(ip(lookup));
-        if (verified && privateAddress(lookup)) return unavailable("IPinfo 标记为非公网地址");
-        JSONObject info = verified ? lookup : observed;
-        JSONObject geo = info.optJSONObject("geo"), as = info.optJSONObject("as");
-        String country = region(geo, "country_code");
-        String zone = geo == null ? "" : geo.optString("timezone");
-        if (country.isEmpty()) {
-            country = region(observed, "country");
-            zone = observed.optString("timezone");
-        }
-        if (country.isEmpty()) return unavailable("IPinfo 未返回可验证的地区");
-
-        String type = as == null ? "" : as.optString("type").toLowerCase(Locale.ROOT);
-        JSONObject privacy = info.optJSONObject("privacy");
-        Object hostingFlag = info.opt("is_hosting");
-        if (!(hostingFlag instanceof Boolean) && privacy != null) hostingFlag = privacy.opt("hosting");
-        boolean hosting = "hosting".equals(type) || Boolean.TRUE.equals(hostingFlag);
-        boolean anycast = Boolean.TRUE.equals(info.opt("is_anycast"))
-                || Boolean.TRUE.equals(info.opt("anycast")) || Boolean.TRUE.equals(observed.opt("anycast"));
-        String status = hosting ? "机房" : "isp".equals(type) ? "ISP"
-                : hostingFlag instanceof Boolean || type.matches("education|government|business") ? "非机房"
-                : token.isEmpty() ? "类型未知（未配置 IPinfo Core）" : "类型未知（IPinfo 未返回有效分类）";
-        String label = "IPinfo 出口 " + country + (anycast ? " · Anycast" : "") + " · " + status;
-        Result route = new Result(address, country, zone, hosting ? 5 : 0, label);
+    static Result classify(JSONObject info, Locale app, Locale system, String deviceZone) {
+        String address = ip(info);
+        if (address.isEmpty()) return unavailable("IPQuery 未返回可验证的公网出口");
+        JSONObject location = info.optJSONObject("location"), risk = info.optJSONObject("risk");
+        String country = location == null ? "" : location.optString("country_code");
+        if (!country.matches("[A-Z]{2}")) return unavailable("IPQuery 未返回可验证的地区");
+        Object hostingFlag = risk == null ? null : risk.opt("is_datacenter");
+        boolean hosting = Boolean.TRUE.equals(hostingFlag);
+        String label = "IPQuery 出口 " + country + " · "
+                + (hosting ? "机房" : Boolean.FALSE.equals(hostingFlag) ? "未标记为机房" : "类型未知");
+        Result route = new Result(address, country, location.optString("timezone"), hosting ? 5 : 0, label);
         return route.mismatch(app, system, deviceZone) ? route
-                : new Result(address, country, zone, 0, label + " · 地区免扣");
+                : new Result(address, country, route.zone, 0, label + " · 地区免扣");
     }
 
     private static Result unavailable(String note) { return new Result("", "", "", 0, note); }
 
-    private static boolean privateAddress(JSONObject info) {
-        return Boolean.TRUE.equals(info.opt("private")) || Boolean.TRUE.equals(info.opt("is_private"))
-                || Boolean.TRUE.equals(info.opt("bogon")) || Boolean.TRUE.equals(info.opt("is_bogon"));
+    static int probe() {
+        HttpsURLConnection connection = null;
+        long started = SystemClock.elapsedRealtime();
+        try {
+            connection = open(DEEPSEEK);
+            connection.setRequestMethod("HEAD");
+            connection.setRequestProperty("Cache-Control", "no-cache, no-store");
+            int status = connection.getResponseCode();
+            return status >= 200 && status < 400
+                    ? Math.max(1, (int) (SystemClock.elapsedRealtime() - started)) : -status;
+        } catch (Exception ignored) {
+            return 0;
+        } finally {
+            if (connection != null) connection.disconnect();
+        }
     }
 
     private static String region(JSONObject result, String field) {
@@ -118,16 +109,20 @@ final class AccountHealthNetwork {
         } catch (Exception ignored) { return ""; }
     }
 
-    private static JSONObject request(String endpoint, String token) {
+    private static HttpsURLConnection open(String endpoint) throws Exception {
+        HttpsURLConnection connection = (HttpsURLConnection) new URI(endpoint).toURL().openConnection();
+        connection.setInstanceFollowRedirects(false);
+        connection.setUseCaches(false);
+        connection.setConnectTimeout(3000);
+        connection.setReadTimeout(3000);
+        return connection;
+    }
+
+    private static JSONObject request() {
         HttpsURLConnection connection = null;
         try {
-            connection = (HttpsURLConnection) new URL(endpoint).openConnection();
-            connection.setInstanceFollowRedirects(false);
-            connection.setUseCaches(false);
-            connection.setConnectTimeout(3000);
-            connection.setReadTimeout(3000);
+            connection = open(IP_QUERY);
             connection.setRequestProperty("Accept", "application/json");
-            if (!token.isEmpty()) connection.setRequestProperty("Authorization", "Bearer " + token);
             if (connection.getResponseCode() != 200) return null;
             try (InputStream input = connection.getInputStream()) {
                 ByteArrayOutputStream bytes = new ByteArrayOutputStream();

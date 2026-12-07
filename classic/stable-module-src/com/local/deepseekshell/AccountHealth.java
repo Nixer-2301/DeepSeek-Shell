@@ -20,14 +20,29 @@ import org.json.JSONObject;
 
 /** Receives categorical observations from the existing official-page bridge. */
 public final class AccountHealth {
+    static final int NO_PROBE = Integer.MIN_VALUE;
     static final String HIGH_MESSAGE = "您已进入高危状态，建议搁置账号 3 天以上。";
     private static final int LATENCY_LIMIT = 30;
-    private static final int FRONT_LATENCY_MS = 150, BACK_LATENCY_MS = 450;
+    private static final int LATENCY_MS = 150;
+    private static final long PROBE_INTERVAL_MS = 30000, PROBE_FAILURE_MS = 60000;
     private static final long LOOKUP_COOLDOWN = 60000;
     private static final Handler main = new Handler(Looper.getMainLooper());
     private static final int[] NO_LATENCY = new int[0];
     private static final WeakHashMap<Activity, Entry> entries = new WeakHashMap<>();
     private AccountHealth() {}
+
+    static final class Trend {
+        final long[] at = new long[120];
+        final int[] ms = new int[at.length]; // Positive: real request. Negative: idle probe.
+        int next, count;
+
+        void add(long now, int value) {
+            at[next] = now;
+            ms[next] = value;
+            next = (next + 1) % at.length;
+            count = Math.min(count + 1, at.length);
+        }
+    }
 
     private static final class Entry {
         String activeKey, warned;
@@ -36,38 +51,53 @@ public final class AccountHealth {
         final Runnable latencyTick;
         String latencySlot, latencyAccount, networkNote = "";
         long lastLookup = -LOOKUP_COOLDOWN, latencyAt, latencyEpoch;
+        long nextProbe = SystemClock.elapsedRealtime() + 5000;
         int[] latency = NO_LATENCY;
-        boolean pendingSpike, lookingUp, paused, ticking;
+        Trend trend = new Trend();
+        int probeResult = NO_PROBE;
+        boolean pendingSpike, lookingUp, probing, paused, ticking;
 
         Entry(Activity owner) {
             WeakReference<Activity> host = new WeakReference<>(owner);
             latencyTick = new Runnable() {
                 @Override public void run() {
                     Activity live = host.get();
-                    if (live == null || live.isDestroyed() || !ticking) return;
+                    if (live == null || live.isFinishing() || live.isDestroyed() || !ticking) return;
                     if (pendingSpike) {
                         pendingSpike = false;
                         Profile scope = profile(live);
-                        if (latencyFor(scope) != NO_LATENCY) maybeCheckNetwork(live, scope, Entry.this);
+                        if (matches(scope)) maybeCheckNetwork(live, scope, Entry.this);
                     }
-                    main.postDelayed(this, latencyDelay());
-                    if (latencyChanged != null) latencyChanged.run();
+                    if (!probing && SystemClock.elapsedRealtime() >= nextProbe)
+                        maybeProbe(live, Entry.this);
+                    main.postDelayed(this, LATENCY_MS);
+                    if (!paused && latencyChanged != null) latencyChanged.run();
                 }
             };
         }
 
-        int latencyDelay() { return latencyChanged != null ? FRONT_LATENCY_MS : BACK_LATENCY_MS; }
-
         void rescheduleLatency(Activity owner) {
             main.removeCallbacks(latencyTick);
-            ticking = !paused && !owner.isDestroyed() && officialMode(owner);
-            if (ticking) main.postDelayed(latencyTick, latencyDelay());
+            ticking = !owner.isFinishing() && !owner.isDestroyed() && officialMode(owner);
+            if (ticking) main.postDelayed(latencyTick, LATENCY_MS);
         }
 
-        int[] latencyFor(Profile profile) {
+        boolean matches(Profile profile) {
             return profile != null && profile.epoch == latencyEpoch && profile.slot.equals(latencySlot)
-                    && profile.active().equals(latencyAccount)
-                    ? latency : NO_LATENCY;
+                    && profile.active().equals(latencyAccount);
+        }
+
+        void bind(Profile profile, String account) {
+            if (matches(profile)) return;
+            latencySlot = profile.slot;
+            latencyAccount = account;
+            latencyEpoch = profile.epoch;
+            latency = NO_LATENCY;
+            latencyAt = 0;
+            pendingSpike = false;
+            trend = new Trend();
+            if (nextProbe != Long.MAX_VALUE) probeResult = NO_PROBE;
+            networkNote = "";
         }
     }
 
@@ -214,7 +244,7 @@ public final class AccountHealth {
 
     static int[] latency(Activity owner) {
         Entry entry = entries.get(owner);
-        return entry == null ? NO_LATENCY : entry.latencyFor(profile(owner));
+        return entry == null || !entry.matches(profile(owner)) ? NO_LATENCY : entry.latency;
     }
 
     static long latencyAt(Activity owner) {
@@ -224,22 +254,49 @@ public final class AccountHealth {
 
     static String networkNote(Activity owner) {
         Entry entry = entries.get(owner);
-        return entry == null || entry.latencyFor(profile(owner)) == NO_LATENCY ? "" : entry.networkNote;
+        return entry == null || !entry.matches(profile(owner)) ? "" : entry.networkNote;
     }
 
-    private static SharedPreferences networkPrefs(Activity owner) {
-        return owner.getSharedPreferences("shell_account_health_network", Context.MODE_PRIVATE);
-    }
-
-    static String ipinfoToken(Activity owner) { return networkPrefs(owner).getString("ipinfoToken", ""); }
-
-    static void setIpinfoToken(Activity owner, String token) {
-        networkPrefs(owner).edit().putString("ipinfoToken", token).apply();
+    static Trend trend(Activity owner) {
         Entry entry = entries.get(owner);
-        if (entry != null) {
-            entry.lastLookup = -LOOKUP_COOLDOWN;
-            entry.networkNote = "";
-        }
+        return entry == null || !entry.matches(profile(owner)) ? null : entry.trend;
+    }
+
+    static int probeResult(Activity owner) {
+        Entry entry = entries.get(owner);
+        return entry == null || !entry.matches(profile(owner)) ? NO_PROBE : entry.probeResult;
+    }
+
+    private static void maybeProbe(Activity owner, Entry entry) {
+        long now = SystemClock.elapsedRealtime();
+        entry.nextProbe = now + PROBE_INTERVAL_MS;
+        Profile source = profile(owner);
+        if (source == null) return;
+        try {
+            if (OfficialAccounts.field(owner, "embedded") == null) return;
+        } catch (Exception ignored) { return; }
+        String account = source.active();
+        entry.bind(source, account);
+        entry.probing = true;
+        new Thread(() -> {
+            int value = AccountHealthNetwork.probe();
+            owner.runOnUiThread(() -> {
+                entry.probing = false;
+                long at = SystemClock.elapsedRealtime();
+                // Respect a block or rate limit; do not keep probing a site that rejected us.
+                entry.nextProbe = nextProbeAt(at, value);
+                Profile live = profile(owner);
+                if (owner.isDestroyed() || !sameProfile(source, live) || !account.equals(live.active())) return;
+                entry.bind(live, account);
+                entry.probeResult = value;
+                if (value > 0) entry.trend.add(at, -value);
+            });
+        }, "shell-health-latency").start();
+    }
+
+    static long nextProbeAt(long at, int result) {
+        if (result == -403 || result == -429) return Long.MAX_VALUE;
+        return at + (result > 0 ? PROBE_INTERVAL_MS : PROBE_FAILURE_MS);
     }
 
     private static void observeLatency(Activity owner, Profile source, JSONArray samples) {
@@ -260,20 +317,19 @@ public final class AccountHealth {
             if (!sameProfile(source, current) || !account.equals(current.active())) return;
             if (owner.isDestroyed()) return;
             Entry entry = entries.computeIfAbsent(owner, Entry::new);
-            int[] previous = entry.latencyFor(current);
-            if (previous == NO_LATENCY) {
-                entry.pendingSpike = false;
-                entry.networkNote = "";
-            }
+            entry.bind(current, account);
+            int[] previous = entry.latency;
             int keep = Math.min(previous.length, LATENCY_LIMIT - added);
             entry.latency = Arrays.copyOfRange(previous, previous.length - keep, previous.length + added);
             System.arraycopy(incoming, 0, entry.latency, keep, added);
-            entry.latencySlot = current.slot;
-            entry.latencyAccount = account;
-            entry.latencyEpoch = current.epoch;
             entry.latencyAt = SystemClock.elapsedRealtime();
-            for (int i = 0; i < added; i++) entry.pendingSpike |= incoming[i] > 400;
-            if (!entry.ticking && !entry.paused) entry.rescheduleLatency(owner);
+            if (entry.nextProbe != Long.MAX_VALUE)
+                entry.nextProbe = Math.max(entry.nextProbe, entry.latencyAt + PROBE_INTERVAL_MS);
+            for (int i = 0; i < added; i++) {
+                entry.trend.add(entry.latencyAt, incoming[i]);
+                entry.pendingSpike |= incoming[i] > 400;
+            }
+            if (!entry.ticking) entry.rescheduleLatency(owner);
         });
     }
 
@@ -291,14 +347,13 @@ public final class AccountHealth {
         Locale app = owner.getResources().getConfiguration().getLocales().get(0);
         Locale system = android.content.res.Resources.getSystem().getConfiguration().getLocales().get(0);
         String zone = TimeZone.getDefault().getID();
-        String token = ipinfoToken(owner);
         new Thread(() -> {
-            AccountHealthNetwork.Result result = AccountHealthNetwork.check(token, app, system, zone);
+            AccountHealthNetwork.Result result = AccountHealthNetwork.check(app, system, zone);
             owner.runOnUiThread(() -> {
                 entry.lookingUp = false;
                 Profile current = profile(owner);
                 if (owner.isDestroyed() || !sameProfile(source, current)
-                        || !key.equals(current.key()) || !token.equals(ipinfoToken(owner))) return;
+                        || !key.equals(current.key())) return;
                 AccountHealthState state = read(current, key);
                 if (!state.signedIn) return;
                 entry.networkNote = result.note;
@@ -366,6 +421,8 @@ public final class AccountHealth {
 
     public static void onResume(Activity owner) {
         Entry entry = entries.computeIfAbsent(owner, Entry::new);
+        SharedPreferences previousNetwork = owner.getSharedPreferences("shell_account_health_network", Context.MODE_PRIVATE);
+        if (previousNetwork.contains("ipinfoToken")) previousNetwork.edit().remove("ipinfoToken").apply();
         entry.warned = null;
         entry.paused = false;
         entry.rescheduleLatency(owner);
@@ -377,9 +434,9 @@ public final class AccountHealth {
         decor.post(() -> {
             changed(owner);
             Entry entry = entries.get(owner);
-            if (entry != null && !entry.paused) {
+            if (entry != null) {
                 if (entry.ticking != officialMode(owner)) entry.rescheduleLatency(owner);
-                if (entry.latencyChanged != null) entry.latencyChanged.run();
+                if (!entry.paused && entry.latencyChanged != null) entry.latencyChanged.run();
             }
             maybeWarn(owner);
         });
@@ -389,7 +446,6 @@ public final class AccountHealth {
         Entry entry = entries.get(owner);
         if (entry == null) return;
         entry.paused = true;
-        entry.rescheduleLatency(owner);
         if (entry.warning != null) entry.warning.dismiss();
     }
 

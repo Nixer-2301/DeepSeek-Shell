@@ -38,12 +38,14 @@ page.receive([
   entry('/api/v0/users/settings', {initiatorType: 'img'}),
   entry('/api/v0/users/settings', {name: 'https://example.test/api/v0/users/settings'}),
   entry('/api/v0/chat/completion'),
+  entry('/api/v0/chat/resume_stream?unused=example'),
+  entry('/api/v0/chat_session/create', {fetchStart: 15, responseStart: 48}),
   entry('/assets/main.js')
 ]);
 assert.equal(page.messages.length, 1);
 const {id, ...payload} = page.messages[0];
 assert.ok(id);
-assert.deepEqual(payload, {action: 'official-latency-observation', samples: [121, 65]});
+assert.deepEqual(payload, {action: 'official-latency-observation', samples: [121, 65, 33]});
 page.receive(Array.from({length: 40}, (_, i) => entry('/api/v0/users/current', {responseStart: 31 + i})));
 assert.deepEqual(page.messages[1].samples, Array.from({length: 30}, (_, i) => i + 11));
 console.log('bridge-official-latency: buffered timing, origin and cache filtering, numeric-only payload, and sample cap passed');
