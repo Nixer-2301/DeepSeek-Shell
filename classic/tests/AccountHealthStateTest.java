@@ -58,6 +58,57 @@ public final class AccountHealthStateTest {
         JSONObject latest = timeline.recent.getJSONObject(9);
         check(latest.length() == 2 && latest.getLong("at") == now + 17
                 && latest.getString("kind").equals("moderation"), "timeline contains only timestamps and known categories");
+        AccountHealthState scored = new AccountHealthState(new JSONObject());
+        scored.apply("signed-in", now);
+        check(scored.score(now) == 100 && scored.level(now) == 0, "starts at 100");
+        for (int i = 1; i <= 4; i++) {
+            scored.apply("retention", now + i);
+            check(scored.score(now + i) == 100 - new int[]{10, 15, 20, 20}[i - 1], "retention cap");
+        }
+        scored.observeNetwork("mainland", 20, false, now + 4);
+        check(scored.score(now + 4) == 80, "mainland is exempt regardless of quality");
+        scored.observeNetwork("foreign-a", 20, true, now + 5);
+        check(scored.score(now + 5) == 68, "first switch costs two plus half quality");
+        check(!scored.observeNetwork("foreign-a", 10, true, now + 6), "repeat or partial lookup does not deduct again");
+        scored.observeNetwork("foreign-b", 5, true, now + 7);
+        check(scored.score(now + 7) == 63.5, "second switch also uses half quality");
+        scored.apply("quota", now + 8);
+        check(scored.score(now + 8) == 53.5 && scored.level(now + 8) == 1, "yellow below 60");
+        scored.apply("expired", now + 9);
+        check(scored.score(now + 9) == 23.5 && scored.level(now + 9) == 2, "red below 30");
+        scored.updateRestrictions(now + 9);
+        check(!scored.featuresLocked, "regular red does not force restrictions");
+        scored.apply("signed-in", now + 10);
+        scored.observeNetwork("foreign-c", 20, true, now + 11);
+        scored.observeNetwork("foreign-d", 0, true, now + 12);
+        scored.updateRestrictions(now + 12);
+        check(scored.score(now + 12) == 9.5 && scored.level(now + 12) == 3
+                && scored.featuresLocked && scored.promptPaused, "strong red locks all three");
+        scored = new AccountHealthState(scored.json());
+        scored.apply("quota-cleared", now + 13);
+        scored.updateRestrictions(now + 13);
+        check(scored.score(now + 13) == 19.5 && scored.featuresLocked, "stays locked until 30");
+        scored.updateRestrictions(now + AccountHealthState.DAY + 12);
+        check(scored.score(now + AccountHealthState.DAY + 12) == 70
+                && !scored.featuresLocked && scored.promptPaused, "recovery unlocks memory and tools only");
+        scored.apply("expired", now + AccountHealthState.DAY + 13);
+        scored.updateRestrictions(now + AccountHealthState.DAY + 13);
+        check(scored.high() && scored.level(now + AccountHealthState.DAY + 13) == 3
+                && scored.featuresLocked, "two losses lock even when score is 70");
+
+        AccountHealthState baseline = new AccountHealthState(new JSONObject());
+        baseline.observeNetwork("first", 5, true, now);
+        check(baseline.score(now) == 95, "first foreign node costs full quality");
+        baseline.observeNetwork("first", 20, true, now + 1);
+        baseline.observeNetwork("first", 0, true, now + 2);
+        check(baseline.score(now + 2) == 80, "same node enrichment replaces deduction without stacking");
+        baseline.observeNetwork("second", 0, true, now + 3);
+        baseline.observeNetwork("second", 20, true, now + 4);
+        check(baseline.score(now + 4) == 68, "late switch enrichment does not repeat the two-point cost");
+        baseline.observeNetwork("mainland", 20, false, now + 5);
+        check(baseline.score(now + 5) == 68, "mainland transition does not add a deduction");
+        check(baseline.score(now + AccountHealthState.DAY) == 88, "original and switches expire independently");
+        check(baseline.score(now + AccountHealthState.DAY + 3) == 100, "switch expiry restores score");
         System.out.println("Account health state: independent login losses, rest, counters, preferences and local timeline passed");
     }
 }

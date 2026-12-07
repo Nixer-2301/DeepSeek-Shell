@@ -7,6 +7,13 @@
   const diagnostic=(event,data)=>{try{if(window.__shellFlow)window.__shellFlow(event,{sourceMode:'official',...data});else host.toolDiagnostic?.(event,data||{});}catch{}};
   const diagnosticTags=raw=>[...new Set(Array.from(String(raw||'').matchAll(/<\/?\s*(tool_step|tool_use|tool_call|final[\w -]{0,12})\s*>/gi),m=>m[1].trim().toLowerCase()).filter(tag=>['tool_step','tool_use','tool_call','final_answer','final answer','final-answer'].includes(tag)))];
   const diagnosticId=()=>crypto.randomUUID();
+  function observeLatency(started){
+    if(Number.isFinite(started))host.officialLatencyObservation?.([Math.max(1,Math.round(performance.now()-started))]);
+  }
+  async function allowTools(){
+    const state=await host.featureState?.();
+    return state?.healthToolsPaused!==true;
+  }
   let config,scope=null,archive={schema:1,records:{},prompts:{},preinjections:{},memoryRevisions:{},withdrawnRevisionsSent:{}},writes=Promise.resolve(),saveTimer,preinjection,officialRuntime,persistenceError=false;
   const running=new Map(),toolRuns=new Map(),toolControllers=new Map();let resumeHeaders=null,identityHeader=null,identityEpoch=0,identityPending=null,skillDispatch=null;
   const KEEPALIVE=': shell-keepalive\n\n',KEEPALIVE_MS=10000;
@@ -49,10 +56,12 @@
     }
     if(!authorization)throw Error('官网账号尚未就绪。'+refreshPage+'刷新后请确认已登录。');
     if(identityPending?.authorization===authorization)return bounded(identityPending.promise,signal,20000);
-    const epoch=++identityEpoch;setScope(null);
+    const epoch=++identityEpoch,ticket=++healthRead;setScope(null);
     const promise=(async()=>{const data=await business('/api/v0/users/current',privateHeaders(headers),undefined,undefined,'GET');
       const id=String(data?.user?.id||data?.id||'');
       if(epoch!==identityEpoch||!id)throw Error('账号状态已变化。'+refreshPage+'刷新后请确认当前账号。');
+      if(healthIdentity?.id!==id)
+        observeAccountHealth(new URL(location.origin+'/api/v0/users/current'),P.envelope(data),ticket,true);
       identityHeader=authorization;setScope(id);await loadContinuations(id);
       if(scope!==id)throw Error('账号状态已变化。'+refreshPage+'刷新后请确认当前账号。');
       return id;
@@ -110,6 +119,8 @@
     if(warming)return;
     warming=(async()=>{
       const c=await ready;if(!scope||persistenceError||c.serverPromptsOnly||c.managedPromptsOnly)return;
+      Object.assign(c,await host.featureState?.());
+      if(c.healthPromptsPaused||c.healthToolsPaused)return;
       if(takeoverUploadsHere()||session&&takeoverBranch(session)?.inline)return;
       const plan=await window.__shellOneShotPrompt?.state(c),files=[];
       if((plan?.baseEnabled??c.promptEnabled??!!c.prompt)&&host.resolvePrompt){const resolved=await host.resolvePrompt();if(typeof resolved?.content==='string')files.push({name:P.seedFilename,content:resolved.content},...(Array.isArray(resolved.files)?resolved.files:[]));}
@@ -190,6 +201,7 @@
     const visible=el=>!!el?.isConnected&&el.getBoundingClientRect().width>0&&el.getBoundingClientRect().height>0;
     const setText=text=>{Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype,'value').set.call(editor,text);editor.dispatchEvent(new Event('input',{bubbles:true}));};
     try{
+      if(!await allowTools())throw Error('防封引擎已暂停工具调用');
       current();if(!resumeHeaders||resumeHeaders.scope!==scope)throw Error('官网会话尚未就绪。'+refreshPage+'刷新后再发送 Skill。');
       editor=[...document.querySelectorAll('textarea')].reverse().find(el=>visible(el)&&!el.disabled&&!el.closest('[role="dialog"]'));
       if(!editor)throw Error('未找到官网输入框。'+refreshPage);
@@ -269,7 +281,7 @@
   }
   function stop(body){try{const data=JSON.parse(body),key=scope+'|'+data.chat_session_id;for(const value of running.values())if(value.session===data.chat_session_id)value.controller.abort();toolControllers.get(key)?.abort();const takeover=takeoverRuns.get(key);takeover?.abort();return !!takeover;}catch{return false;}}
   async function attachChangedCommands(data,binding,transport){
-    if(!scope||!window.ShellSkills?.prompt)return;
+    if(binding.healthToolsPaused||!scope||!window.ShellSkills?.prompt)return;
     if(!window.__shellOfficialSkillPrompt){if(!host.localToolCatalog)return;const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具目录暂不可用，原消息未发送');if(!catalog.tools?.some(tool=>tool.enabled))return;}
     const content=String(await (window.__shellOfficialSkillPrompt?window.__shellOfficialSkillPrompt():window.ShellSkills.prompt())||'');if(!content.trim())throw Error('工具说明为空，原消息未发送');
     const digest=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(content)),signature=Array.from(new Uint8Array(digest),b=>b.toString(16).padStart(2,'0')).join('');
@@ -285,7 +297,7 @@
     binding.commandRevision={key,signature};
   }
   async function attachChangedMemory(data,binding,transport){
-    if(config?.memoryEnabled!==true||!scope||!window.__shellMemorySnapshot||data.parent_message_id===null)return;
+    if(binding.healthToolsPaused||config?.memoryEnabled!==true||!scope||!window.__shellMemorySnapshot||data.parent_message_id===null)return;
     const key=scope+'|'+data.chat_session_id,snapshot=await window.__shellMemorySnapshot(key);
     const last=archive.memoryRevisions[key]??archive.preinjections[key]?.memoryRevision??0;
     if(snapshot.revision===last)return;
@@ -312,7 +324,7 @@
       .catch(()=>preloadedMemory.delete(key));
   }
   async function attachWithdrawn(data,binding,transport){
-    if(!scope||data.parent_message_id===null||!config?.retention)return;
+    if(binding.healthPromptsPaused||!scope||data.parent_message_id===null||!config?.retention)return;
     const prefix=scope+'|'+data.chat_session_id, chunks=[];
     for(const key of Object.keys(archive.records)){
       if(!key.startsWith(prefix+'|'))continue;
@@ -339,8 +351,9 @@
     if(url.pathname==='/api/v0/chat/resume_stream'&&!data.chat_session_id)
       data.chat_session_id=url.searchParams.get('chat_session_id');
     if(typeof data.chat_session_id!=='string')return {body};
-    Object.assign(c,await host.featureState?.());
     if(new Headers(transport.headers||{}).has('authorization'))await ensureScope(transport.headers,transport.signal);
+    await healthQueue;
+    Object.assign(c,await host.featureState?.());
     if(scope&&new Headers(transport.headers||{}).has('authorization'))resumeHeaders={scope,headers:privateHeaders(transport.headers)};
     const session=data.chat_session_id,key=scope+'|'+session;
     const home=pendingHomeTakeover;
@@ -389,11 +402,13 @@
       }
     }
     const turnPlan=await window.__shellOneShotPrompt?.state(c);
-    const promptEnabled=turnPlan?.baseEnabled??c.promptEnabled??!!c.prompt;
-    if(scope)await registerMemory(scope+'|'+data.chat_session_id);
-    const binding={body,session:data.chat_session_id,scope,operation:url.pathname,originalDraft:data.prompt,flowId:globalThis.crypto?.randomUUID?.()||Date.now().toString(16)+'-'+Math.random().toString(16).slice(2),diagnosticStarted:Date.now()};
+    const promptsPaused=c.healthPromptsPaused===true||turnPlan?.paused===true, toolsPaused=c.healthToolsPaused===true;
+    const promptEnabled=!promptsPaused&&(turnPlan?.baseEnabled??c.promptEnabled??!!c.prompt);
+    if(!toolsPaused&&scope)await registerMemory(scope+'|'+data.chat_session_id);
+    const binding={body,session:data.chat_session_id,scope,operation:url.pathname,healthToolsPaused:toolsPaused,healthPromptsPaused:promptsPaused,originalDraft:data.prompt,flowId:globalThis.crypto?.randomUUID?.()||Date.now().toString(16)+'-'+Math.random().toString(16).slice(2),diagnosticStarted:Date.now()};
     diagnostic('official_request_started',{flowId:binding.flowId,phase:'request_intercepted',requestPath:url.pathname.split('/').at(-1),attachmentCount:data.ref_file_ids?.length||0});
     if(pendingSkill&&data.prompt==='请参阅附件内容'){
+      if(toolsPaused)throw Error('防封引擎已暂停 Skill，原消息未发送');
       check(pendingSkill.controller.signal);
       if(pendingSkill.record.account!==scope||pendingSkill.record.session!==binding.session)throw Error('账号或对话已改变，Skill 未发送');
       binding.skillCandidate=pendingSkill;
@@ -402,11 +417,15 @@
       const pending=toolRuns.get(scope+'|'+data.chat_session_id);if(pending)await bounded(pending,transport.signal,60000);
       if(scope!==binding.scope)throw Error('账号状态已改变，未发送');
       for(const record of Object.values(archive.toolTraces||{}))if(record.account===scope&&record.session===data.chat_session_id&&record.messageId===data.parent_message_id&&record.head){data.parent_message_id=record.head;binding.body=JSON.stringify(data);break;}
-      binding.toolHeaders=privateHeaders(transport.headers);binding.toolPayload=P.copy(data);binding.toolOrigin={content:typeof data.prompt==='string'?data.prompt:null,attachment_ids:[...(data.ref_file_ids||[])]};binding.toolSignal=transport.signal;refreshToolView(data.chat_session_id);
+      if(!toolsPaused){binding.toolHeaders=privateHeaders(transport.headers);binding.toolPayload=P.copy(data);binding.toolOrigin={content:typeof data.prompt==='string'?data.prompt:null,attachment_ids:[...(data.ref_file_ids||[])]};binding.toolSignal=transport.signal;}
+      refreshToolView(data.chat_session_id);
     }
     if((c.serverPromptsOnly||c.managedPromptsOnly)&&!scope)throw Error('官网账号尚未就绪。'+refreshPage+'刷新后请确认已登录。');
-    if((c.serverPromptsOnly||c.managedPromptsOnly)&&scope){const key=scope+'|'+data.chat_session_id,record=archive.preinjections[key];if(archive.prompts[key]||record?.template&&!P.seedAllowed(record,{serverOnly:c.serverPromptsOnly,allowLocalPresets:c.allowLocalPresets}))throw Error('旧模板会话仅供查看，请新建会话');}
-    if((turnPlan?.baseEveryMessage??c.promptEveryMessage)&&data.parent_message_id!==null&&promptEnabled&&url.pathname==='/api/v0/chat/completion'&&typeof data.prompt==='string'){
+    if(!promptsPaused&&(c.serverPromptsOnly||c.managedPromptsOnly)&&scope){const key=scope+'|'+data.chat_session_id,record=archive.preinjections[key];if(archive.prompts[key]||record?.template&&!P.seedAllowed(record,{serverOnly:c.serverPromptsOnly,allowLocalPresets:c.allowLocalPresets}))throw Error('旧模板会话仅供查看，请新建会话');}
+    // During a prompt-only override, upload only prompt files. Do not reuse
+    // a journal entry that may still reference tool or memory attachments.
+    const promptOnlyFirst=toolsPaused&&data.parent_message_id===null;
+    if((promptOnlyFirst||(turnPlan?.baseEveryMessage??c.promptEveryMessage)&&data.parent_message_id!==null)&&promptEnabled&&url.pathname==='/api/v0/chat/completion'&&typeof data.prompt==='string'){
       const resolved=host.resolvePrompt?await host.resolvePrompt():{content:c.prompt||''};
       if(scope!==binding.scope)throw Error('账号状态已改变，未发送');
       if(typeof resolved.content!=='string')throw Error('模板格式异常，未发送');
@@ -424,7 +443,7 @@
       binding.body=JSON.stringify(data);
       return finishPrepare(data,binding,transport,turnPlan);
     }
-    if(url.pathname==='/api/v0/chat/completion'&&data.parent_message_id===null&&(promptEnabled||scope&&(archive.prompts[scope+'|'+data.chat_session_id]||archive.preinjections[scope+'|'+data.chat_session_id]))){
+    if(!promptsPaused&&!toolsPaused&&url.pathname==='/api/v0/chat/completion'&&data.parent_message_id===null&&(promptEnabled||scope&&(archive.prompts[scope+'|'+data.chat_session_id]||archive.preinjections[scope+'|'+data.chat_session_id]))){
       if(!scope)throw Error('尚未确认官方账号身份，预注入未发送，请登录后重试');
       if(typeof data.prompt!=='string')throw Error('未识别当前官网请求格式，预注入未发送');
       const key=scope+'|'+data.chat_session_id;
@@ -476,7 +495,7 @@
     }
     const turns=window.__shellOneShotPrompt;
     try{
-      binding.turn=await turns?.begin(plan||{},scope+'|'+binding.session);
+      if(!binding.healthPromptsPaused)binding.turn=await turns?.begin(plan||{},scope+'|'+binding.session);
       const turnFiles=binding.turn?.files||[];P.assertAttachmentCapacity(data.ref_file_ids||[],turnFiles.length,'本次提示词');
       // Each attach step appends its own ID synchronously after its upload, so running them together loses nothing.
       const steps=await Promise.allSettled([Promise.all(turnFiles.map(extra=>uploadSeed(extra.content,transport.headers,transport.signal,extra.name))),attachChangedCommands(data,binding,transport),attachChangedMemory(data,binding,transport),attachWithdrawn(data,binding,transport)]);
@@ -515,7 +534,7 @@
     });refreshToolView(session);return shown;
   }
   function officialToolTurn(binding,messageId,raw){
-    const agent=window.ShellToolsAgent;if(!agent||binding.scope!==scope||!P.ToolProtocol.parse(raw).hasProtocol)return;
+    const agent=window.ShellToolsAgent;if(!agent||binding.healthToolsPaused||binding.scope!==scope||!P.ToolProtocol.parse(raw).hasProtocol)return;
     archive.toolTraces||={};const key=scope+'|'+binding.session+'|'+messageId,runKey=scope+'|'+binding.session;
     if(archive.toolTraces[key])return toolRuns.get(runKey)||Promise.resolve(archive.toolTraces[key]);
     if(!binding.toolHeaders||binding.operation==='/api/v0/chat/resume_stream')return;
@@ -543,6 +562,7 @@
         let currentRaw=raw,parent=messageId,finalOnly=false,stepOnly=0,rounds=0,overLimit=0;const ids=new Set(),limit=P.ToolProtocol.maxRounds;
         r.calls=[];
         for(let round=0;;round++){
+        if(!await allowTools())throw Error('防封引擎已暂停工具调用');
         check(controller.signal);const part=P.ToolProtocol.parse(currentRaw);diagnostic('continuation_response_parsed',{traceId,phase:'model_response',round,rounds,hasProtocol:part.hasProtocol,hasTool:part.hasTool,hasFinal:part.hasFinal,pending:part.pending,parseError:!!part.error,tagNames:diagnosticTags(currentRaw),callCount:part.calls.length,stepCount:part.steps.length,finalLength:part.final?.length||0});if(part.error||part.pending)throw Error(part.error||'协议标签未闭合，未执行');agent.addSteps(r,part,round);
         if(part.hasFinal){if(!part.final)throw Error('工具后的最终回答为空');r.ack=part.final;r.final=part.final;r.head=parent;r.phase='done';break;}
         let calls=P.copy(part.calls);if(calls.length>5)throw Error('单轮最多调用 5 个工具');if(calls.length&&finalOnly)throw Error('操作失败或被拒绝后未继续执行工具');
@@ -565,6 +585,7 @@
           batch.results=calls.map((call,index)=>({index,name:call.function.name,ok:false,error:'已达本条消息 '+limit+' 轮工具调用上限，本次未执行；请直接回答，未完成的部分请用户下一轮继续'}));batch.phase='results';
         }else if(calls.length){rounds++;r.round=rounds;void progress?.update('executing',calls.map(c=>c.function.name));await agent.execute(batch,scope+'|'+binding.session,controller.signal,persist,r);}
         check(controller.signal);if(scope!==r.account)throw Error('账号已切换');r.phase='confirming';await persist();agent.register(r);
+        if(!await allowTools())throw Error('防封引擎已暂停工具调用');
         diagnostic('tool_round_results',{traceId,phase:'tool_results',round,rounds,resultCount:batch.results.length,successCount:batch.results.filter(item=>item.ok).length,failedCount:batch.results.filter(item=>!item.ok).length});
         const files=[];for(const result of batch.results){const id=result.ok&&result.result?.screenshot?.image_id;if(!id)continue;if(!host.toolImage)throw Error('截图附件通道未就绪');const image=await host.toolImage(id);check(controller.signal);const bytes=Uint8Array.from(atob(image.base64),c=>c.charCodeAt(0));files.push(await uploadToolFile(new File([bytes],image.name||'工具截图.jpg',{type:image.mime||'image/jpeg'}),binding.toolHeaders,controller.signal));}
         void progress?.update('thinking');
@@ -1150,6 +1171,7 @@
     const c=await ready,wasEnabled=c.memoryEnabled===true;
     Object.assign(c,await host.featureState?.());
     if(wasEnabled&&c.memoryEnabled!==true)preloadedMemory.clear();
+    if(c.healthPromptsPaused||c.healthToolsPaused){for(const item of warmed.values())item.controller.abort();warmed.clear();}
     preloadMemory(currentChat());
     scheduleQuotaBanner();
   }
@@ -1301,6 +1323,8 @@
     let answer,turn;
     try{
       guard();
+      Object.assign(config,await host.featureState?.());
+      guard();
       const headers=binding.headers;
       if(session&&!branch.history&&!headers)throw Error('会话历史尚未加载，请稍后重试');
       const history=branch.history?P.copy(branch.history):session?takeoverSnapshot(await readHistory(session,headers,controller.signal)):
@@ -1322,20 +1346,21 @@
       const {context,current,files}=takeoverMessages(history,parent,data,originalUser?.shellTakeoverOriginalFiles,localFiles);
       await registerMemory(key,String(data.prompt||'官网对话').slice(0,32));guard();
       const plan=await window.__shellOneShotPrompt?.state(config);
-      turn=await window.__shellOneShotPrompt?.begin(plan||{},key);
+      const promptsPaused=config.healthPromptsPaused===true||plan?.paused===true, toolsPaused=config.healthToolsPaused===true;
+      if(!promptsPaused)turn=await window.__shellOneShotPrompt?.begin(plan||{},key);
       const first=!retry&&parent==null&&!branch.rows?.length;
       let preset=branch.systemPreset||[];
-      if((plan?.baseEnabled??config.promptEnabled??!!config.prompt)&&(first||(plan?.baseEveryMessage??config.promptEveryMessage))){
+      if(!promptsPaused&&(plan?.baseEnabled??config.promptEnabled??!!config.prompt)&&(first||(plan?.baseEveryMessage??config.promptEveryMessage))){
         const prompt=await host.resolvePrompt?.();
         if(prompt?.content?.trim())preset=[{name:P.seedFilename,content:prompt.content},...(prompt.files||[])];
       }
-      const turnFiles=[...preset];
-      for(const role of ['assistantPersona','userPersona']){
+      const turnFiles=promptsPaused?[]:[...preset];
+      if(!promptsPaused)for(const role of ['assistantPersona','userPersona']){
         const persona=plan?.[role];if(persona&&!persona.empty)turnFiles.push(persona.file);
       }
       for(const {persona} of turn?.roles||[])if(persona.empty)turnFiles.push(persona.file);
       if(turn?.quality)turnFiles.push(turn.files.at(-1));
-      if(window.__shellSeedFiles)turnFiles.push(...await window.__shellSeedFiles(key,config.memoryEnabled===true,'api-takeover'));
+      if(!toolsPaused&&window.__shellSeedFiles)turnFiles.push(...await window.__shellSeedFiles(key,config.memoryEnabled===true,'api-takeover'));
       guard();
       const added=turnFiles.filter(file=>file?.name&&typeof file.content==='string'&&file.content.trim())
         .map(file=>({name:file.name,text:file.content}));
@@ -1426,9 +1451,12 @@
           }catch(error){finish(error);}
         });
         const agent=window.ShellToolsAgent;
-        if(agent?.apiTurn){
+        if(agent?.apiTurn&&!toolsPaused&&await allowTools()){
           if(await agent.apiTurn({session,message:answer,decoder,messages,conversation:key,
-            signal:controller.signal,save:persist,authorize,
+            signal:controller.signal,save:persist,allowTools,authorize:async payload=>{
+              if(!await allowTools())throw Error('防封引擎已暂停工具调用');
+              return authorize(payload);
+            },
             origin:{message_id:user.message_id,content:data.prompt||'',attachment_ids:data.ref_file_ids||[]}}))
             write('delta',{p:'response/fragments',o:'SET',v:answer.fragments});
         }
@@ -1756,7 +1784,7 @@
           if(currentHealthTurn(binding)&&!binding.healthQuota&&!binding.healthModeration&&binding.operation==='/api/v0/chat/completion')accountHealth('quota-cleared');
           Promise.resolve(toolWork).catch(()=>{}).finally(()=>setTimeout(()=>warmNext(null),0));
         }
-        else setTimeout(()=>window.__shellSkillHandle?.(P.messageText(reducer.root.response),'official:'+binding.session+':'+messageId),250);
+        else if(!binding.healthToolsPaused)setTimeout(()=>window.__shellSkillHandle?.(P.messageText(reducer.root.response),'official:'+binding.session+':'+messageId),250);
       }
       if(ended&&binding.seedKey&&P.completedMessage({...reducer.root.response,role:'ASSISTANT'})){preinjection.complete(binding.seedKey).then(()=>notify('预设已发送',true),()=>notify('保存状态失败，请核对历史'));}
       if(ended&&config.retention&&!retention.revisions.length&&(reducer.root.response?.fragments||[]).some(f=>f.type==='TEMPLATE_RESPONSE'))notify('防撤回未成功：未收到可保留内容');
@@ -1781,7 +1809,16 @@
         if(config.retention&&retention.revisions.length){const display=retention.display(true);display.text=P.ToolProtocol.visible(display.text);if(display.text!==retention.current.text||display.reasoning!==retention.current.reasoning)output+=P.frame('delta',{p:'response/fragments',o:'SET',v:replaceText(reducer.root.response?.fragments||[],display)});}
         if(binding.scope&&binding.scope===scope&&messageId!=null&&changed){
           const key=binding.scope+'|'+binding.session+'|'+messageId,previous=archive.records[key];archive.records[key]={current:P.copy(retention.current),revisions:P.copy(retention.revisions),...(host.usage?{usageEventId:previous?.usageEventId||crypto.randomUUID(),usageQueued:!!previous?.usageQueued}:{})};
-          if(!reported){reported=true;persist().then(()=>{if(binding.scope===scope&&!uncertain){notify('防撤回已生效',false,'success');reportRetention(key);}},()=>{if(binding.scope===scope)notify('防撤回保存失败，请勿清除数据');});}else save();
+          if(!reported){
+            reported=true;
+            const identity=currentHealthTurn(binding)?healthIdentity:null;
+            persist().then(()=>{
+              if(binding.scope===scope&&!uncertain){
+                notify('防撤回已生效',false,'success');reportRetention(key);
+                if(identity&&identity===healthIdentity&&!previous?.revisions?.length)accountHealth('retention',identity);
+              }
+            },()=>{if(binding.scope===scope)notify('防撤回保存失败，请勿清除数据');});
+          }else save();
         }
       }else if(!toolWork||!['finish','close'].includes(e.event))output+=P.frame(e.event==='message'?'delta':e.event,data);
     });
@@ -1857,7 +1894,7 @@
     // GET resume requests carry their identifiers in the URL. Supplying even
     // an empty body makes Request throw before it can reach the official site.
     const options=['GET','HEAD'].includes(request.method)?{headers}:{body:binding.body,headers};
-    let response;try{check(request.signal);diagnostic('official_http_start',{flowId:binding.flowId,phase:'model_http',method:request.method,requestPath:url.pathname.split('/').at(-1)});response=await nativeFetch(new Request(request,options));diagnostic('official_http_response',{flowId:binding.flowId,phase:'model_http',httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-binding.diagnosticStarted});}catch(error){diagnostic('official_http_error',{flowId:binding.flowId,phase:'model_http',errorType:error?.name||'Error'});binding.skillDelivery?.reject(error);binding.release?.();throw error;}
+    let response;try{check(request.signal);diagnostic('official_http_start',{flowId:binding.flowId,phase:'model_http',method:request.method,requestPath:url.pathname.split('/').at(-1)});const started=host.officialLatencyObservation?performance.now():null;response=await nativeFetch(new Request(request,options));if(response.ok&&!response.redirected)observeLatency(started);diagnostic('official_http_response',{flowId:binding.flowId,phase:'model_http',httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-binding.diagnosticStarted});}catch(error){diagnostic('official_http_error',{flowId:binding.flowId,phase:'model_http',errorType:error?.name||'Error'});binding.skillDelivery?.reject(error);binding.release?.();throw error;}
     if(binding.release&&response.body){const read=response.body.getReader();response=new Response(new ReadableStream({async pull(controller){try{const p=await read.read();if(p.done){binding.release();controller.close();}else controller.enqueue(p.value);}catch(error){binding.release();controller.error(error);}},cancel(){binding.release();return read.cancel();}}),{status:response.status,statusText:response.statusText,headers:response.headers});}else binding.release?.();
     if(!response.ok||!response.body||!response.headers.get('content-type')?.includes('text/event-stream')){diagnostic('official_stream_rejected',{flowId:binding.flowId,httpStatus:response.status,responseContentType:response.headers.get('content-type')?.includes('text/event-stream')?'event-stream':'other'});binding.skillDelivery?.reject(Error('Skill 消息发送未成功，请核对历史后重试'));if((host.continuationConsent||host.officialHealthObservation)&&binding.operation==='/api/v0/chat/completion'&&response.headers.get('content-type')?.includes('application/json'))response.clone().json().then(value=>offerAfterLimit(binding,quotaNotice(value))).catch(()=>{});return response;}
     const parser=capture(binding),decoder=new TextDecoder(),encoder=new TextEncoder();
@@ -1869,7 +1906,7 @@
     constructor(){super();this.real=new NativeXHR();this.upload=this.real.upload;this.epoch=0;this.readyState=0;this.output='';this.seen=0;
       for(const type of ['readystatechange','progress','load','loadend','error','abort','timeout','loadstart'])this.real.addEventListener(type,e=>{
         this.readyState=this.real.readyState;
-        if(type==='readystatechange'&&this.readyState>=2&&this.binding&&!this.httpLogged){this.httpLogged=true;diagnostic('official_http_response',{flowId:this.binding.flowId,phase:'model_http',httpStatus:this.real.status,responseContentType:this.real.getResponseHeader('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-(this.binding.diagnosticStarted||Date.now())});}
+        if(type==='readystatechange'&&this.readyState>=2&&this.binding&&!this.httpLogged){this.httpLogged=true;if(this.real.status>=200&&this.real.status<300&&(!this.real.responseURL||this.real.responseURL===this.url?.href))observeLatency(this.latencyStarted);diagnostic('official_http_response',{flowId:this.binding.flowId,phase:'model_http',httpStatus:this.real.status,responseContentType:this.real.getResponseHeader('content-type')?.includes('text/event-stream')?'event-stream':'other',durationMs:Date.now()-(this.binding.diagnosticStarted||Date.now())});}
         if(type==='progress'&&this.binding?.flowId){this.transportProgress=(this.transportProgress||0)+1;if(this.transportProgress===1||this.transportProgress%50===0)diagnostic('official_transport_progress',{flowId:this.binding.flowId,chunkCount:this.transportProgress,responseBytes:e.loaded||0});}
         if((type==='readystatechange'||type==='progress'||type==='load')&&this.readyState>=3)this.process();
         if(this.real.readyState===4&&this.parser?.waiting&&['readystatechange','progress','load','loadend'].includes(type)){
@@ -1903,7 +1940,7 @@
       captureHealthHeaders(this.url,this.headers);
       this.healthTicket=healthPath(this.url)?++healthRead:0;
       const epoch=this.epoch;
-      const dispatch=(body,overrides)=>{const headers=new Headers(this.headers);if(overrides)for(const[k,v]of overrides)headers.set(k,v);for(const[k,v]of headers)this.real.setRequestHeader(k,v);this.real.send(body);};
+      const dispatch=(body,overrides)=>{const headers=new Headers(this.headers);if(overrides)for(const[k,v]of overrides)headers.set(k,v);for(const[k,v]of headers)this.real.setRequestHeader(k,v);this.latencyStarted=this.binding&&host.officialLatencyObservation?performance.now():null;this.real.send(body);};
       this.requestBody=body;
       this.uploadAccount=scope;
       const fail=error=>{if(epoch!==this.epoch)return;this.releaseTransport?.();this.failed=true;this.readyState=4;diagnostic('official_transport_error',{flowId:this.binding?.flowId,errorType:error?.name||'Error'});notify(error.message);for(const type of ['readystatechange','error','loadend']){const event=new Event(type);this.dispatchEvent(event);this['on'+type]?.(event);}};

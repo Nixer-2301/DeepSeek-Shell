@@ -17,6 +17,7 @@ import android.widget.TextView;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -72,16 +73,14 @@ public class AccountHealthUiTest {
         return null;
     }
 
-    @Test public void topLevelEntryOpensCardAndCloseButtonDismisses() {
+    @Test public void settingsEntryOpensCardAndCloseButtonDismisses() {
         Host owner = Robolectric.buildActivity(Host.class).setup().get();
         LinearLayout home = new LinearLayout(owner);
         FloatingSettings.install(owner, home, 16);
-        View entry = null;
-        for (int i = 0; i < home.getChildCount(); i++) {
-            View child = home.getChildAt(i);
-            if ("打开防封引擎".equals(child.getContentDescription())) entry = child;
-        }
-        assertNotNull("feature is a direct child of the floating menu", entry);
+        assertNull(text(home, "防封引擎"));
+        assertTrue(find(home, "打开设置目录").performClick());
+        View entry = find(home, "设置：防封引擎");
+        assertNotNull(entry);
         entry.performClick();
         Dialog dialog = ShadowDialog.getLatestDialog();
         assertNotNull(dialog);
@@ -91,6 +90,47 @@ public class AccountHealthUiTest {
         close.performClick();
         ShadowLooper.idleMainLooper(300, java.util.concurrent.TimeUnit.MILLISECONDS);
         assertFalse(dialog.isShowing());
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
+    public void latencyUsesRecentOfficialSamplesAndClearsOnSessionChange() throws Exception {
+        Host owner = Robolectric.buildActivity(Host.class).setup().get();
+        AccountHealthPage.show(owner);
+        Dialog dialog = ShadowDialog.getLatestDialog();
+        View root = dialog.getWindow().getDecorView();
+        assertNotNull(text(root, "等待官网请求产生样本"));
+        for (int start : new int[]{1, 21}) {
+            JSONArray samples = new JSONArray();
+            for (int i = start; i < start + 20; i++) samples.put(i);
+            assertTrue(AccountHealth.observe(owner, new JSONObject()
+                    .put("action", "official-latency-observation").put("samples", samples)));
+        }
+        ShadowLooper.idleMainLooper(150, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertNotNull(text(root, "40 ms"));
+        TextView summary = text(root, "最近 30 次 · 平均 26 ms · 11–40 ms");
+        assertNotNull(summary);
+        ViewGroup panel = (ViewGroup) summary.getParent();
+        View chart = panel.getChildAt(panel.indexOfChild(summary) - 1);
+        Field tick = chart.getClass().getDeclaredField("tick");
+        tick.setAccessible(true);
+        long before = tick.getLong(chart), sampledAt = AccountHealth.latencyAt(owner);
+        AccountHealth.Trend samples = AccountHealth.trend(owner);
+        assertEquals(40, samples.count);
+        assertEquals(40, samples.ms[samples.next - 1]);
+        ShadowLooper.idleMainLooper(1500, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(tick.getLong(chart) > before);
+        assertEquals(sampledAt, AccountHealth.latencyAt(owner));
+        assertEquals(30, AccountHealth.latency(owner).length);
+        assertEquals(40, samples.count);
+        WindowManager.LayoutParams bounds = dialog.getWindow().getAttributes();
+        layout(root, bounds.width, bounds.height);
+        assertEquals(MarketUi.dp(owner, 66), chart.getHeight());
+        owner.epoch++;
+        AccountHealth.onPageChanged(owner);
+        ShadowLooper.idleMainLooper();
+        assertNull(AccountHealth.trend(owner));
+        assertNotNull(text(root, "等待官网请求产生样本"));
+        assertNull(text(root, "40 ms"));
     }
 
     @Test @Config(qualifiers = "w320dp-h568dp-xhdpi")
@@ -209,16 +249,23 @@ public class AccountHealthUiTest {
         send(owner, "training-on", key);
         AccountHealthPage.show(owner);
         View page = ShadowDialog.getLatestDialog().getWindow().getDecorView();
+        assertNull(text(page, "检测出口"));
+        assertNull(text(page, "网络连接"));
+        assertNotNull(text(page, "当前分数 100 / 100"));
+        assertNull(text(page, "改进模型"));
+        expandDrawer(page);
         ViewGroup card = (ViewGroup) text(page, "改进模型").getParent().getParent();
-        assertNotNull(text(page, "有项目需要留意"));
+        assertTrue(card.isShown());
+        assertTrue(text(page, "登录 正常 · 审核 0次 · 额度 正常 · 改进模型开启").isShown());
         text(card, "取消提醒").performClick();
         assertTrue(AccountHealth.snapshot(owner).muted(1));
         assertEquals("on", AccountHealth.snapshot(owner).training);
-        assertNotNull(text(page, "最近观测概况"));
+        assertNotNull(text(page, "登录 正常 · 审核 0次 · 额度 正常"));
+        assertNotNull(text(page, "当前分数 100 / 100"));
         assertNotNull(text(card, "上次官网设置 · 已开启"));
         text(card, "恢复提醒").performClick();
         assertFalse(AccountHealth.snapshot(owner).muted(1));
-        assertNotNull(text(page, "有项目需要留意"));
+        assertNotNull(text(page, "登录 正常 · 审核 0次 · 额度 正常 · 改进模型开启"));
     }
 
     @Test public void returningToHighRiskSlotWarnsWithoutWaitingForWebsite() throws Exception {
@@ -298,7 +345,7 @@ public class AccountHealthUiTest {
         assertEquals(4, AccountHealth.snapshot(restarted).recent.length());
     }
 
-    @Test public void trainingCardReadsOnOpenAndDisablesOnExplicitConfirm() throws Exception {
+    @Test public void trainingDrawerReadsAndDisablesOnlyOnUserAction() throws Exception {
         Host owner = Robolectric.buildActivity(Host.class).setup().get();
         FakeGecko gecko = new FakeGecko();
         owner.embedded = gecko;
@@ -314,11 +361,15 @@ public class AccountHealthUiTest {
 
         AccountHealthPage.show(owner);
         ShadowLooper.idleMainLooper();
+        assertEquals(0, gecko.actions.size());
+        Dialog page = ShadowDialog.getLatestDialog();
+        View root = page.getWindow().getDecorView();
+        expandDrawer(root);
+        ViewGroup card = (ViewGroup) text(root, "改进模型").getParent().getParent();
+        text(card, "检查当前状态").performClick();
+        ShadowLooper.idleMainLooper();
         assertEquals(1, gecko.actions.size());
         assertEquals("read", gecko.actions.get(0));
-
-        Dialog page = ShadowDialog.getLatestDialog();
-        ViewGroup card = (ViewGroup) text(page.getWindow().getDecorView(), "改进模型").getParent().getParent();
         TextView disable = text(card, "关闭改进模型");
         assertNotNull(disable);
         assertEquals(View.VISIBLE, disable.getVisibility());
@@ -334,6 +385,130 @@ public class AccountHealthUiTest {
         assertEquals("off", AccountHealth.snapshot(owner).training);
         assertEquals(View.GONE, disable.getVisibility());
         assertNotNull(text(card, "上次官网设置 · 已关闭\n已通过官网页面关闭「改进模型」"));
+    }
+
+    @Test public void latencyRefreshesWhileVisibleWithoutInventingNewSamples() throws Exception {
+        Host owner = Robolectric.buildActivity(Host.class).setup().get();
+        int[] renders = {0};
+        JSONObject sample = new JSONObject().put("action", "official-latency-observation")
+                .put("samples", new JSONArray().put(40));
+        AccountHealth.listen(owner, null, () -> renders[0]++);
+        AccountHealth.observe(owner, sample);
+        AccountHealth.observe(owner, sample);
+        ShadowLooper.idleMainLooper(100, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals(0, renders[0]);
+        ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals(1, renders[0]);
+        ShadowLooper.idleMainLooper(600, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertEquals(5, renders[0]);
+        assertEquals(2, AccountHealth.latency(owner).length);
+        AccountHealth.listen(owner, null, null);
+        JSONObject spike = new JSONObject().put("action", "official-latency-observation")
+                .put("samples", new JSONArray().put(600));
+        AccountHealth.observe(owner, spike); // No signed-in account: no live IP lookup.
+        Field entries = AccountHealth.class.getDeclaredField("entries");
+        entries.setAccessible(true);
+        Object entry = ((java.util.Map<?, ?>) entries.get(null)).get(owner);
+        Field pending = entry.getClass().getDeclaredField("pendingSpike");
+        pending.setAccessible(true);
+        ShadowLooper.idleMainLooper(149, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(pending.getBoolean(entry));
+        ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertFalse(pending.getBoolean(entry));
+        ShadowLooper.idleMainLooper(50, java.util.concurrent.TimeUnit.MILLISECONDS);
+        AccountHealth.observe(owner, spike);
+        ShadowLooper.idleMainLooper(99, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(pending.getBoolean(entry));
+        ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertFalse(pending.getBoolean(entry));
+        assertEquals(5, renders[0]);
+        assertEquals(4, AccountHealth.latency(owner).length);
+        AccountHealth.listen(owner, null, () -> renders[0]++);
+        AccountHealth.onPause(owner);
+        AccountHealth.observe(owner, spike);
+        ShadowLooper.idleMainLooper(149, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(pending.getBoolean(entry));
+        ShadowLooper.idleMainLooper(1, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertFalse(pending.getBoolean(entry));
+        assertEquals(5, renders[0]);
+        AccountHealth.listen(owner, null, null);
+    }
+
+    @Test public void strongWarningLocksEffectiveFeaturesAndOnlyPromptCanBeConfirmed() throws Exception {
+        Host owner = Robolectric.buildActivity(Host.class).setup().get();
+        ChatFeatures.prefs(owner).edit().putBoolean(ChatFeatures.MEMORY, true).apply();
+        String key = "a".repeat(64);
+        send(owner, "signed-in", key);
+        send(owner, "expired", key);
+        assertTrue(ChatFeatures.enabled(owner, ChatFeatures.MEMORY));
+        send(owner, "signed-in", key);
+        send(owner, "expired", key);
+        assertTrue(AccountHealth.promptsPaused(owner));
+        assertFalse(ChatFeatures.state(owner).getBoolean("memoryEnabled"));
+        assertTrue(ChatFeatures.state(owner).getBoolean("healthToolsPaused"));
+        assertTrue(ChatFeatures.prefs(owner).getBoolean(ChatFeatures.MEMORY, false));
+        AccountHealthPage.show(owner);
+        View root = ShadowDialog.getLatestDialog().getWindow().getDecorView();
+        assertNotNull(text(root, "● 红色强预警"));
+        expandDrawer(root);
+        text(root, "恢复预注入提示词").performClick();
+        android.app.AlertDialog confirm = (android.app.AlertDialog) ShadowAlertDialog.getLatestAlertDialog();
+        assertTrue(AccountHealth.promptsPaused(owner));
+        confirm.getButton(android.content.DialogInterface.BUTTON_POSITIVE).performClick();
+        ShadowLooper.idleMainLooper();
+        assertFalse(AccountHealth.promptsPaused(owner));
+        assertTrue(AccountHealth.toolsPaused(owner));
+        owner.api = true;
+        assertTrue(ChatFeatures.enabled(owner, ChatFeatures.MEMORY));
+        assertFalse(AccountHealth.toolsPaused(owner));
+    }
+
+    @Test public void idleProbeDoesNotRetryBlocksOrArtificiallySample() {
+        assertEquals(31000L, AccountHealth.nextProbeAt(1000L, 100));
+        assertEquals(61000L, AccountHealth.nextProbeAt(1000L, 0));
+        assertEquals(61000L, AccountHealth.nextProbeAt(1000L, -500));
+        assertEquals(Long.MAX_VALUE, AccountHealth.nextProbeAt(1000L, -403));
+        assertEquals(Long.MAX_VALUE, AccountHealth.nextProbeAt(1000L, -429));
+    }
+
+    @Test public void ipQueryDeductionsRequirePublicForeignHosting() throws Exception {
+        JSONObject geo = new JSONObject().put("country_code", "TW").put("timezone", "Asia/Taipei");
+        JSONObject risk = new JSONObject().put("is_datacenter", true);
+        JSONObject lookup = new JSONObject().put("ip", "8.8.8.8").put("location", geo).put("risk", risk);
+        java.util.Locale local = java.util.Locale.CHINA;
+        AccountHealthNetwork.Result result = AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai");
+        assertEquals(5, result.quality);
+        AccountHealthState state = new AccountHealthState(new JSONObject());
+        assertTrue(state.observeNetwork("ip-key", result.quality, result.mismatch(local, local, "Asia/Shanghai"), 1000));
+        assertEquals(95d, state.score(1000), 0d);
+        assertFalse(state.observeNetwork("ip-key", result.quality, true, 1001));
+        assertTrue(state.observeNetwork("other-ip-key", result.quality, true, 1002));
+        assertEquals(90.5d, state.score(1002), 0d);
+        assertTrue(result.note.contains("机房"));
+        assertFalse(result.mismatch(java.util.Locale.TAIWAN, local, "Asia/Shanghai"));
+        assertEquals(0, AccountHealthNetwork.classify(lookup, local, local, "Asia/Taipei").quality);
+        geo.put("country_code", "CN");
+        assertEquals(0, AccountHealthNetwork.classify(lookup, java.util.Locale.US, java.util.Locale.US,
+                "America/New_York").quality);
+
+        geo.put("country_code", "TW");
+        risk.put("is_datacenter", false);
+        assertEquals(0, AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").quality);
+        risk.put("is_datacenter", "true");
+        assertTrue(AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").note.contains("类型未知"));
+        assertEquals(0, AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").quality);
+        lookup.put("ip", "192.168.1.2");
+        assertEquals("", AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").ip);
+        lookup.put("ip", "8.8.8.8");
+        assertEquals("", AccountHealthNetwork.classify(null, local, local, "Asia/Shanghai").ip);
+        geo.remove("country_code");
+        assertEquals("", AccountHealthNetwork.classify(lookup, local, local, "Asia/Shanghai").ip);
+    }
+
+    private static void expandDrawer(View root) {
+        TextView drawer = text(root, "后台被动监测收纳箱");
+        assertNotNull(drawer);
+        assertTrue(((View) drawer.getParent().getParent()).performClick());
     }
 
     private static void send(Host owner, String kind, String key) throws Exception {

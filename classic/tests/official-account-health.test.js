@@ -108,6 +108,25 @@ const json=(body,status=200)=>new Response(JSON.stringify(body),{status,headers:
   assert.equal((await xhr(current,true)).code,40003);
   await waitFor(9);
   assert.deepEqual(events[8],{kind:'expired',key:events[4].key});
+  answer=P.envelope({user:{id:'second-fixture-account'}});
+  await get(current);
+  await waitFor(10);
+  env.config.retention=true;
+  const retainedReply=()=>new Response(
+    P.frame('ready',{request_message_id:3,response_message_id:4})+
+    P.frame('delta',{v:{response:{status:'WIP',fragments:P.fragments('原始正文')}}})+
+    P.frame('delta',{p:'response/fragments',o:'SET',v:P.fragments('第一次替换')})+
+    P.frame('delta',{p:'response/fragments',o:'SET',v:P.fragments('第二次替换')})+
+    P.frame('finish',{}),{headers:{'Content-Type':'text/event-stream'}});
+  reply=retainedReply();
+  await env.send('保留测试',2);
+  await waitFor(11);
+  assert.deepEqual(events[10],{kind:'retention',key:events[4].key});
+  reply=retainedReply();
+  await env.send('同一条回复重放不重复扣分',2);
+  await delay(40);
+  assert.equal(events.length,11);
+
   console.log('Official account health: passive settings, login, quota and moderation observations passed');
 
   // Same-origin training control: dynamic runtime headers, fallback to userToken, no hardcoded device id, disable + verify.

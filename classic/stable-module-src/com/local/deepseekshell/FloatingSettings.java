@@ -17,10 +17,6 @@ final class FloatingSettings {
         settings.setOnClickListener(v->open(owner,parent,apiAction,appearanceAction,size));
         LinearLayout beauty=MarketUi.quickRow(owner,"美化","聊天样式、头像与信息设置",size);beauty.setContentDescription("打开美化目录");parent.addView(beauty,Math.min(3,parent.getChildCount()),new LinearLayout.LayoutParams(-1,-2));
         beauty.setOnClickListener(v->openBeauty(owner,parent,size));
-        LinearLayout health=MarketUi.quickRow(owner,"防封引擎","官网账号体检与网络诊断",size);
-        health.setContentDescription("打开防封引擎");
-        parent.addView(health,Math.min(4,parent.getChildCount()),new LinearLayout.LayoutParams(-1,-2));
-        health.setOnClickListener(v->{dismiss(owner);AccountHealthPage.show(owner);});
     }
     private static void dismiss(Activity owner){try{java.lang.reflect.Field f=owner.getClass().getDeclaredField("quickPanel");f.setAccessible(true);Object p=f.get(owner);if(p instanceof PopupWindow)((PopupWindow)p).dismiss();}catch(Exception ignored){}}
     private static void update(Activity owner,LinearLayout parent){parent.requestLayout();parent.post(()->{try{java.lang.reflect.Field f=owner.getClass().getDeclaredField("quickPanel");f.setAccessible(true);Object p=f.get(owner);if(p instanceof PopupWindow){PopupWindow popup=(PopupWindow)p;int width=popup.getWidth();parent.measure(View.MeasureSpec.makeMeasureSpec(width,View.MeasureSpec.EXACTLY),View.MeasureSpec.makeMeasureSpec(0,View.MeasureSpec.UNSPECIFIED));popup.update(width,parent.getMeasuredHeight());}}catch(Exception ignored){}});}
@@ -37,6 +33,7 @@ final class FloatingSettings {
         entry(owner,parent,"外观与背景","背景与颜色",size,()->{if(appearance!=null)appearance.performClick();});
         entry(owner,parent,"API 与内核","连接、模型与上下文",size,()->{if(api!=null)api.performClick();});
         entry(owner,parent,"接管设置","当前对话、新对话与官网账号",size,()->{dismiss(owner);OfficialAccounts.show(owner);});
+        entry(owner,parent,"防封引擎","官网账号体检与 DeepSeek 延迟",size,()->{dismiss(owner);AccountHealthPage.show(owner);});
         entry(owner,parent,"关于","版本、更新与数据管理",size,()->openAbout(owner));
         entry(owner,parent,"捐赠名单","感谢支持 DeepSeek Shell 的用户",size,()->openDonors(owner));
         parent.setContentDescription("设置目录");update(owner,parent);animate(parent,true);

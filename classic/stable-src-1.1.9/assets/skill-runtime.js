@@ -104,7 +104,7 @@
     if(!request.decoder.tools.length&&!parsed.hasProtocol)return false;
     return localTurn(request);
   }
-  async function localTurn({session,message,decoder,messages,conversation,signal,save,origin,authorize}){
+  async function localTurn({session,message,decoder,messages,conversation,signal,save,origin,authorize,allowTools}){
     if(message.shell_tools){register(message.shell_tools);return true;}
     const r=record(session,message.message_id,decoder.text,[]);message.shell_tools=r;register(r);
     const context=messages.slice(),ids=new Set(),run=runController(signal);signal=run.controller.signal;
@@ -131,6 +131,7 @@
     try{
       T.continuation(origin);r.origin=P.copy(origin);
       for(let round=0;;round++){
+        if(allowTools&&!await allowTools())throw Error('防封引擎已暂停工具调用');
         check(signal);const parsed=T.parse(current.text);
         if(parsed.pending||parsed.error){
           if(!authorize||markupRepaired||!(parsed.pending||parsed.error==='协议标签缺少开始标记'))throw Error(parsed.error||'工具标签未闭合，未执行');

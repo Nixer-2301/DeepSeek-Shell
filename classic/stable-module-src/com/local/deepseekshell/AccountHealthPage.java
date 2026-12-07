@@ -13,6 +13,7 @@ import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
@@ -26,7 +27,7 @@ import java.util.Date;
 import org.json.JSONObject;
 
 final class AccountHealthPage {
-    private static final String[] TITLES = {"官网登录", "改进模型", "网络连接", "内容审核", "官网额度"};
+    private static final String[] TITLES = {"官网登录", "改进模型", null, "内容审核", "官网额度"};
     private final Activity owner;
     private final TextView[] status = new TextView[TITLES.length];
     private final TextView[] mute = new TextView[TITLES.length];
@@ -34,6 +35,8 @@ final class AccountHealthPage {
     private final TextView heading;
     private final TextView subtitle;
     private final TextView reset;
+    private final TextView resumePrompts;
+    private final TextView protection;
     private final TextView timeline;
     private final TextView badgeLabel;
     private final TextView trainingBadge;
@@ -42,15 +45,20 @@ final class AccountHealthPage {
     private final TextView drawerToggle;
     private final TextView drawerSummary;
     private final LinearLayout drawerContent;
+    private final TextView latencyLatest;
+    private final TextView latencySummary;
+    private final TextView latencyNote;
+    private final TextView networkNote;
+    private final LatencyChart latencyChart;
     private final Shield shield;
     private Dialog dialog;
-    private String probe = "";
     private String trainingNote = "";
-    private long lastProbe;
     private long lastTrainingWrite;
-    private boolean probing;
     private boolean trainingBusy;
     private boolean drawerExpanded;
+    private int[] shownLatency;
+    private int shownProbe = AccountHealth.NO_PROBE;
+    private boolean shownOfficial;
 
     static void show(Activity owner) { new AccountHealthPage(owner).open(); }
 
@@ -82,52 +90,21 @@ final class AccountHealthPage {
 
         LinearLayout heroActions = new LinearLayout(owner);
         heroActions.setOrientation(LinearLayout.HORIZONTAL);
-        TextView rescan = compactAction("重新体检", true, () -> { refresh(); shield.scan(); readTraining(false); });
-        TextView probeQuick = compactAction("检测出口", false, this::confirmProbe);
-        LinearLayout.LayoutParams primaryLp = new LinearLayout.LayoutParams(0, -2, 1f);
-        primaryLp.rightMargin = MarketUi.dp(owner, 8);
-        heroActions.addView(rescan, primaryLp);
-        heroActions.addView(probeQuick, new LinearLayout.LayoutParams(-2, -2));
+        TextView rescan = compactAction("重新体检", true, () -> { refresh(); refreshLatency(); shield.scan(); });
+        heroActions.addView(rescan, new LinearLayout.LayoutParams(0, -2, 1f));
         hero.addView(heroActions, MarketUi.spaced(owner, -2, 10));
 
-        reset = compactAction("确认已搁置 3 天，清除本机提醒", false, this::confirmReset);
-        hero.addView(reset, MarketUi.spaced(owner, -2, 8));
-
-        // 2. Active controls panel: Training privacy + Shell network check grouped tightly
         LinearLayout actionsPanel = panel();
-
-        // Row A: Training privacy ("改进模型")
-        LinearLayout trainingBlock = MarketUi.vertical(owner);
-        LinearLayout trainingHead = rowHeader(TITLES[1]);
-        trainingBadge = pill("待读取", MarketUi.MUTED, MarketUi.SURFACE);
-        trainingHead.addView(trainingBadge);
-        trainingBlock.addView(trainingHead);
-        status[1] = MarketUi.text(owner, "", 12.5f, MarketUi.MUTED);
-        trainingBlock.addView(status[1], MarketUi.spaced(owner, -2, 4));
-        LinearLayout trainingBtns = new LinearLayout(owner);
-        trainingBtns.setOrientation(LinearLayout.HORIZONTAL);
-        trainingDisable = miniChip("关闭改进模型", true, this::confirmDisableTraining);
-        trainingRead = miniChip("检查当前状态", false, () -> readTraining(true));
-        mute[1] = miniChip("取消提醒", false, () -> { AccountHealth.toggle(owner, 1); refresh(); });
-        addChip(trainingBtns, trainingDisable, true);
-        addChip(trainingBtns, trainingRead, true);
-        addChip(trainingBtns, mute[1], false);
-        trainingBlock.addView(trainingBtns, MarketUi.spaced(owner, -2, 8));
-        actionsPanel.addView(trainingBlock);
-
-        actionsPanel.addView(divider(), MarketUi.spaced(owner, MarketUi.dp(owner, 1), 10));
-
-        // Row B: Network exit ("网络连接")
-        LinearLayout netBlock = MarketUi.vertical(owner);
-        LinearLayout netHead = rowHeader(TITLES[2]);
-        TextView netBtn = miniChip("检测访问 Shell 的出口", false, this::confirmProbe);
-        netHead.addView(netBtn);
-        netBlock.addView(netHead);
-        status[2] = MarketUi.text(owner, "", 12.5f, MarketUi.MUTED);
-        netBlock.addView(status[2], MarketUi.spaced(owner, -2, 4));
-        mute[2] = new TextView(owner);
-        mute[2].setVisibility(View.GONE);
-        actionsPanel.addView(netBlock, MarketUi.spaced(owner, -2, 10));
+        LinearLayout latencyHead = rowHeader("DeepSeek 响应延迟");
+        latencyLatest = pill("", MarketUi.ACCENT, MarketUi.SURFACE);
+        latencyHead.addView(latencyLatest);
+        actionsPanel.addView(latencyHead);
+        latencyNote = MarketUi.text(owner, "", 12, MarketUi.MUTED);
+        actionsPanel.addView(latencyNote, MarketUi.spaced(owner, -2, 3));
+        latencyChart = new LatencyChart(owner);
+        actionsPanel.addView(latencyChart, MarketUi.spaced(owner, 66, 6));
+        latencySummary = MarketUi.text(owner, "", 12, MarketUi.MUTED);
+        actionsPanel.addView(latencySummary, MarketUi.spaced(owner, -2, 4));
 
         // 3. Collapsible passive monitoring drawer (Login / Moderation / Quota + recent 10 observations)
         LinearLayout drawerPanel = panel();
@@ -154,6 +131,35 @@ final class AccountHealthPage {
         drawerContent = MarketUi.vertical(owner);
         drawerContent.setVisibility(View.GONE);
         drawerContent.addView(divider(), MarketUi.spaced(owner, MarketUi.dp(owner, 1), 10));
+        protection = MarketUi.text(owner, "", 12.5f, MarketUi.MUTED);
+        drawerContent.addView(protection, MarketUi.spaced(owner, -2, 8));
+        resumePrompts = compactAction("恢复预注入提示词", false, this::confirmResumePrompts);
+        drawerContent.addView(resumePrompts, MarketUi.spaced(owner, -2, 8));
+        reset = compactAction("确认已搁置 3 天，清除本机提醒", false, this::confirmReset);
+        drawerContent.addView(reset, MarketUi.spaced(owner, -2, 8));
+        TextView privacy = MarketUi.text(owner, "官网请求实测超过 400 ms 时会限频查询 IPQuery，无需配置 Token。只对确认地区不匹配的机房计入网络质量扣分；查询服务的出口不一定与官网相同。", 12, MarketUi.MUTED);
+        drawerContent.addView(privacy, MarketUi.spaced(owner, -2, 8));
+        networkNote = MarketUi.text(owner, "", 12, MarketUi.MUTED);
+        drawerContent.addView(networkNote, MarketUi.spaced(owner, -2, 4));
+        drawerContent.addView(divider(), MarketUi.spaced(owner, MarketUi.dp(owner, 1), 8));
+        LinearLayout trainingBlock = MarketUi.vertical(owner);
+        LinearLayout trainingHead = rowHeader(TITLES[1]);
+        trainingBadge = pill("待读取", MarketUi.MUTED, MarketUi.SURFACE);
+        trainingHead.addView(trainingBadge);
+        trainingBlock.addView(trainingHead);
+        status[1] = MarketUi.text(owner, "", 12.5f, MarketUi.MUTED);
+        trainingBlock.addView(status[1], MarketUi.spaced(owner, -2, 4));
+        LinearLayout trainingBtns = new LinearLayout(owner);
+        trainingBtns.setOrientation(LinearLayout.HORIZONTAL);
+        trainingDisable = miniChip("关闭改进模型", true, this::confirmDisableTraining);
+        trainingRead = miniChip("检查当前状态", false, this::readTraining);
+        mute[1] = miniChip("取消提醒", false, () -> { AccountHealth.toggle(owner, 1); refresh(); });
+        addChip(trainingBtns, trainingDisable, true);
+        addChip(trainingBtns, trainingRead, true);
+        addChip(trainingBtns, mute[1], false);
+        trainingBlock.addView(trainingBtns, MarketUi.spaced(owner, -2, 8));
+        drawerContent.addView(trainingBlock, MarketUi.spaced(owner, -2, 8));
+        drawerContent.addView(divider(), MarketUi.spaced(owner, MarketUi.dp(owner, 1), 8));
         addPassiveRow(drawerContent, 0, "查看登录建议", "官网登录",
                 "回到官网确认登录状态。若官网显示明确限制，请使用官网提供的帮助渠道。");
         drawerContent.addView(divider(), MarketUi.spaced(owner, MarketUi.dp(owner, 1), 8));
@@ -195,14 +201,14 @@ final class AccountHealthPage {
 
     private void open() {
         refresh();
+        refreshLatency();
         dialog = ShellPage.show(owner, "防封引擎", body);
-        AccountHealth.listen(owner, this::refresh);
+        AccountHealth.listen(owner, this::refresh, this::refreshLatency);
         dialog.setOnDismissListener(d -> {
-            AccountHealth.listen(owner, null);
+            AccountHealth.listen(owner, null, null);
             shield.stop();
         });
         shield.scan();
-        if (AccountHealth.officialMode(owner)) readTraining(false);
     }
 
     private LinearLayout panel() {
@@ -273,15 +279,15 @@ final class AccountHealthPage {
         MiuiStyle.applyDialog(alert);
     }
 
-    private void readTraining(boolean explicit) {
+    private void readTraining() {
         if (trainingBusy || !AccountHealth.officialMode(owner)) return;
         trainingBusy = true;
-        if (explicit) trainingNote = "正在读取官网设置…";
+        trainingNote = "正在读取官网设置…";
         refresh();
         AccountHealth.trainingControl(owner, "read", raw -> owner.runOnUiThread(() -> {
             if (dialog == null || !dialog.isShowing() || owner.isDestroyed()) return;
             trainingBusy = false;
-            applyTrainingResult(raw, false, explicit);
+            applyTrainingResult(raw, false);
             refresh();
         }));
     }
@@ -302,14 +308,14 @@ final class AccountHealthPage {
                     AccountHealth.trainingControl(owner, "disable", raw -> owner.runOnUiThread(() -> {
                         if (dialog == null || !dialog.isShowing() || owner.isDestroyed()) return;
                         trainingBusy = false;
-                        applyTrainingResult(raw, true, true);
+                        applyTrainingResult(raw, true);
                         refresh();
                     }));
                 }).show();
         MiuiStyle.applyDialog(alert);
     }
 
-    private void applyTrainingResult(String raw, boolean write, boolean explicit) {
+    private void applyTrainingResult(String raw, boolean write) {
         try {
             if (raw != null && raw.startsWith("{")) {
                 JSONObject res = new JSONObject(raw);
@@ -326,17 +332,17 @@ final class AccountHealthPage {
                     }
                 }
                 if ("not-logged-in".equals(state)) {
-                    trainingNote = explicit ? "当前官网未登录或登录已失效" : "";
+                    trainingNote = "当前官网未登录或登录已失效";
                     return;
                 }
                 if ("rate-limited".equals(state)) {
-                    trainingNote = explicit ? "官网请求受限，请稍后再试或手动关闭" : "";
+                    trainingNote = "官网请求受限，请稍后再试或手动关闭";
                     return;
                 }
             }
         } catch (Exception ignored) { }
         trainingNote = write ? "关闭未成功，请返回官网页面在设置中手动关闭"
-                : explicit ? "暂时无法读取官网设置，请确认官网页面已打开" : "";
+                : "暂时无法读取官网设置，请确认官网页面已打开";
     }
 
     private void confirmReset() {
@@ -347,27 +353,12 @@ final class AccountHealthPage {
         MiuiStyle.applyDialog(alert);
     }
 
-    private void confirmProbe() {
-        if (probing || android.os.SystemClock.elapsedRealtime() - lastProbe < 30000 && lastProbe != 0) return;
-        AlertDialog alert = new AlertDialog.Builder(owner).setTitle("检测 Shell 网络出口")
-                .setMessage("Shell 站点会收到本次连接的 IP。检测结果仅用于访问 Shell 的网络诊断。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("开始检测", (d, which) -> {
-                    probing = true;
-                    lastProbe = android.os.SystemClock.elapsedRealtime();
-                    probe = "正在检测 Shell 出口…";
-                    refresh();
-                    shield.scan();
-                    new Thread(() -> {
-                        String result = AccountHealthNetwork.probe();
-                        owner.runOnUiThread(() -> {
-                            if (!dialog.isShowing() || owner.isDestroyed()) return;
-                            probing = false;
-                            probe = result;
-                            refresh();
-                        });
-                    }, "shell-network-check").start();
-                }).show();
+    private void confirmResumePrompts() {
+        String key = AccountHealth.accountKey(owner);
+        AlertDialog alert = new AlertDialog.Builder(owner).setTitle("确认恢复预注入提示词？")
+                .setMessage("只恢复你原先配置的提示词，不会恢复仍被暂停的记忆和工具调用。请确认要继续。")
+                .setNegativeButton("保持暂停", null)
+                .setPositiveButton("确认恢复", (d, which) -> AccountHealth.resumePrompts(owner, key)).show();
         MiuiStyle.applyDialog(alert);
     }
 
@@ -379,31 +370,28 @@ final class AccountHealthPage {
         int quotaWeek = AccountHealthState.count(state.quotas, now, 7 * AccountHealthState.DAY);
         boolean official = AccountHealth.officialMode(owner);
         boolean account = AccountHealth.hasAccount(owner);
+        String checkedNetwork = AccountHealth.networkNote(owner);
+        networkNote.setText(checkedNetwork.isEmpty() ? "尚无可用的网络分类结果" : checkedNetwork);
         boolean quotaActive = state.quotaActive &&
                 AccountHealthState.count(state.quotas, now, AccountHealthState.DAY) > 0;
-        boolean attention = state.restricted || state.losses > 0 && !state.muted(0)
-                || "on".equals(state.training) && !state.muted(1)
-                || (moderationHour >= 3 || moderationDay >= 6) && !state.muted(3)
-                || (quotaActive || quotaWeek >= 3) && !state.muted(4);
+        double score = state.score(now);
+        int level = state.level(now);
+        heading.setText(!official ? "当前为自接 API 模式" : !account ? "等待官网账号状态"
+                : "当前分数 " + (score == (int) score ? Integer.toString((int) score) : Double.toString(score)) + " / 100");
+        subtitle.setText(state.high() ? AccountHealth.HIGH_MESSAGE
+                : level == 3 ? "已启动强保护 · 展开下方查看"
+                : official ? "本机评分，不代表官网风控结论" : "切回官网模式后恢复监测");
+        shield.setState(Math.min(2, level));
+        badgeLabel.setText(!account ? "● 待观测" : level == 3 ? "● 红色强预警"
+                : level == 2 ? "● 红色预警" : level == 1 ? "● 黄色预警" : "● 运行平稳");
+        badgeLabel.setTextColor(level >= 2 ? 0xffd74b59 : level == 1 ? 0xffd4932d : 0xff315fef);
 
-        heading.setText(!official ? "当前为自接 API 模式" : state.high() ? AccountHealth.HIGH_MESSAGE
-                : attention ? "有项目需要留意" : account ? "最近观测概况" : "等待官网账号状态");
-        if (state.high() && !state.canReset(now)) {
-            subtitle.setText("已观测到 " + state.losses + " 次独立失效 · 建议至少搁置至 " + formatTime(state.restUntil()));
-        } else if (!official) {
-            subtitle.setText("切回官网模式后自动恢复观测与开关控制");
-        } else if (attention) {
-            subtitle.setText("on".equals(state.training) && !state.muted(1)
-                    ? "「改进模型」处于开启状态，可直接一键关闭"
-                    : "被动监测发现波动 · 可展开下方收纳箱查看");
-        } else {
-            subtitle.setText("被动监测已在后台静默记录 · 拖动可旋转 3D 护盾");
-        }
-
-        int shieldMode = state.high() ? 2 : attention ? 1 : 0;
-        shield.setState(shieldMode);
-        badgeLabel.setText(state.high() ? "● 高危预警" : attention ? "● 需留意" : "● 运行平稳");
-        badgeLabel.setTextColor(shieldMode == 2 ? 0xffd74b59 : shieldMode == 1 ? 0xffd4932d : 0xff315fef);
+        protection.setText(state.featuresLocked
+                ? (state.promptPaused ? "预注入提示词、记忆和工具调用已暂停。" : "已确认恢复预注入提示词。记忆和工具调用仍暂停。")
+                    + "分数恢复到 30 分且不再处于两次掉登录的强预警时，记忆和工具按原设置恢复。"
+                : state.promptPaused ? "记忆和工具已恢复原设置；预注入提示词仍需确认恢复。" : "");
+        protection.setVisibility(state.featuresLocked || state.promptPaused ? View.VISIBLE : View.GONE);
+        resumePrompts.setVisibility(state.promptPaused ? View.VISIBLE : View.GONE);
 
         String checked = state.observedAt == 0 ? "尚无登录观测"
                 : state.restricted ? "官网报告发言受限" : state.signedIn ? "上次观测时已登录" : "登录失效";
@@ -424,14 +412,14 @@ final class AccountHealthPage {
         trainingRead.setEnabled(canControl);
         trainingRead.setAlpha(canControl ? 1f : 0.55f);
 
-        status[2].setText(AccountHealthNetwork.local(owner) + (probe.isEmpty() ? "" : "\n" + probe));
         status[3].setText(account ? "已观测到的审核提示 · 近 1 小时 " + moderationHour + " 次，近 24 小时 " + moderationDay + " 次" : "尚无官网观测");
         status[4].setText(account ? (quotaActive ? "最近观测到额度已用尽\n" : "") + "近 7 天已观测到 " + quotaWeek + " 次额度用尽" : "尚无官网观测");
 
         String loginBrief = state.losses > 0 ? "登录 失效×" + state.losses : state.signedIn ? "登录 正常" : "登录 待观测";
         String modBrief = "审核 " + moderationDay + "次";
         String quotaBrief = quotaActive ? "额度 用尽" : "额度 正常";
-        drawerSummary.setText(loginBrief + " · " + modBrief + " · " + quotaBrief + " · " + state.recent.length() + " 条记录");
+        String trainingBrief = "on".equals(state.training) && !state.muted(1) ? " · 改进模型开启" : "";
+        drawerSummary.setText(loginBrief + " · " + modBrief + " · " + quotaBrief + trainingBrief);
 
         StringBuilder history = new StringBuilder();
         for (int i = state.recent.length() - 1; i >= Math.max(0, state.recent.length() - 10); i--) {
@@ -445,10 +433,52 @@ final class AccountHealthPage {
         timeline.setText(history.length() == 0 ? "尚无近期观测" : history);
         reset.setVisibility(state.canReset(now) ? View.VISIBLE : View.GONE);
         for (int i = 0; i < mute.length; i++) {
+            if (mute[i] == null) continue;
             mute[i].setText(state.muted(i) ? "恢复提醒" : "取消提醒");
-            mute[i].setVisibility(!account || i == 2 || i == 0 && state.high() ? View.GONE : View.VISIBLE);
+            mute[i].setVisibility(!account || i == 0 && state.high() ? View.GONE : View.VISIBLE);
         }
         updateDrawerVisibility();
+    }
+
+    private void refreshLatency() {
+        int[] values = AccountHealth.latency(owner);
+        boolean sampled = values.length > 0;
+        boolean official = sampled || AccountHealth.officialMode(owner);
+        int probe = AccountHealth.probeResult(owner);
+        latencyLatest.setVisibility(sampled || probe > 0 ? View.VISIBLE : View.GONE);
+        latencyChart.setVisibility(official ? View.VISIBLE : View.GONE);
+        long now = SystemClock.elapsedRealtime();
+        latencyChart.update(AccountHealth.trend(owner), now);
+        long age = sampled ? Math.max(0, (now - AccountHealth.latencyAt(owner)) / 1000) : 0;
+        String timing = "最近 60 秒 · 蓝：官网实测 · 紫：空闲探测";
+        if (sampled) timing += age == 0 ? " · 刚刚实测" : " · " + (age < 60 ? age + " 秒" : age / 60 + " 分钟") + "前实测";
+        if (probe == -403 || probe == -429) timing += " · 空闲探测已停止（HTTP " + -probe + "）";
+        else if (probe <= 0 && probe != AccountHealth.NO_PROBE) timing += " · 空闲探测未成功";
+        if (!timing.contentEquals(latencyNote.getText())) latencyNote.setText(timing);
+        if (shownLatency == values && shownProbe == probe && shownOfficial == official) return;
+        shownLatency = values;
+        shownProbe = probe;
+        shownOfficial = official;
+        if (!sampled) {
+            latencyLatest.setText(probe > 0 ? "探测 " + probe + " ms" : "");
+            latencyLatest.setContentDescription(latencyLatest.getText());
+            latencySummary.setText(!official ? "切回官网模式后开始采样"
+                    : probe > 0 ? "空闲探测 · 不等同于聊天响应耗时" : "等待官网请求产生样本");
+            return;
+        }
+
+        int min = values[0], max = values[0];
+        long sum = 0;
+        for (int value : values) {
+            min = Math.min(min, value);
+            max = Math.max(max, value);
+            sum += value;
+        }
+        latencyLatest.setText(values[values.length - 1] + " ms");
+        latencyLatest.setContentDescription("最新延迟 " + latencyLatest.getText());
+        latencySummary.setText("最近 " + values.length + " 次 · 平均 "
+                + Math.round((double) sum / values.length) + " ms · " + min + "–" + max + " ms"
+                + (probe > 0 ? " · 探测 " + probe + " ms" : ""));
     }
 
     private static String eventLabel(String kind) {
@@ -459,6 +489,8 @@ final class AccountHealthPage {
             case "training-on": return "改进模型已开启";
             case "training-off": return "改进模型已关闭";
             case "moderation": return "观察到内容审核提示";
+            case "retention": return "防撤回已生效";
+            case "network-change": return "网络切换已计入本机评分";
             case "quota": return "观察到官网额度用尽";
             case "quota-cleared": return "观察到官网额度恢复";
             case "warning-cleared": return "已清除本机高危提醒";
@@ -469,6 +501,74 @@ final class AccountHealthPage {
     static String formatTime(long time) {
         return DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(time));
     }
+
+    private static final class LatencyChart extends View {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private static final long WINDOW_MS = 60000;
+        private final float inset;
+        private AccountHealth.Trend trend;
+        private long tick;
+
+        LatencyChart(Activity owner) {
+            super(owner);
+            inset = MarketUi.dp(owner, 5);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
+
+        void update(AccountHealth.Trend values, long now) {
+            trend = values;
+            tick = now;
+            invalidate();
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float left = inset, right = getWidth() - inset, bottom = getHeight() - inset;
+            float height = bottom - inset;
+            if (right <= left || height <= 0) return;
+            paint.setColor(MarketUi.BORDER);
+            paint.setStrokeWidth(MarketUi.dp(getContext(), 1));
+            for (int i = 0; i < 3; i++) {
+                float y = bottom - height * i / 2;
+                canvas.drawLine(left, y, right, y, paint);
+            }
+
+            for (long ago = tick % 10000; ago < WINDOW_MS; ago += 10000) {
+                float x = right - (right - left) * ago / WINDOW_MS;
+                canvas.drawLine(x, inset, x, bottom, paint);
+            }
+            if (trend == null) return;
+            int first = (trend.next + trend.at.length - trend.count) % trend.at.length;
+            int peak = 50;
+            for (int i = 0; i < trend.count; i++) {
+                int p = (first + i) % trend.at.length;
+                if (tick - trend.at[p] <= WINDOW_MS) peak = Math.max(peak, Math.abs(trend.ms[p]));
+            }
+            float lastX = 0, lastY = 0;
+            long lastAt = 0;
+            boolean hasLast = false, lastProbe = false;
+            paint.setStrokeWidth(MarketUi.dp(getContext(), 2));
+            for (int i = 0; i < trend.count; i++) {
+                int p = (first + i) % trend.at.length;
+                long at = trend.at[p], ago = Math.max(0, tick - at);
+                if (ago > WINDOW_MS) continue;
+                int ms = trend.ms[p];
+                boolean probe = ms < 0;
+                float x = right - (right - left) * ago / WINDOW_MS;
+                float y = bottom - height * Math.abs(ms) / peak;
+                paint.setColor(probe ? 0xff8b54bf : MarketUi.ACCENT);
+                if (hasLast && lastProbe == probe && at - lastAt <= (probe ? 33000 : 3000))
+                    canvas.drawLine(lastX, lastY, x, y, paint);
+                canvas.drawCircle(x, y, inset * .5f, paint);
+                lastAt = at;
+                lastX = x;
+                lastY = y;
+                lastProbe = probe;
+                hasLast = true;
+            }
+        }
+    }
+
     /** True 3D extruded evolution of the classic v1 shield + dual tilted orbital rings. */
     private static final class Shield extends View {
         private static final int RING_POINTS = 44;
