@@ -13,10 +13,13 @@ import android.graphics.RadialGradient;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.SystemClock;
+import android.text.InputType;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.animation.LinearInterpolator;
+import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.TextView;
@@ -46,6 +49,8 @@ final class AccountHealthPage {
     private final LinearLayout drawerContent;
     private final TextView latencyLatest;
     private final TextView latencySummary;
+    private final TextView latencyNote;
+    private final TextView networkNote;
     private final LatencyChart latencyChart;
     private final Shield shield;
     private Dialog dialog;
@@ -93,7 +98,7 @@ final class AccountHealthPage {
         latencyLatest = pill("", MarketUi.ACCENT, MarketUi.SURFACE);
         latencyHead.addView(latencyLatest);
         actionsPanel.addView(latencyHead);
-        TextView latencyNote = MarketUi.text(owner, "官网请求首字节耗时 · 含服务端处理", 12, MarketUi.MUTED);
+        latencyNote = MarketUi.text(owner, "", 12, MarketUi.MUTED);
         actionsPanel.addView(latencyNote, MarketUi.spaced(owner, -2, 3));
         latencyChart = new LatencyChart(owner);
         actionsPanel.addView(latencyChart, MarketUi.spaced(owner, 66, 6));
@@ -131,8 +136,12 @@ final class AccountHealthPage {
         drawerContent.addView(resumePrompts, MarketUi.spaced(owner, -2, 8));
         reset = compactAction("确认已搁置 3 天，清除本机提醒", false, this::confirmReset);
         drawerContent.addView(reset, MarketUi.spaced(owner, -2, 8));
-        TextView privacy = MarketUi.text(owner, "延迟超过 400 ms 时，应用会限频查询 IPinfo，必要时查询 IPPure。服务商只能看到各自收到的请求出口，不一定与官网相同。", 12, MarketUi.MUTED);
+        TextView privacy = MarketUi.text(owner, "官网实测超过 400 ms 时，应用会限频查询 IPinfo。检测到地区不匹配的机房后，才查询 IPPure。检测到的是访问查询服务的出口，不一定与官网相同。", 12, MarketUi.MUTED);
         drawerContent.addView(privacy, MarketUi.spaced(owner, -2, 8));
+        networkNote = MarketUi.text(owner, "", 12, MarketUi.MUTED);
+        drawerContent.addView(networkNote, MarketUi.spaced(owner, -2, 4));
+        drawerContent.addView(miniChip("配置 IPinfo Core", false, this::configureIpinfo),
+                MarketUi.spaced(owner, -2, 4));
         drawerContent.addView(divider(), MarketUi.spaced(owner, MarketUi.dp(owner, 1), 8));
         LinearLayout trainingBlock = MarketUi.vertical(owner);
         LinearLayout trainingHead = rowHeader(TITLES[1]);
@@ -337,6 +346,35 @@ final class AccountHealthPage {
                 : "暂时无法读取官网设置，请确认官网页面已打开";
     }
 
+    private void configureIpinfo() {
+        EditText token = new EditText(owner);
+        token.setSingleLine(true);
+        token.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        token.setHint(AccountHealth.ipinfoToken(owner).isEmpty() ? "IPinfo Core Token" : "输入新 Token 以替换");
+        LinearLayout fields = MarketUi.vertical(owner);
+        int inset = MarketUi.dp(owner, 20);
+        fields.setPadding(inset, 0, inset, 0);
+        fields.addView(token);
+        AlertDialog alert = new AlertDialog.Builder(owner).setTitle("配置 IPinfo Core")
+                .setMessage("使用你自己的 IPinfo Core Token。仅保存于本机，只发给 IPinfo；不填时，免费查询不一定能识别机房。")
+                .setView(fields)
+                .setNegativeButton("取消", null)
+                .setNeutralButton("移除 Token", (d, which) -> { AccountHealth.setIpinfoToken(owner, ""); refresh(); })
+                .setPositiveButton("保存", null)
+                .show();
+        MiuiStyle.applyDialog(alert);
+        alert.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String value = token.getText().toString().trim();
+            if (!value.matches("[A-Za-z0-9._~-]{1,128}")) {
+                token.setError("请输入有效的 IPinfo Token");
+                return;
+            }
+            AccountHealth.setIpinfoToken(owner, value);
+            refresh();
+            alert.dismiss();
+        });
+    }
+
     private void confirmReset() {
         AlertDialog alert = new AlertDialog.Builder(owner).setTitle("清除本机高危提醒")
                 .setMessage("请先确认已按建议搁置账号至少 3 天。清除后会重新记录登录失效。")
@@ -362,6 +400,8 @@ final class AccountHealthPage {
         int quotaWeek = AccountHealthState.count(state.quotas, now, 7 * AccountHealthState.DAY);
         boolean official = AccountHealth.officialMode(owner);
         boolean account = AccountHealth.hasAccount(owner);
+        String checkedNetwork = AccountHealth.networkNote(owner);
+        networkNote.setText(checkedNetwork.isEmpty() ? "尚无可用的网络分类结果" : checkedNetwork);
         boolean quotaActive = state.quotaActive &&
                 AccountHealthState.count(state.quotas, now, AccountHealthState.DAY) > 0;
         double score = state.score(now);
@@ -433,15 +473,21 @@ final class AccountHealthPage {
     private void refreshLatency() {
         int[] values = AccountHealth.latency(owner);
         boolean sampled = values.length > 0;
+        boolean official = sampled || AccountHealth.officialMode(owner);
         latencyLatest.setVisibility(sampled ? View.VISIBLE : View.GONE);
-        latencyChart.setVisibility(sampled ? View.VISIBLE : View.GONE);
+        latencyChart.setVisibility(official ? View.VISIBLE : View.GONE);
+        long now = SystemClock.elapsedRealtime();
+        long age = sampled ? Math.max(0, (now - AccountHealth.latencyAt(owner)) / 1000) : 0;
+        String timing = "官网请求首字节耗时 · 含服务端处理";
+        if (sampled) timing += age == 0 ? " · 刚刚实测" : " · " + (age < 60 ? age + " 秒" : age / 60 + " 分钟") + "前实测";
+        if (!timing.contentEquals(latencyNote.getText())) latencyNote.setText(timing);
         if (!sampled) {
-            latencyLatest.setText("");
-            latencySummary.setText(AccountHealth.officialMode(owner)
-                    ? "等待官网请求产生样本" : "切回官网模式后开始采样");
-            latencyChart.update(values, 0);
+            String summary = official ? "等待官网请求产生样本" : "切回官网模式后开始采样";
+            if (!summary.contentEquals(latencySummary.getText())) latencySummary.setText(summary);
+            latencyChart.update(values, 0, now);
             return;
         }
+        if (!latencyChart.updateAge(values, now)) return;
 
         int min = values[0], max = values[0];
         long sum = 0;
@@ -454,7 +500,7 @@ final class AccountHealthPage {
         latencyLatest.setContentDescription("最新延迟 " + latencyLatest.getText());
         latencySummary.setText("最近 " + values.length + " 次 · 平均 "
                 + Math.round((double) sum / values.length) + " ms · " + min + "–" + max + " ms");
-        latencyChart.update(values, max);
+        latencyChart.update(values, max, now);
     }
 
     private static String eventLabel(String kind) {
@@ -485,6 +531,7 @@ final class AccountHealthPage {
         private final float inset;
         private int[] samples;
         private int max;
+        private long tick;
 
         LatencyChart(Activity owner) {
             super(owner);
@@ -493,15 +540,22 @@ final class AccountHealthPage {
             setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         }
 
-        void update(int[] values, int peak) {
-            if (samples == values) return;
+        boolean updateAge(int[] values, long now) {
+            if (samples != values) return true;
+            tick = now;
+            invalidate();
+            return false;
+        }
+
+        void update(int[] values, int peak, long now) {
             samples = values;
             max = Math.max(50, peak);
+            tick = now;
             invalidate();
         }
 
         @Override protected void onDraw(Canvas canvas) {
-            if (samples == null || samples.length == 0) return;
+            if (samples == null) return;
             float left = inset, right = getWidth() - inset, bottom = getHeight() - inset;
             float height = bottom - inset;
             if (right <= left || height <= 0) return;
@@ -511,6 +565,14 @@ final class AccountHealthPage {
                 float y = bottom - height * i / 2;
                 canvas.drawLine(left, y, right, y, paint);
             }
+
+            // A separate live indicator moves even when no new request is measured.
+            paint.setColor(MarketUi.ACCENT);
+            float pulse = 1 - Math.abs(tick % 1800 - 900) / 900f;
+            paint.setAlpha(75 + (int) (150 * pulse));
+            canvas.drawCircle(right, inset, inset * (.44f + .16f * pulse), paint);
+            paint.setAlpha(255);
+            if (samples.length == 0) return;
 
             float x = right, y = bottom - height * samples[0] / max;
             if (samples.length > 1) {
