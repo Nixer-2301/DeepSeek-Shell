@@ -456,15 +456,13 @@ public class AccountHealthUiTest {
         assertFalse(AccountHealth.toolsPaused(owner));
     }
 
-    @Test public void providerEnrichmentRequiresSameIpAndKnownFields() throws Exception {
+    @Test public void ipinfoDeductionsRequireMatchingIpAndForeignHosting() throws Exception {
         JSONObject observed = new JSONObject().put("ip", "8.8.8.8").put("country", "TW");
         JSONObject geo = new JSONObject().put("country_code", "TW").put("timezone", "Asia/Taipei");
         JSONObject as = new JSONObject().put("type", "hosting");
         JSONObject lookup = new JSONObject().put("ip", "8.8.8.8").put("geo", geo)
                 .put("as", as).put("is_anycast", true);
-        JSONObject pure = new JSONObject().put("ip", "8.8.8.8").put("isBroadcast", true).put("fraudScore", 60);
         java.util.Locale local = java.util.Locale.CHINA;
-        int[] pureCalls = {0};
         java.util.function.BiFunction<String, String, JSONObject> fetch = (url, token) -> {
             switch (url) {
                 case "https://ipinfo.io/json":
@@ -473,33 +471,29 @@ public class AccountHealthUiTest {
                 case "https://api.ipinfo.io/lookup/8.8.8.8":
                     assertEquals("test-token", token);
                     return lookup.isNull("ip") ? null : lookup;
-                case "https://my.ippure.com/v1/info":
-                    assertEquals("", token);
-                    pureCalls[0]++;
-                    return pure.isNull("ip") ? null : pure;
                 default:
                     throw new AssertionError(url);
             }
         };
         AccountHealthNetwork.Result result = AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch);
-        assertEquals(20, result.quality);
+        assertEquals(5, result.quality);
         AccountHealthState state = new AccountHealthState(new JSONObject());
         assertTrue(state.observeNetwork("ip-key", result.quality, result.mismatch(local, local, "Asia/Shanghai"), 1000));
-        assertEquals(80d, state.score(1000), 0d);
+        assertEquals(95d, state.score(1000), 0d);
+        assertFalse(state.observeNetwork("ip-key", result.quality, true, 1001));
+        assertTrue(state.observeNetwork("other-ip-key", result.quality, true, 1002));
+        assertEquals(90.5d, state.score(1002), 0d);
         assertTrue(result.note.contains("Anycast"));
-        assertEquals(1, pureCalls[0]);
         assertFalse(result.mismatch(java.util.Locale.TAIWAN, local, "Asia/Shanghai"));
         assertEquals(0, AccountHealthNetwork.check("test-token", local, local, "Asia/Taipei", fetch).quality);
         geo.put("country_code", "CN");
         assertEquals(0, AccountHealthNetwork.check("test-token", java.util.Locale.US, java.util.Locale.US,
                 "America/New_York", fetch).quality);
-        assertEquals(1, pureCalls[0]);
 
         geo.put("country_code", "TW");
-        pure.put("ip", "1.1.1.1");
-        assertEquals(5, AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).quality);
-        pure.remove("ip"); // A provider error (including HTTP 403/429) is not a risk score.
-        assertEquals(5, AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).quality);
+        lookup.put("ip", "1.1.1.1");
+        assertEquals(0, AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).quality);
+        lookup.put("ip", "8.8.8.8");
         as.put("type", "isp");
         assertEquals(0, AccountHealthNetwork.check("test-token", local, local, "Asia/Shanghai", fetch).quality);
         lookup.put("private", true);
@@ -511,7 +505,6 @@ public class AccountHealthUiTest {
         assertEquals("", AccountHealthNetwork.check("", local, local, "Asia/Shanghai", fetch).ip);
         observed.put("ip", "8.8.8.8").put("anycast", true);
         assertEquals(0, AccountHealthNetwork.check("", local, local, "Asia/Shanghai", fetch).quality);
-        assertEquals(3, pureCalls[0]);
     }
 
     private static void expandDrawer(View root) {

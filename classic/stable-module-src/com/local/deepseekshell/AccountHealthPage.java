@@ -136,7 +136,7 @@ final class AccountHealthPage {
         drawerContent.addView(resumePrompts, MarketUi.spaced(owner, -2, 8));
         reset = compactAction("确认已搁置 3 天，清除本机提醒", false, this::confirmReset);
         drawerContent.addView(reset, MarketUi.spaced(owner, -2, 8));
-        TextView privacy = MarketUi.text(owner, "官网实测超过 400 ms 时，应用会限频查询 IPinfo。检测到地区不匹配的机房后，才查询 IPPure。检测到的是访问查询服务的出口，不一定与官网相同。", 12, MarketUi.MUTED);
+        TextView privacy = MarketUi.text(owner, "官网实测超过 400 ms 时，应用会限频查询 IPinfo。只对确认地区不匹配的机房计入网络质量扣分；检测到的出口不一定与官网相同。", 12, MarketUi.MUTED);
         drawerContent.addView(privacy, MarketUi.spaced(owner, -2, 8));
         networkNote = MarketUi.text(owner, "", 12, MarketUi.MUTED);
         drawerContent.addView(networkNote, MarketUi.spaced(owner, -2, 4));

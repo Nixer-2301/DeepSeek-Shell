@@ -15,7 +15,6 @@ import org.json.JSONObject;
 final class AccountHealthNetwork {
     private static final String IPINFO = "https://ipinfo.io/json";
     private static final String IPINFO_LOOKUP = "https://api.ipinfo.io/lookup/";
-    private static final String IPPURE = "https://my.ippure.com/v1/info";
 
     private AccountHealthNetwork() {}
 
@@ -80,26 +79,9 @@ final class AccountHealthNetwork {
                 : hostingFlag instanceof Boolean || type.matches("education|government|business") ? "非机房"
                 : token.isEmpty() ? "类型未知（未配置 IPinfo Core）" : "类型未知（IPinfo 未返回有效分类）";
         String label = "IPinfo 出口 " + country + (anycast ? " · Anycast" : "") + " · " + status;
-        Result route = new Result(address, country, zone, 0, label);
-        if (!route.mismatch(app, system, deviceZone))
-            return new Result(address, country, zone, 0, label + " · 地区免扣");
-        if (!hosting) return route;
-
-        // The documented IPPure endpoint observes its own connection. Never mix different egresses.
-        JSONObject pure = fetch.apply(IPPURE, "");
-        if (pure == null)
-            return new Result(address, country, zone, 5, label + " · IPPure 查询未成功");
-        if (!address.equals(ip(pure)) || privateAddress(pure))
-            return new Result(address, country, zone, 5, label + " · IPPure 未验证同一出口");
-
-        boolean broadcast = Boolean.TRUE.equals(pure.opt("isBroadcast"));
-        Object risk = pure.opt("fraudScore");
-        double value = risk instanceof Number ? ((Number) risk).doubleValue() : -1;
-        boolean hasRisk = value >= 0 && value <= 100;
-        int quality = 5 + (broadcast ? 5 : 0) + (hasRisk && value >= 60 ? 10 : 0);
-        return new Result(address, country, zone, quality,
-                label + (broadcast ? " · 非原生" : "")
-                        + (hasRisk ? " · IPPure 风险值 " + risk + "/100" : " · IPPure 未返回有效风险值"));
+        Result route = new Result(address, country, zone, hosting ? 5 : 0, label);
+        return route.mismatch(app, system, deviceZone) ? route
+                : new Result(address, country, zone, 0, label + " · 地区免扣");
     }
 
     private static Result unavailable(String note) { return new Result("", "", "", 0, note); }
