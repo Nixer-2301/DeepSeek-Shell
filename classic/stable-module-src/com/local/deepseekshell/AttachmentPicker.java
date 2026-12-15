@@ -11,7 +11,7 @@ import android.webkit.WebChromeClient;
 import java.io.FileNotFoundException;
 import java.io.IOException;
 import java.io.InputStream;
-import java.util.ArrayList;
+import java.util.LinkedHashSet;
 
 /** Opens a document provider, with a broad file-provider fallback for OEM devices. */
 public final class AttachmentPicker {
@@ -39,12 +39,18 @@ public final class AttachmentPicker {
         intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
         if (ChooserFallback.OPEN_DOCUMENT.equals(action))
             intent.addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-        ArrayList<String> types = new ArrayList<>();
+        LinkedHashSet<String> types = new LinkedHashSet<>();
         if (accepted != null) for (String value : accepted) {
-            if (value != null && value.matches("[A-Za-z0-9.+*-]+/[A-Za-z0-9.+*-]+"))
-                types.add(value);
+            if (value == null) continue;
+            for (String item : value.split(",")) {
+                String type = item.trim().toLowerCase(java.util.Locale.ROOT);
+                // An extension or wildcard mixed with MIME filters must not hide valid files.
+                if (!type.matches("[a-z0-9.+-]+/[a-z0-9.+*-]+")) return intent;
+                types.add(type);
+            }
         }
-        if (!types.isEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
+        if (types.size() == 1) intent.setType(types.iterator().next());
+        else if (!types.isEmpty()) intent.putExtra(Intent.EXTRA_MIME_TYPES, types.toArray(new String[0]));
         return intent;
     }
 
@@ -80,7 +86,7 @@ public final class AttachmentPicker {
     /** FileChooserParams does not handle every OEM gallery's EXTRA_STREAM result. */
     public static Uri[] parseResult(Activity activity, int resultCode, Intent data) {
         if (resultCode != Activity.RESULT_OK || data == null) return null;
-        ArrayList<Uri> selected = new ArrayList<>();
+        LinkedHashSet<Uri> selected = new LinkedHashSet<>();
         ClipData clips = data.getClipData();
         if (clips != null) for (int index = 0; index < clips.getItemCount(); index++) {
             Uri uri = clips.getItemAt(index).getUri();
@@ -88,8 +94,18 @@ public final class AttachmentPicker {
         }
         if (selected.isEmpty() && data.getData() != null) selected.add(data.getData());
         if (selected.isEmpty()) {
-            Object stream = data.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (stream instanceof Uri) selected.add((Uri) stream);
+            try {
+                android.os.Bundle extras = data.getExtras();
+                Object stream = extras == null ? null : extras.get(Intent.EXTRA_STREAM);
+                if (stream instanceof Uri) selected.add((Uri) stream);
+                else if (stream instanceof Iterable<?>) {
+                    for (Object item : (Iterable<?>) stream) if (item instanceof Uri) selected.add((Uri) item);
+                } else if (stream instanceof Object[]) {
+                    for (Object item : (Object[]) stream) if (item instanceof Uri) selected.add((Uri) item);
+                }
+            } catch (RuntimeException malformedResult) {
+                return null;
+            }
         }
         return selected.isEmpty() ? null : selected.toArray(new Uri[0]);
     }

@@ -34,7 +34,7 @@ public final class ToolDiagnostics {
         return thread;
     });
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static java.lang.ref.WeakReference<Object> diagnosticPort = new java.lang.ref.WeakReference<>(null);
+    private static volatile java.lang.ref.WeakReference<Object> diagnosticPort = new java.lang.ref.WeakReference<>(null);
     private static final Set<String> FIELDS = new HashSet<>(Arrays.asList(
             "traceId", "phase", "round", "rounds", "transport", "method", "httpStatus", "responseBytes",
             "messageId", "requestMessageId", "responseMessageId", "parentMessageId", "currentMessageId",
@@ -108,7 +108,7 @@ public final class ToolDiagnostics {
     }
 
     static void nativePhase(Activity activity, String event, int status) {
-        if (!isEnabled(activity)) return;
+        if (diagnosticPort.get() == null || !isEnabled(activity)) return;
         MAIN.post(() -> {
             Object port = diagnosticPort.get(); if (port == null) return;
             try {

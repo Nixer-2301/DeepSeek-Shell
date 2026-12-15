@@ -30,7 +30,14 @@
   const refreshPage='先复制草稿，再点悬浮球里的「刷新页面」。';
   let noticeTimer;
   function notify(text,temporary=false,kind='warning'){let el=document.getElementById('shell-official-status');clearTimeout(noticeTimer);if(host.notice&&host.notice(text,temporary?'info':kind)!==false){el?.remove?.();return;}if(!document.body){document.addEventListener('DOMContentLoaded',()=>notify(text,temporary,kind),{once:true});return;}if(!el){el=document.createElement('div');el.id='shell-official-status';el.setAttribute('role','status');el.style.cssText='position:fixed;top:8px;left:12px;right:12px;background:#fff3d8;color:#563700;padding:10px;border-radius:10px;z-index:2147483647;font:13px sans-serif';document.body.append(el);}el.hidden=false;el.textContent=text;noticeTimer=setTimeout(()=>{el.hidden=true;},temporary?1500:window.ShellNative?.connected===false?10000:2500);}
-  function persist(){if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));const data=P.copy(archive);const pending=writes.then(()=>host.save(data));writes=pending.catch(error=>notify(window.ShellNative?.connected===false?error.message:'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。'));return pending;}
+  function persist(){
+    if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));
+    if(saveTimer){clearTimeout(saveTimer);saveTimer=null;}
+    const write=host.prepareSave?host.prepareSave(archive):host.save.bind(host,P.copy(archive));
+    const pending=writes.then(write);
+    writes=pending.catch(error=>notify(window.ShellNative?.connected===false?error.message:'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。'));
+    return pending;
+  }
   function save(){if(saveTimer)return;saveTimer=setTimeout(()=>{saveTimer=null;persist().catch(()=>{});},150);}
   const usagePending=new Set();
   function reportRetention(key){const record=archive.records[key];if(!host.usage||!record?.usageEventId||record.usageQueued||usagePending.has(record.usageEventId))return;const id=record.usageEventId;usagePending.add(id);Promise.resolve().then(()=>host.usage({event_id:id,kind:'retention_success'})).then(()=>{if(archive.records[key]?.usageEventId===id){archive.records[key].usageQueued=true;save();}}).catch(()=>{}).finally(()=>usagePending.delete(id));}
@@ -521,10 +528,11 @@
   function toolProjection(session,messages,meta){
     const agent=window.ShellToolsAgent,hidden=new Set(),parents=new Map(),finals=new Map(),handled=new Set();
     for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session){handled.add(r.messageId);if(r.final||agent&&(r.phase==='failed'||r.skillRequests))finals.set(r.messageId,toolDisplay(r));for(const id of r.hiddenIds||[]){hidden.add(id);parents.set(id,r.messageId);}}
-    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session)diagnostic('history_tool_projection',{phase:r.phase||'unknown',messageId:r.messageId,currentMessageId:meta?.current_message_id??0,hiddenCount:(r.hiddenIds||[]).length,historyCount:messages.length,hasFinal:!!r.final,finalLength:r.final?.length||0,visibleMessagePresent:messages.some(message=>message.message_id===r.messageId)});
+    const messageIds=handled.size?new Set(messages.map(message=>message.message_id)):null;
+    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===session)diagnostic('history_tool_projection',{phase:r.phase||'unknown',messageId:r.messageId,currentMessageId:meta?.current_message_id??0,hiddenCount:(r.hiddenIds||[]).length,historyCount:messages.length,hasFinal:!!r.final,finalLength:r.final?.length||0,visibleMessagePresent:messageIds.has(r.messageId)});
     if(meta&&hidden.has(meta.current_message_id)){const previous=meta.current_message_id;meta.current_message_id=parents.get(previous);diagnostic('history_current_remapped',{currentMessageId:previous,parentMessageId:meta.current_message_id,historyCount:messages.length});}
     const shown=messages.filter(m=>!hidden.has(m.message_id)).map(m=>{
-      const copy=P.copy(m);if(parents.has(copy.parent_id))copy.parent_id=parents.get(copy.parent_id);
+      const copy={...m};if(parents.has(copy.parent_id))copy.parent_id=parents.get(copy.parent_id);
       if(copy.role==='ASSISTANT'&&!finals.has(copy.message_id)){
         const raw=P.messageText(copy);
         if(P.ToolProtocol.parse(raw).hasProtocol)copy.fragments=replaceReply(copy.fragments,P.ToolProtocol.display(raw,!!agent&&handled.has(copy.message_id)));
@@ -624,9 +632,19 @@
       return r;
     })();toolRuns.set(runKey,work);work.finally(()=>toolRuns.delete(runKey));return work;
   }
-  function displaySession(meta,record,messages){
+  function hiddenToolParents(){
+    const result=new Map();
+    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.hiddenIds?.length){
+      if(!result.has(r.session))result.set(r.session,new Map());
+      const parents=result.get(r.session);
+      for(const id of r.hiddenIds)parents.set(id,r.messageId);
+    }
+    return result;
+  }
+  function displaySession(meta,record,messages,bySession){
     const result={...meta};
-    for(const r of Object.values(archive.toolTraces||{}))if(r.account===scope&&r.session===meta.id&&(r.hiddenIds||[]).includes(result.current_message_id))result.current_message_id=r.messageId;
+    const parents=(bySession||hiddenToolParents()).get(meta.id);
+    if(parents?.has(result.current_message_id))result.current_message_id=parents.get(result.current_message_id);
     if(!record)return result;result.title=P.initializationTitle(record);
     if(messages){const visible=P.projectInitialization(messages,record);if(!visible.some(m=>m.message_id===result.current_message_id))result.current_message_id=visible.at(-1)?.message_id??null;}
     else if(result.current_message_id===record.parent)result.current_message_id=null;
@@ -662,15 +680,16 @@
       if(url.pathname==='/api/v0/chat/history_messages'&&scope&&business?.chat_session&&Array.isArray(business.chat_messages)){
         const id=business.chat_session.id,rawHead=business.chat_session.current_message_id;
         preloadMemory(id,business.chat_session.title||'官网对话 '+id.slice(0,8));
-        const record=sessionRecord(id),raw=P.copy(business.chat_messages),seed=P.initializationReceipt(raw,record);
+        const record=sessionRecord(id),raw=business.chat_messages,seed=P.initializationReceipt(raw,record);
         if(record&&seed){record.seedRequestId=seed.requestId;if(seed.parent)record.parent=seed.parent;if(!record.title){const user=P.projectInitialization(raw,record).find(m=>m.role==='USER');record.title=(record.original?.prompt||P.messageText(user)).trim().slice(0,40)||'附件会话';}save();}
         const original=seed?.complete&&P.originalReceipt(raw,record,seed);
         if(original?.complete&&record){record.userRequestId=original.requestId;record.userResponseId=original.parent;if(record.original)record.identity={session:id,parent:null,prompt:record.original.prompt,files:record.original.ref_file_ids||[]};delete record.original;record.phase='done';save();}
-        for(const message of business.chat_messages){
+        const projected=business.chat_messages.map(message=>{
           const saved=archive.records[scope+'|'+id+'|'+message.message_id];
-          if(config?.retention&&saved?.revisions?.length){const retention=new P.Retention();retention.current=saved.current;retention.revisions=saved.revisions;const display=retention.display(true);message.fragments=replaceText(message.fragments||[],display);}
-        }
-        business.chat_messages=toolProjection(id,P.projectInitialization(business.chat_messages,record),business.chat_session);
+          if(config?.retention&&saved?.revisions?.length){const retention=new P.Retention();retention.current=saved.current;retention.revisions=saved.revisions;const display=retention.display(true);return {...message,fragments:replaceText(message.fragments||[],display)};}
+          return message;
+        });
+        business.chat_messages=toolProjection(id,P.projectInitialization(projected,record),business.chat_session);
         business.chat_session=displaySession(business.chat_session,record,raw);
         const key=scope+'|'+id;
         if(raw.length)emptyQuotaSessions.delete(key);else emptyQuotaSessions.add(key);
@@ -695,7 +714,10 @@
         return JSON.stringify(obj);
       }
       if(business&&scope&&projectedPath(url)){
-        if(Array.isArray(business.chat_sessions))business.chat_sessions=business.chat_sessions.map(meta=>displaySession(meta,sessionRecord(meta.id)));
+        if(Array.isArray(business.chat_sessions)){
+          const parents=hiddenToolParents();
+          business.chat_sessions=business.chat_sessions.map(meta=>displaySession(meta,sessionRecord(meta.id),null,parents));
+        }
         if(business.chat_session)business.chat_session=displaySession(business.chat_session,sessionRecord(business.chat_session.id));
         const record=sessionRecord(url.searchParams.get('chat_session_id'));if(record&&typeof business.title==='string')business.title=P.initializationTitle(record);
         return JSON.stringify(obj);
@@ -1297,12 +1319,12 @@
       if(row.role==='ASSISTANT'&&(row.fragments||[]).some(f=>f.type==='TEMPLATE_RESPONSE'))continue;
       const files=row.shellTakeoverOriginalFiles||takeFiles(P.messageFiles(row),scope,[row]);
       const message=rowWithFiles(row.role,P.messageText(row),files);
-      if(message.content)context.unshift(message);
+      if(message.content)context.push(message);
     }
     const files=savedFiles||[...takeFiles(request.ref_file_ids||[],scope,history.chat_messages),...localFiles];
     const current=rowWithFiles('USER',request.prompt||'',files);
     current.content||='请参阅附件内容';
-    return {context,current,files};
+    return {context:context.reverse(),current,files};
   }
   async function streamTakeover(binding,emit,signal){
     const {branch,retry,scope:account,session}=binding;
@@ -1808,7 +1830,7 @@
         if(reducer.root.response)initialized=true;
         if(config.retention&&retention.revisions.length){const display=retention.display(true);display.text=P.ToolProtocol.visible(display.text);if(display.text!==retention.current.text||display.reasoning!==retention.current.reasoning)output+=P.frame('delta',{p:'response/fragments',o:'SET',v:replaceText(reducer.root.response?.fragments||[],display)});}
         if(binding.scope&&binding.scope===scope&&messageId!=null&&changed){
-          const key=binding.scope+'|'+binding.session+'|'+messageId,previous=archive.records[key];archive.records[key]={current:P.copy(retention.current),revisions:P.copy(retention.revisions),...(host.usage?{usageEventId:previous?.usageEventId||crypto.randomUUID(),usageQueued:!!previous?.usageQueued}:{})};
+          const key=binding.scope+'|'+binding.session+'|'+messageId,previous=archive.records[key];archive.records[key]={current:{...retention.current},revisions:retention.revisions.slice(),...(host.usage?{usageEventId:previous?.usageEventId||crypto.randomUUID(),usageQueued:!!previous?.usageQueued}:{})};
           if(!reported){
             reported=true;
             const identity=currentHealthTurn(binding)?healthIdentity:null;

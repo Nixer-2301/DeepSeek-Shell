@@ -32,6 +32,7 @@ public final class DataManagementActivity extends Activity {
     private static final int OPEN_FILE = 9218;
     static final String EXTRA_IMPORT_SINGLE = "import_single_conversation";
     private static final int MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_IMPORT_MESSAGES = 100_000;
     private final ArrayList<JSONObject> sessions = new ArrayList<>();
     private boolean exportAsJson = true;
     private LinearLayout list;
@@ -384,7 +385,7 @@ public final class DataManagementActivity extends Activity {
             long counter=Math.max(0,apiArchive.optLong("counter",0));
             for(Iterator<String> it=conversations.keys();it.hasNext();) {
                 JSONObject row=sanitize(conversations.optJSONObject(it.next()));JSONArray messages=row.optJSONArray("messages");
-                if(messages==null||messages.length()==0||messages.length()>10000)throw new IllegalArgumentException("API 会话消息数无效");
+                if(messages==null||messages.length()==0||messages.length()>MAX_IMPORT_MESSAGES)throw new IllegalArgumentException("API 会话消息数无效");
                 if(row.optString("connection","").isEmpty())throw new IllegalArgumentException("API 会话缺少连接信息");
                 java.util.HashSet<String> ids=new java.util.HashSet<>();
                 for(int i=0;i<messages.length();i++) {
@@ -435,7 +436,7 @@ public final class DataManagementActivity extends Activity {
         JSONArray messages=source.optJSONArray("messages");
         String connection=source.optString("connection","");
         if(messages==null||messages.length()==0||connection.isEmpty())throw new IllegalArgumentException("会话内容不完整");
-        if(messages.length()>10000)throw new IllegalArgumentException("单条会话消息数超过 10000 条");
+        if(messages.length()>MAX_IMPORT_MESSAGES)throw new IllegalArgumentException("单条会话消息数超过 "+MAX_IMPORT_MESSAGES+" 条");
         java.util.HashSet<String> messageIds=new java.util.HashSet<>();
         for(int i=0;i<messages.length();i++) {
             JSONObject message=messages.optJSONObject(i);

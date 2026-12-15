@@ -197,13 +197,13 @@
     constructor() { this.current = {text: '', reasoning: ''}; this.revisions = []; }
     accept(next, enabled = true) {
       if (enabled && ['text', 'reasoning'].some(k => this.current[k] && !next[k].startsWith(this.current[k]))) {
-        if (!this.revisions.some(r => r.text === this.current.text && r.reasoning === this.current.reasoning)) this.revisions.push(copy(this.current));
+        if (!this.revisions.some(r => r.text === this.current.text && r.reasoning === this.current.reasoning)) this.revisions.push({...this.current});
       }
-      this.current = copy(next);
+      this.current = {...next};
       return this.display(enabled);
     }
     display(enabled) {
-      if (!enabled || !this.revisions.length) return copy(this.current);
+      if (!enabled || !this.revisions.length) return {...this.current};
       const retained = {text: '', reasoning: ''};
       for (const rev of this.revisions) for (const key of ['text', 'reasoning']) {
         if (!retained[key] || (rev[key].length > retained[key].length && rev[key].startsWith(retained[key]))) retained[key] = rev[key];
@@ -273,10 +273,10 @@
       const parts=Array.isArray(row.fragments)?row.fragments:[];
       const content=parts.filter(part=>part.type===(user?'REQUEST':'RESPONSE')&&typeof part.content==='string').map(part=>part.content).join('');
       if(content.trim()&&(user||['FINISHED','INCOMPLETE'].includes(row.status)&&!parts.some(part=>part.type==='TEMPLATE_RESPONSE')))
-        branch.unshift({role:user?'user':'assistant',content});
+        branch.push({role:user?'user':'assistant',content});
       current=row.parent_id;
     }
-    return branch;
+    return branch.reverse();
   }
   function continuationChunkEnd(text,limit=50000){
     if(!Number.isInteger(limit)||limit<4||limit>51200)throw Error('分片大小无效');
@@ -325,9 +325,9 @@
     return {requestId:user.message_id,parent:answers[0].message_id,complete:completedMessage(answers[0]),answer:copy(answers[0])};
   }
   function projectInitialization(messages,record){
-    const seed=initializationReceipt(messages,record)||((record?.file?.id&&Number.isSafeInteger(record.seedRequestId)&&Number.isSafeInteger(record.parent))?{requestId:record.seedRequestId,parent:record.parent}:null);if(!seed)return copy(messages);
+    const seed=initializationReceipt(messages,record)||((record?.file?.id&&Number.isSafeInteger(record.seedRequestId)&&Number.isSafeInteger(record.parent))?{requestId:record.seedRequestId,parent:record.parent}:null);if(!seed)return messages;
     const hidden=new Set([seed.requestId,seed.parent,...messages.filter(m=>m.role==='ASSISTANT'&&m.parent_id===seed.requestId).map(m=>m.message_id)]),byId=new Map(messages.map(m=>[m.message_id,m]));hidden.delete(null);hidden.delete(undefined);
-    return messages.filter(m=>!hidden.has(m.message_id)).map(message=>{const value=copy(message);let parent=value.parent_id;const seen=new Set();while(hidden.has(parent)){if(seen.has(parent))throw Error('会话关系异常');seen.add(parent);parent=byId.get(parent)?.parent_id??null;}value.parent_id=parent;return value;});
+    return messages.filter(m=>!hidden.has(m.message_id)).map(message=>{let parent=message.parent_id;if(!hidden.has(parent))return message;const seen=new Set();while(hidden.has(parent)){if(seen.has(parent))throw Error('会话关系异常');seen.add(parent);parent=byId.get(parent)?.parent_id??null;}return {...message,parent_id:parent};});
   }
   function initializationTitle(record){return record?.userTitle??record?.title??((record?.original?.prompt||record?.identity?.prompt||'').trim().slice(0,40)||'附件会话');}
   // One durable first-turn barrier per account/conversation. Never persist
@@ -475,9 +475,28 @@
     return Object.entries(value).every(([key,item])=>key==='schema'?item===1:key==='counter'?Number.isSafeInteger(item)&&item>=0:
       maps.includes(key)&&item&&typeof item==='object'&&!Array.isArray(item)&&Object.keys(item).length===0);
   }
+  // Apply the transport budget *after* memory summarization. Never split a
+  // user turn (including its search context, tool calls/results and continuation).
+  function recentContext(messages,continuing=false,limit=1_000_000){
+    const cost=m=>(typeof m.content==='string'?m.content.length:JSON.stringify(m.content||'').length)
+      +(m.reasoning_content?.length||0)+(m.tool_calls?JSON.stringify(m.tool_calls).length:2);
+    let head=0,used=0;
+    while(messages[head]?.role==='system')used+=cost(messages[head++]);
+    let start=messages.length;
+    for(let i=messages.length-1;i>=head;i--){
+      used+=cost(messages[i]);
+      if(used>limit){
+        if(start===messages.length)throw Error('本次消息和必要提示词超过上下文上限，请缩短后重试');
+        return messages.slice(0,head).concat(messages.slice(start));
+      }
+      if(messages[i].role==='user'&&!(continuing&&i===messages.length-1))start=i;
+    }
+    if(used>limit)throw Error('必要提示词超过上下文上限，请缩短后重试');
+    return messages;
+  }
   class Sessions {
     constructor(data) {
-      this.data = emptyLocalData(data) ? {schema: 1, counter: 0, sessions: {}} : data;
+      this.data = emptyLocalData(data) ? {schema: 1, counter: data?.counter||0, sessions: {}} : data;
       if (this.data.schema !== 1 || !this.data.sessions || Array.isArray(this.data.sessions) || typeof this.data.sessions!=='object') throw Error('本机会话格式不兼容，未覆盖数据');
     }
     create(connection, prompt = '') {
@@ -514,21 +533,26 @@
     }
     context(run) {
       const s = run.session, branch = [], visited = new Set();
+      const index = new Map();
+      for (const message of s.messages) if (!index.has(message.message_id)) index.set(message.message_id,message);
       let id = run.userId;
       while (id != null) {
         if (visited.has(id)) throw Error('会话历史循环');
         visited.add(id);
-        const m = s.messages.find(m => m.message_id === id);
+        const m = index.get(id);
         if (!m) throw Error('会话历史不完整');
         const files=(m.ref_file_ids||[]).filter(file=>!(m.turn_file_ids||[]).includes(file));
-        if(m.role==='ASSISTANT'&&Array.isArray(m.tool_exchange)&&m.tool_exchange.length)branch.unshift(...copy(m.tool_exchange));
-        else branch.unshift({role: m.role.toLowerCase(), content: m.fragments.filter(f => ['REQUEST', 'RESPONSE', 'TEMPLATE_RESPONSE'].includes(f.type)).map(f => f.content).join(''),...(m.role==='ASSISTANT'?{reasoning_content:typeof m.api_reasoning_content==='string'?m.api_reasoning_content:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')} :{}),...(files.length?{shell_attachments:files}:{})});
-        if(m.role==='ASSISTANT'&&WebSearch.stored(m.search_data))branch.unshift({role:'system',content:WebSearch.context(m.search_data)});
+        if(m.role==='ASSISTANT'&&Array.isArray(m.tool_exchange)&&m.tool_exchange.length){
+          const exchange=copy(m.tool_exchange);
+          for(let i=exchange.length-1;i>=0;i--)branch.push(exchange[i]);
+        }
+        else branch.push({role: m.role.toLowerCase(), content: m.fragments.filter(f => ['REQUEST', 'RESPONSE', 'TEMPLATE_RESPONSE'].includes(f.type)).map(f => f.content).join(''),...(m.role==='ASSISTANT'?{reasoning_content:typeof m.api_reasoning_content==='string'?m.api_reasoning_content:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')} :{}),...(files.length?{shell_attachments:files}:{})});
+        if(m.role==='ASSISTANT'&&WebSearch.stored(m.search_data))branch.push({role:'system',content:WebSearch.context(m.search_data)});
         id = m.parent_id;
       }
-      if (s.prompt) branch.unshift({role: 'system', content: s.prompt});
+      if (s.prompt) branch.push({role: 'system', content: s.prompt});
+      branch.reverse();
       if(run.continuing&&run.prefixText){branch.push({role:'assistant',content:run.prefixText},{role:'user',content:'Continue the previous answer from where it stopped. Do not repeat the existing text.'});}
-      if (branch.reduce((n,m) => n + (typeof m.content==='string'?m.content.length:JSON.stringify(m.content||'').length)+JSON.stringify(m.tool_calls||[]).length, 0) > 1_000_000) throw Error('上下文过长，请新建会话');
       return branch;
     }
     variant(id,connection,kind,input){
@@ -586,6 +610,7 @@
     },
     parse(raw){
       const text=String(raw||'');
+      if(!text.includes('<')&&!text.includes('['))return {calls:[],error:'',pending:false,hasTool:false,hasProtocol:false,hasFinal:false,final:null,steps:[],visible:text};
       const masked=text.replace(/```[^\n]*\n[\s\S]*?(?:```|$)/g,m=>' '.repeat(m.length)).replace(/`[^`\n]*`/g,m=>' '.repeat(m.length)).replace(/^\s*>[^\n]*$/gm,m=>' '.repeat(m.length));
       const calls=[],steps=[];let error='',pending=false,hasTool=false,hasFinal=false,final='',at=-1,cursor=0;
       const add=item=>{
@@ -661,5 +686,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, recentContext, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });

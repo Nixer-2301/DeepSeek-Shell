@@ -128,4 +128,17 @@ public class AgentApiRequestTest {
         }
         assertFalse(body.has("input"));
     }
+
+    @Test public void materializeKeepsPlainHistoryAndCopiesOnlyImageRows() throws Exception {
+        JSONArray plain=new JSONArray();
+        for(int i=0;i<12000;i++)plain.put(new JSONObject().put("role","user").put("content","benchmark"+i));
+        assertSame(plain,LocalToolImages.materialize(null,plain,"chat_completions"));
+        JSONObject image=new JSONObject().put("role","user").put("content","fixture").put("shell_tool_images",new JSONArray());
+        plain.put(image);
+        JSONArray prepared=LocalToolImages.materialize(null,plain,"chat_completions");
+        assertSame(plain.getJSONObject(0),prepared.getJSONObject(0));
+        assertNotSame(image,prepared.getJSONObject(12000));
+        assertFalse(prepared.getJSONObject(12000).has("shell_tool_images"));
+        assertTrue(image.has("shell_tool_images"));assertEquals("fixture",image.getString("content"));
+    }
 }

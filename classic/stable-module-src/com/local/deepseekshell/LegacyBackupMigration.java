@@ -58,9 +58,15 @@ public final class LegacyBackupMigration {
     JSONArray skills=SkillStore.list(context);
     for(int i=0;i<skills.length();i++)if(!"builtin".equals(skills.getJSONObject(i).optString("source")))return true;
     for(String kind:new String[]{"api-sessions","official-retention"}){
-      String raw=readText(vault,kind+"-"+scope);
+      String raw=rawRead(vault,kind+"-"+scope);
       if(raw==null||raw.trim().isEmpty())continue;
-      try{JSONObject obj=new JSONObject(raw);if(LegacyBackupArchive.emptyPlaceholder(obj))continue;JSONObject rows=obj.optJSONObject(kind.equals("api-sessions")?"sessions":"records");
+      try{JSONObject obj=new JSONObject(raw);
+        if(kind.equals("api-sessions")&&obj.optInt("schema")==2){
+          JSONObject entries=obj.getJSONObject("entries");
+          for(Iterator<String> keys=entries.keys();keys.hasNext();)if(entries.getJSONObject(keys.next()).getInt("count")>0)return true;
+          obj=obj.getJSONObject("data");
+        }
+        if(LegacyBackupArchive.emptyPlaceholder(obj))continue;JSONObject rows=obj.optJSONObject(kind.equals("api-sessions")?"sessions":"records");
         if(rows!=null&&rows.length()>0){
           if(kind.equals("official-retention"))return true;
           for(Iterator<String> it=rows.keys();it.hasNext();){JSONObject session=rows.optJSONObject(it.next());
@@ -75,14 +81,19 @@ public final class LegacyBackupMigration {
     }
     return false;
   }
-  public static String read(Activity activity,Object vault,String key) throws Exception {
+  static void prepare(Activity activity,Object vault){
     try{restoreOnce(activity,vault);}catch(Exception deferred){/* External access failure must not lock an empty private store. */}
     if(!access(activity)&&!prefs(activity).getBoolean("access_requested",false))MAIN.post(()->checkAccess(activity));
+  }
+  public static String read(Activity activity,Object vault,String key) throws Exception {
+    prepare(activity,vault);
     String raw=readText(vault,key);
     return raw!=null&&raw.trim().isEmpty()?null:raw;
   }
-  static String readText(Object vault,String key) throws Exception{return (String)invoke(vault,"d",new Class<?>[]{String.class},key);}
-  static void writeText(Object vault,String key,String text) throws Exception {invoke(vault,"f",new Class<?>[]{String.class,String.class},key,text);}
+  static String readText(Object vault,String key) throws Exception{return SessionPages.exportText(vault,key);}
+  static void writeText(Object vault,String key,String text) throws Exception{SessionPages.importText(vault,key,text);}
+  static String rawRead(Object vault,String key) throws Exception{return (String)invoke(vault,"d",new Class<?>[]{String.class},key);}
+  static void rawWrite(Object vault,String key,String text) throws Exception {invoke(vault,"f",new Class<?>[]{String.class,String.class},key,text);}
   static List<File> candidates(File documents){
     ArrayList<File> files=new ArrayList<>();
     for(File dir:new File[]{documents,new File(documents,"DeepSeek Shell Free"),new File(documents,"DeepSeek Shell"),new File(documents,"DeepSeek Shell/Memory")}){

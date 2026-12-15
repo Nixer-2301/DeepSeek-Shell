@@ -8,14 +8,19 @@ async function fixture(drop){
   if(r.action==='load'&&(!drop||requests.filter(x=>x.action==='load').length===2))
    reply({data:{schema:1,records:{},toolTraces:{saved:{phase:'done'}}}});
   if(r.action==='chat-features')reply({result:'{}'});
+  if(r.action==='save')reply({});
  }};
  const window={ShellNative:native};
  vm.runInNewContext(source,{window,ShellNative:native,crypto:require('node:crypto').webcrypto,Uint8Array,setTimeout:(f,ms)=>{const id=++seq;timers.set(id,{f,ms});return id;},clearTimeout:id=>timers.delete(id),Map,Promise,Error,JSON});
- const pending=window.ShellHost.load();await new Promise(r=>setImmediate(r));
+ const pending=window.ShellHost.load();assert.equal(window.ShellHost.load(),pending);await new Promise(r=>setImmediate(r));
  if(drop){assert.equal(requests.length,1);const retry=[...timers].find(([,v])=>v.ms===4000);assert(retry);timers.delete(retry[0]);retry[1].f();}
  const config=await pending;assert.equal(config.data.toolTraces.saved.phase,'done');
  assert.equal(config.memoryEnabled,false);assert.equal(config.quotaTakeover,true);assert.equal(config.newChatTakeover,false);
  assert.deepEqual(requests.map(r=>r.action),drop?['load','load','chat-features']:['load','chat-features']);
+ const snapshot={schema:1,records:{x:{value:'quoted \" and }'}}};
+ const write=window.ShellHost.prepareSave(snapshot);snapshot.records.x.value='later';await write();
+ assert.equal(requests.at(-1).action,'save');assert.equal(requests.at(-1).data.records.x.value,'quoted \" and }');
+ if(!drop){await window.ShellHost.load();assert.equal(requests.filter(x=>x.action==='load').length,2);}
 }
 function startupFixture(href, token, shown=false){
  const redirected=[], session=new Map(shown?[['shell-official-login-shown','1']]:[]);

@@ -24,9 +24,26 @@ final class LocalToolImages {
         return new JSONObject().put("name","Shell-操作截图.jpg").put("mime","image/jpeg").put("base64",Base64.encodeToString(data,Base64.NO_WRAP));
     }
     static JSONArray materialize(Activity a,JSONArray messages,String mode) throws Exception {
-        JSONArray out=new JSONArray(messages.toString());
-        int latest=-1;for(int i=0;i<out.length();i++)if(out.getJSONObject(i).has("shell_tool_images"))latest=i;
-        for(int i=0;i<out.length();i++){JSONObject m=out.getJSONObject(i);JSONArray ids=m.optJSONArray("shell_tool_images");m.remove("shell_tool_images");if(ids==null||i!=latest)continue;if(ids.length()>5)throw new Exception("单轮截图超过五张");
+        // Normal chat has no screenshots. Do not serialize and parse all history
+        // merely to remove a private field that occurs on a few tool rows.
+        int latest=-1;
+        for(int i=messages.length()-1;i>=0;i--){
+            if(messages.getJSONObject(i).has("shell_tool_images")){latest=i;break;}
+        }
+        if(latest<0)return messages;
+        JSONArray out=new JSONArray();
+        for(int i=0;i<messages.length();i++){
+            JSONObject source=messages.getJSONObject(i);
+            if(!source.has("shell_tool_images")){out.put(source);continue;}
+            JSONObject m=new JSONObject();
+            for(java.util.Iterator<String> keys=source.keys();keys.hasNext();){
+                String key=keys.next();
+                if(!"shell_tool_images".equals(key))m.put(key,source.get(key));
+            }
+            out.put(m);
+            JSONArray ids=source.optJSONArray("shell_tool_images");
+            if(ids==null||i!=latest)continue;
+            if(ids.length()>5)throw new Exception("单轮截图超过五张");
             JSONArray content=new JSONArray();String text=m.optString("content");if(!text.isEmpty())content.put(new JSONObject().put("type","responses".equals(mode)?"input_text":"text").put("text",text));
             for(int j=0;j<ids.length();j++){JSONObject image;try{image=read(a,ids.getString(j));}catch(Exception expired){content.put(new JSONObject().put("type","responses".equals(mode)?"input_text":"text").put("text","此前截图已过期，请按需重新观察界面；不要重复已执行的操作。"));continue;}String data=image.getString("base64");
                 if("anthropic_messages".equals(mode))content.put(new JSONObject().put("type","image").put("source",new JSONObject().put("type","base64").put("media_type","image/jpeg").put("data",data)));

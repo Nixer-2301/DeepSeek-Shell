@@ -2334,27 +2334,8 @@
 
     .line 72
     .line 73
-    invoke-virtual {v3, v10}, Lorg/json/JSONObject;->getJSONObject(Ljava/lang/String;)Lorg/json/JSONObject;
+    invoke-static {v2, v1, v3, v7}, Lcom/local/deepseekshell/SessionPages;->save(Ljava/lang/Object;Ljava/lang/String;Lorg/json/JSONObject;Lorg/json/JSONObject;)V
 
-    .line 74
-    .line 75
-    .line 76
-    move-result-object v3
-
-    .line 77
-    invoke-virtual {v3}, Lorg/json/JSONObject;->toString()Ljava/lang/String;
-
-    .line 78
-    .line 79
-    .line 80
-    move-result-object v3
-
-    .line 81
-    invoke-virtual {v2, v1, v3}, Lcom/local/deepseekshell/n1;->f(Ljava/lang/String;Ljava/lang/String;)V
-
-    .line 82
-    .line 83
-    .line 84
     goto/16 :goto_5
 
     .line 85
@@ -2396,44 +2377,14 @@
     move-result-object v1
 
     .line 103
-    invoke-static {p0, v2, v1}, Lcom/local/deepseekshell/LegacyBackupMigration;->read(Landroid/app/Activity;Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;
+    move-object/from16 v8, p6
 
-    .line 104
-    .line 105
-    .line 106
-    move-result-object v1
+    invoke-static {p0, v2, v1, v8, v7}, Lcom/local/deepseekshell/SessionPages;->load(Landroid/app/Activity;Ljava/lang/Object;Ljava/lang/String;Lorg/json/JSONObject;Lorg/json/JSONObject;)Z
 
-    .line 107
-    if-nez v1, :cond_4
+    move-result v8
 
-    .line 108
-    .line 109
-    sget-object v1, Lorg/json/JSONObject;->NULL:Ljava/lang/Object;
+    if-nez v8, :goto_5
 
-    .line 110
-    .line 111
-    goto :goto_0
-
-    .line 112
-    :cond_4
-    new-instance v2, Lorg/json/JSONObject;
-
-    .line 113
-    .line 114
-    invoke-direct {v2, v1}, Lorg/json/JSONObject;-><init>(Ljava/lang/String;)V
-
-    .line 115
-    .line 116
-    .line 117
-    move-object v1, v2
-
-    .line 118
-    :goto_0
-    invoke-virtual {v7, v10, v1}, Lorg/json/JSONObject;->put(Ljava/lang/String;Ljava/lang/Object;)Lorg/json/JSONObject;
-
-    .line 119
-    .line 120
-    .line 121
     const-string v1, "connection"
 
     .line 122

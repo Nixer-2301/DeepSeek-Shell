@@ -33,11 +33,14 @@
     return text&&!structuralNotice.test(text)?text:'';
   }
   const documentNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-  function send(action,data,callback){const id='bridge-'+documentNonce+'-'+(++sequence);const request={...data,id,action};
+  function send(action,data,callback,archiveJson){const id='bridge-'+documentNonce+'-'+(++sequence);const request={...data,id,action};
     const trace=!action.startsWith('tool-diagnostic');
     if(trace)flow('bridge_start',{phase:action,contextCount:Array.isArray(data?.messages)?data.messages.length:0});
     if(callback){pending.set(id,{callback,action,started:flowNow(),chunks:0});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);if(trace)flow('bridge_error',{phase:action,errorType:error.name});throw error;}return id;}
-    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);if(trace)flow('bridge_timeout',{phase:action});reject(Error(action==='save'?'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。':'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。'));},['load','web-search-consent','continuation-consent','speech-tts'].includes(action)?120000:15000);pending.set(id,{resolve,reject,timer,action,started:flowNow()});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);clearTimeout(timer);if(trace)flow('bridge_error',{phase:action,errorType:error.name});reject(error);}});
+    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);if(trace)flow('bridge_timeout',{phase:action});reject(Error(action==='save'?'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。':'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。'));},['load','web-search-consent','continuation-consent','speech-tts'].includes(action)?120000:15000);pending.set(id,{resolve,reject,timer,action,started:flowNow()});try{
+      const wire=archiveJson===undefined?JSON.stringify(request):JSON.stringify({id,action}).slice(0,-1)+',"data":'+archiveJson+'}';
+      ShellNative.postMessage(wire);
+    }catch(error){pending.delete(id);clearTimeout(timer);if(trace)flow('bridge_error',{phase:action,errorType:error.name});reject(error);}});
   }
   ShellNative.onmessage=e=>{let value;try{value=JSON.parse(e.data);}catch{return;}if(value.id==='dss-native-diagnostic'&&value.type==='diagnostic'){flow(value.event,value.data||{});return;}const p=pending.get(value.id);if(!p)return;
     if(p.action&&!p.action.startsWith('tool-diagnostic')){if(value.type==='data')p.chunks++;if(value.type!=='data'||p.chunks===1||p.chunks%50===0)flow('bridge_reply',{phase:p.action,durationMs:Math.round(flowNow()-p.started),chunkCount:p.chunks||0,httpStatus:Number.isInteger(value.httpStatus)?value.httpStatus:undefined,completed:['end','error','cancel'].includes(value.type),errorType:value.type==='error'?'NativeError':'None'});}
@@ -73,6 +76,14 @@
     return (await send('attachment-import',{...approval,name:file.name,mime:file.type,base64:btoa(parts.join(''))})).file;
   },attachmentInfo:async (files,approval)=>(await send('attachment-info',{...approval,files})).files,retryAttachment:async file=>(await send('attachment-retry',{file})).file,
   resolvePrompt:()=>send('prompt-resolve',{}),save:data=>send('save',{data}),stream:(call,messages,emit)=>send('stream',{call,messages},emit),cancel:call=>{if(ShellNative.connected!==false)ShellNative.postMessage(JSON.stringify({id:'cancel-'+documentNonce+'-'+(++sequence),action:'cancel',call}));},settings:()=>ShellNative.postMessage(JSON.stringify({id:'settings-'+documentNonce+'-'+(++sequence),action:'settings'}))};
+  // Serialize once at the persistence barrier. The closure cannot observe later
+  // mutations while waiting for an earlier save to finish.
+  window.ShellHost.prepareSave=data=>{
+    const text=JSON.stringify(data);
+    return ()=>send('save',{},null,text);
+  };
+  window.ShellHost.readHistory=history=>send('load',{history}).then(reply=>reply.pages);
+  window.ShellHost.saveHistory=historyPatch=>send('save',{historyPatch});
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
   window.ShellHost.memoryEnabled=false;
   window.ShellHost.featureState=async()=>{
@@ -82,7 +93,12 @@
     return {memoryEnabled:window.ShellHost.memoryEnabled,healthToolsPaused:state?.healthToolsPaused===true,healthPromptsPaused:state?.healthPromptsPaused===true,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
   };
   const loadWithFeatures=window.ShellHost.load;
-  window.ShellHost.load=async()=>({...await loadWithFeatures(),...await window.ShellHost.featureState()});
+  let loading;
+  window.ShellHost.load=()=>{
+    if(!loading)loading=loadWithFeatures().then(async config=>({...config,...await window.ShellHost.featureState()}))
+      .finally(()=>{loading=null;});
+    return loading;
+  };
   window.ShellHost.continuationCheck=(conversation,automatic=false)=>local('continuation-check',{conversation,automatic});
   window.ShellHost.continuationEnd=(conversation,approval)=>local('continuation-end',{conversation,approval});
   window.ShellHost.continuationConsent=(messages,conversation='',approval='',approvalKey='',thinking=false)=>local('continuation-consent',{messages,conversation,approval,approvalKey,thinking});

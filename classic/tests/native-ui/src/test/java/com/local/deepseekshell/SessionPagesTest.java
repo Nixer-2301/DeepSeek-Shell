@@ -1,0 +1,86 @@
+package com.local.deepseekshell;
+
+import java.io.IOException;
+import java.util.HashMap;
+import java.util.Map;
+import org.json.*;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.annotation.Config;
+import static org.junit.Assert.*;
+
+@RunWith(RobolectricTestRunner.class) @Config(manifest=Config.NONE,sdk=28)
+public class SessionPagesTest {
+    static final String KEY="api-sessions-fixture";
+    static class Vault {
+        final Map<String,String> files=new HashMap<>();
+        boolean rejectIndex,rejectPage;
+        int pageWrites;
+        public String d(String key){return files.get(key);}
+        public void f(String key,String text) throws IOException {
+            if(key.startsWith("chat-page-")){pageWrites++;if(rejectPage)throw new IOException();}
+            if(rejectIndex && key.equals(KEY))throw new IOException();
+            files.put(key,text);
+        }
+        public void a(String key){files.remove(key);}
+    }
+    private JSONObject load(Vault vault) throws Exception {
+        JSONObject reply=new JSONObject();
+        assertFalse(SessionPages.load(null,vault,KEY,new JSONObject(),reply));
+        return reply;
+    }
+    private Vault fixture() throws Exception {
+        Vault vault=new Vault();JSONArray rows=new JSONArray();
+        for(int i=0;i<260;i++)rows.put(new JSONObject().put("message_id",i).put("body","row "+i));
+        JSONObject s=new JSONObject().put("id","abc").put("messages",rows);
+        vault.f(KEY,new JSONObject().put("schema",1).put("counter",260).put("sessions",new JSONObject().put("abc",s)).toString());
+        return vault;
+    }
+    private JSONObject patch(JSONObject reply,boolean remove) throws Exception {
+        JSONArray tail=new JSONArray();
+        for(int i=256;i<=260;i++)tail.put(new JSONObject().put("message_id",i).put("body","row "+i));
+        JSONObject update=new JSONObject().put("index",2).put("rows",tail);
+        JSONObject change=new JSONObject().put("meta",new JSONObject().put("id","abc")).put("count",261).put("pages",new JSONArray().put(update));
+        JSONObject patch=new JSONObject().put("fields",new JSONObject().put("schema",1).put("counter",261))
+            .put("base",reply.getJSONObject("historyIndex").getString("revision"))
+            .put("changes",remove?new JSONArray():new JSONArray().put(change))
+            .put("removed",remove?new JSONArray().put("abc"):new JSONArray());
+        return new JSONObject().put("historyPatch",patch);
+    }
+    @Test public void legacyRoundtripLazyReadAppendAndDelete() throws Exception {
+        Vault v=fixture();String old=v.d(KEY);JSONObject header=load(v);
+        assertEquals(3,v.pageWrites);assertEquals(old,LegacyBackupMigration.readText(v,KEY));
+        assertFalse(header.toString().contains("row 0"));assertFalse(header.toString().contains("chat-page-"));
+        String stamp=header.getJSONObject("historyIndex").getJSONObject("entries").getJSONObject("abc").getString("stamp");
+        JSONObject req=new JSONObject().put("history",new JSONObject().put("stamp",stamp).put("session","abc").put("start",1));
+        JSONObject pages=new JSONObject();assertTrue(SessionPages.load(null,v,KEY,req,pages));
+        assertEquals(2,pages.getJSONArray("pages").length());
+        JSONObject append=patch(header,false);SessionPages.save(v,KEY,append,new JSONObject());
+        assertEquals(4,v.pageWrites);assertEquals(4,v.files.size());
+        try{SessionPages.save(v,KEY,append,new JSONObject());fail();}catch(IOException expected){}
+        try{SessionPages.load(null,v,KEY,req,new JSONObject());fail();}catch(IOException expected){}
+        assertTrue(LegacyBackupMigration.readText(v,KEY).contains("row 260"));
+        LegacyBackupMigration.writeText(v,KEY,old);assertEquals(old,LegacyBackupMigration.readText(v,KEY));
+        SessionPages.save(v,KEY,patch(load(v),true),new JSONObject());assertEquals(1,v.files.size());
+        assertEquals(0,load(v).getJSONObject("data").getJSONObject("sessions").length());
+    }
+    @Test public void failedPageOrIndexWriteDoesNotReplaceOriginal() throws Exception {
+        Vault v=fixture();String old=v.d(KEY);v.rejectPage=true;
+        try{load(v);fail();}catch(IOException expected){}
+        assertEquals(old,v.d(KEY));v.rejectPage=false;
+        JSONObject header=load(v);v.rejectIndex=true;
+        try{SessionPages.save(v,KEY,patch(header,false),new JSONObject());fail();}catch(IOException expected){}
+        assertEquals(old,LegacyBackupMigration.readText(v,KEY));
+        assertEquals(header.toString(),load(v).toString());
+    }
+    @Test public void unknownArchiveAndOfficialScopeStaySeparate() throws Exception {
+        Vault v=fixture();v.f(KEY,"{\"schema\":99}");
+        try{load(v);fail();}catch(Exception expected){}
+        assertEquals("{\"schema\":99}",v.d(KEY));
+        String other="official-retention-other";JSONObject data=new JSONObject().put("records",new JSONObject());
+        SessionPages.save(v,other,new JSONObject().put("data",data),new JSONObject());
+        JSONObject result=new JSONObject();SessionPages.load(null,v,other,new JSONObject(),result);
+        assertEquals(data.toString(),result.getJSONObject("data").toString());assertFalse(result.has("historyIndex"));
+    }
+}

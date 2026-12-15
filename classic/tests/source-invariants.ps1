@@ -132,7 +132,7 @@ Assert-True ($marketUi.Contains('generation') -and $marketUi.Contains('hasNext')
 Assert-True ($marketUi.Contains('MarketUi.icon(this, "back"') -and $marketUi.Contains('MarketUi.icon(this, "clear"') -and -not $marketUi.Contains('action("×"') -and -not $marketUi.Contains('action("‹"')) "Market back/clear must use font-independent centered icons"
 Assert-True ($marketUi.Contains('MarketUi.icon(this, "search"') -and $marketUi.Contains('submitSearch()')) "Market needs an explicit search action"
 Assert-True ($marketUi.Contains('"邮箱或用户名"') -and $marketUi.Contains('register && !android.util.Patterns.EMAIL_ADDRESS')) "Username login is blocked by email-only validation"
-Assert-True ($main.Contains('LegacyBackupMigration;->read') -and $main.Contains('LegacyBackupMigration;->onResume')) "Legacy ZIP recovery is not connected to startup and native load"
+Assert-True ($main.Contains('SessionPages;->load') -and $main.Contains('SessionPages;->save') -and (Get-Content -Raw (Join-Path $module 'com\local\deepseekshell\SessionPages.java')).Contains('LegacyBackupMigration.prepare(activity,vault)') -and $main.Contains('LegacyBackupMigration;->onResume')) "Legacy ZIP recovery is not connected to startup and native load"
 Assert-True ($manifest.Contains('android.permission.MANAGE_EXTERNAL_STORAGE')) "Legacy cross-package Documents access is missing"
 Assert-True ($official.Contains('P.emptyLocalData(config.data)')) "Official empty placeholders still enter read-only protection"
 Assert-True (-not $marketApi.Contains('r18=hide') -and $marketUi.Contains('R18 · 成人内容')) "Market list must match the web catalog and label adult content explicitly"
