@@ -40,19 +40,110 @@ assert.deepEqual(startupFixture('https://chat.deepseek.com/sign_in',null),[]);
 assert.deepEqual(startupFixture('https://chat.deepseek.com/a/chat/s/existing',null),[]);
 assert.deepEqual(startupFixture('https://appassets.androidplatform.net/',null),[]);
 
-async function bridgeTimeout(){
+function saveFixture(){
  const requests=[],timers=new Map();let sequence=0;
- const native={connected:true,postMessage:json=>requests.push(JSON.parse(json))};
+ const native={connected:true,ondisconnect:null,postMessage:json=>requests.push(JSON.parse(json))};
  const window={ShellNative:native};
  vm.runInNewContext(source,{window,ShellNative:native,crypto:require('node:crypto').webcrypto,Uint8Array,
   setTimeout:(f,ms)=>{timers.set(++sequence,{f,ms});return sequence;},clearTimeout:id=>timers.delete(id)});
- const host=window.ShellHost,save=host.save({}),authorize=host.authorize();
- const saved=assert.rejects(save,{message:'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。'});
- const authorized=assert.rejects(authorize,{message:'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。'});
- for(const [id,timer] of timers){assert.equal(timer.ms,15000);timers.delete(id);timer.f();}
+ function tick(ms){
+  const [id,timer]=[...timers].find(([,v])=>v.ms===ms)||[];
+  assert.ok(timer,'missing timeout: '+ms);timers.delete(id);timer.f();
+ }
+ const reply=(request,value={})=>native.onmessage({data:JSON.stringify({id:request.id,type:'result',...value})});
+ return {host:window.ShellHost,native,requests,timers,tick,reply};
+}
+async function lostHistoryReply(){
+ const {paged}=require('./long-history.test.js');
+ const {a,writes,history}=paged(130,5,0),save=a.host.saveHistory;
+ const {host,native,requests,timers,tick,reply}=saveFixture();
+ let receipt;
+ native.postMessage=async json=>{
+  const r=JSON.parse(json);requests.push(r);
+  if(r.action==='save'){
+   const committed=await save(r.historyPatch);
+   if(writes.length<=2){ // Drop both the before-send and the completed-turn replies.
+    receipt={saveReceipt:r.id,...committed};tick(15000);
+   }else reply(r,committed);
+  }else if(r.action==='load'&&r.saveReceipt===receipt.saveReceipt)reply(r,receipt);
+ };
+ a.host.saveHistory=host.saveHistory;
+ await a.send('first turn',130);
+ assert.equal(a.window.__shellAdapter.status().persistenceError,false,'a committed save must not lock the next turn');
+ await a.send('next turn',(await history()).at(-1).message_id);
+ assert.equal(a.calls.length,2);assert.equal((await history()).length,134);
+ assert.deepEqual(writes.map(p=>p.base),['0','1','2','3']);
+ assert.deepEqual(requests.map(r=>r.action),['save','load','save','load','save','save']);
+ assert.equal(timers.size,0);
+}
+async function unconfirmedHistoryWrite(){
+ const {a,history}=require('./long-history.test.js').paged(130,5,0);
+ const {host,native,requests,timers,tick,reply}=saveFixture();
+ a.host.saveHistory=host.saveHistory;
+ native.postMessage=json=>{
+  const r=JSON.parse(json);requests.push(r);
+  if(r.action==='save')queueMicrotask(()=>tick(15000));
+  else reply(r,{});
+ };
+ await assert.rejects(a.send('blocked turn',130),/未确认聊天是否已保存/);
+ assert.equal(a.window.__shellAdapter.status().persistenceError,true);
+ assert.equal(a.calls.length,0);assert.equal((await history()).length,130);
+ assert.deepEqual(requests.map(r=>r.action),['save','load']);assert.equal(timers.size,0);
+}
+async function officialSaveNotice(){
+ for(const confirmed of [true,false]){
+  const app=require('./prompt-turn-runtime.test.js').environment(true);
+  const {host,native,requests,timers,tick,reply}=saveFixture();
+  app.host.prepareSave=host.prepareSave;app.config.promptEnabled=true;
+  native.postMessage=json=>{
+   const r=JSON.parse(json);requests.push(r);
+   if(requests.length===1)queueMicrotask(()=>tick(15000));
+   else if(r.action==='load')reply(r,confirmed?{saveReceipt:requests[0].id}:{});
+   else reply(r);
+  };
+  const turn=app.send('official turn');
+  if(confirmed)await turn;else await assert.rejects(turn,/未确认聊天是否已保存/);
+  assert.deepEqual(requests.slice(0,2).map(r=>r.action),['save','load']);
+  assert.equal(app.calls.length,confirmed?1:0);
+  assert.equal(app.notices.filter(s=>s.includes('未确认聊天是否已保存')).length,confirmed?0:1);
+  assert.equal(timers.size,0);
+ }
+}
+async function bridgeTimeout(){
+ const {host,requests,timers,tick}=saveFixture();
+ const saved=assert.rejects(host.save({}),/未确认聊天是否已保存.*悬浮球.*核对聊天记录/);
+ const authorized=assert.rejects(host.authorize(),/App 响应超时/);
+ tick(15000);tick(15000);tick(30000);
  await Promise.all([saved,authorized]);
- assert.equal(native.connected,true);
- assert.deepEqual(requests.map(r=>r.action),['save','authorize'],'an unconfirmed result must not replay the operation');
+ assert.deepEqual(requests.map(r=>r.action),['save','authorize','load'],'only a read-only check may follow a timeout');
+ assert.equal(timers.size,0);
+}
+async function saveRecovery(){
+ for(const outcome of ['confirmed','late','wrong','legacy','error','disconnect','postError']){
+  const {host,native,requests,timers,tick,reply}=saveFixture();
+  const snapshot={records:{value:'original'}},write=host.prepareSave(snapshot);snapshot.records.value='changed';
+  const saving=write();assert.equal(requests[0].data.records.value,'original');
+  if(outcome==='postError')native.postMessage=()=>{throw Error('port closed');};
+  tick(15000);
+  const [save,probe]=requests;
+  if(outcome!=='postError'){
+   assert.notEqual(probe.id,save.id);
+   assert.deepEqual(probe,{id:probe.id,action:'load',saveReceipt:save.id});
+  }
+  if(outcome==='confirmed'||outcome==='late'){
+   if(outcome==='late')reply(save);else reply(probe,{saveReceipt:save.id});
+   assert.equal((await saving).id,save.id);
+   reply(save,{type:'error'});reply(probe,{type:'error'});
+  }else{
+   if(outcome==='wrong')reply(probe,{saveReceipt:'other'});
+   if(outcome==='legacy')reply(probe,{data:{schema:1}});
+   if(outcome==='error')reply(save,{type:'error',message:'write failed'});
+   if(outcome==='disconnect')native.ondisconnect(Error('disconnected'));
+   await assert.rejects(saving,outcome==='disconnect'?/disconnected/:outcome==='error'?/write failed/:/未确认聊天是否已保存/);
+  }
+  assert.equal(requests.filter(r=>r.action==='save').length,1);
+  assert.equal(timers.size,0,outcome);
+ }
 }
 
 async function geckoDisconnect(){
@@ -99,4 +190,10 @@ async function geckoDisconnect(){
  assert.equal(requests.length,4,'disconnect does not resend requests');
 }
 
-fixture(false).then(()=>fixture(true)).then(bridgeTimeout).then(geckoDisconnect).then(()=>console.log('bridge load: login routing, lost-first-reply recovery, timeout guidance and Gecko disconnect passed')).catch(e=>{console.error(e);process.exitCode=1;});
+async function main(){
+ await fixture(false);await fixture(true);
+ await lostHistoryReply();await unconfirmedHistoryWrite();await officialSaveNotice();
+ await bridgeTimeout();await saveRecovery();await geckoDisconnect();
+ console.log('bridge load: login routing, API/official save verification, timeouts and Gecko disconnect passed');
+}
+main().catch(e=>{console.error(e);process.exitCode=1;});

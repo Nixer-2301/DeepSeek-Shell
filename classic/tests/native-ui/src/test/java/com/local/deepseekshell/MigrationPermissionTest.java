@@ -32,8 +32,10 @@ public class MigrationPermissionTest {
  public static class FixtureActivity extends Activity {
    final BackupMigrationTest.Vault vault=new BackupMigrationTest.Vault();
    final String dataScope=BackupMigrationTest.CURRENT;
-   JSONObject config=new JSONObject();int reloads;
-   public void k4(boolean force){reloads++;}
+   // LegacyBackupMigration reads MainActivity.api when reloading after a grant.
+   final boolean api=true;
+   JSONObject config=new JSONObject();int reloads;boolean reloadedApi;
+   public void k4(boolean force){reloads++;reloadedApi=force;}
  }
  @Test public void permissionIsRequestedOnceAndGrantRebuildsTheDocument() throws Exception {
    FixtureActivity a=Robolectric.buildActivity(FixtureActivity.class).create().start().resume().get();
@@ -46,7 +48,7 @@ public class MigrationPermissionTest {
    assertNull("denial must not reopen settings repeatedly",shadowOf(a).getNextStartedActivity());
    StorageAccess.manager=true;
    LegacyBackupMigration.onResume(a);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(501));
-   assertEquals(1,a.reloads);
+   assertEquals(1,a.reloads);assertTrue(a.reloadedApi);
    LegacyBackupMigration.onResume(a);ShadowLooper.shadowMainLooper().idleFor(Duration.ofMillis(501));
    assertEquals(1,a.reloads);
    trace("H4","post-fix-all-files-permission","\"runId\":\"post-fix\",\"systemSettingsPage\":true,\"askedOnce\":true,\"grantRebuildsOnce\":true");

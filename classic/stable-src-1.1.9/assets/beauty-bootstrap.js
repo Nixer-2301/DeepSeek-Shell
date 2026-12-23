@@ -90,17 +90,30 @@
       ['M7.95889 1.52285','share',svg('<path d="M12 16V3m-5 5 5-5 5 5M5 13v6a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-6"/>')],
       ['M8.3125 0.980206','send',svg('<path d="m21 3-7 18-4-7-7-4 18-7ZM10 14 21 3"/>')]
     ];
-    function decorateActions(){
+    const virtualRow='[data-virtual-list-item-key]',bubbles='.fbb737a4,.ds-assistant-message-main-content';
+    const dirtyRows=new Set();
+    let fullRefresh=false,composerDirty=false;
+    function* elements(scopes,selector){
+      if(!scopes){yield* document.querySelectorAll(selector);return;}
+      for(const el of scopes)if(el.isConnected){
+        if(el.matches(selector))yield el;
+        yield* el.querySelectorAll(selector);
+      }
+    }
+    function obsolete(el,seen,scopes){
+      return !el.isConnected||(!seen.has(el)&&(!scopes||scopes.has(el.closest(virtualRow))));
+    }
+    function decorateActions(scopes){
       const seenIcons=new Set(),seenToolbars=new Set();
-      if(mode==='claude'||mode==='chatgpt')for(const button of document.querySelectorAll('[data-virtual-list-item-key] .ds-button,[data-shell-composer-compact] .ds-button--primary.ds-button--circle')){
+      if(mode==='claude'||mode==='chatgpt')for(const button of elements(scopes,'[data-virtual-list-item-key] .ds-button,[data-shell-composer-compact] .ds-button--primary.ds-button--circle')){
         const d=button.querySelector('svg path')?.getAttribute('d')||'',icon=actionIcons.find(item=>d.startsWith(item[0]));
         if(!icon||button.querySelector('.ds-cross-fade')?.children.length>1)continue;
         if(button.getAttribute('data-shell-beauty-icon')!==icon[1]){button.setAttribute('data-shell-beauty-icon',icon[1]);button.style.setProperty('--shell-beauty-icon',icon[2]);}
         seenIcons.add(button);icons.add(button);
         if(icon[1]!=='send'){const bar=button.parentElement;if(!bar.hasAttribute('data-shell-beauty-toolbar'))bar.setAttribute('data-shell-beauty-toolbar','');seenToolbars.add(bar);toolbars.add(bar);}
       }
-      for(const el of icons)if(!seenIcons.has(el)){el.removeAttribute('data-shell-beauty-icon');el.style.removeProperty('--shell-beauty-icon');icons.delete(el);}
-      for(const el of toolbars)if(!seenToolbars.has(el)){el.removeAttribute('data-shell-beauty-toolbar');toolbars.delete(el);}
+      for(const el of icons)if(obsolete(el,seenIcons,scopes)){el.removeAttribute('data-shell-beauty-icon');el.style.removeProperty('--shell-beauty-icon');icons.delete(el);}
+      for(const el of toolbars)if(obsolete(el,seenToolbars,scopes)){el.removeAttribute('data-shell-beauty-toolbar');toolbars.delete(el);}
     }
     function clearChatgptChars(){
       for(const span of activeChatgptChars)if(span.isConnected)span.replaceWith(...span.childNodes);
@@ -162,16 +175,16 @@
       const generation=state.generation;setClaudeThinkingPhase(label,'close');
       state.timer=setTimeout(()=>{if(state.generation===generation&&!state.running&&label.isConnected)setClaudeThinkingPhase(label,'idle');},520);
     }
-    function decorateClaudeThinking(){
+    function decorateClaudeThinking(scopes){
       const seen=new Set(),reduced=!!reducedMotionQuery?.matches;
-      for(const label of document.querySelectorAll('[data-shell-reasoning-label]')){
+      for(const label of elements(scopes,'[data-shell-reasoning-label]')){
         seen.add(label);let state=claudeThinkingStates.get(label);
         if(!state){state={running:false,generation:0,timer:0};claudeThinkingStates.set(label,state);setClaudeThinkingPhase(label,'idle');}
         const active=!!label.closest('[data-shell-reasoning-active]');
         if(active&&!reduced&&!state.running)startClaudeThinking(label,state);
         else if((!active||reduced)&&state.running)stopClaudeThinking(label,state,!active&&!reduced);
       }
-      for(const [label,state] of claudeThinkingStates)if(!seen.has(label)||!label.isConnected){clearTimeout(state.timer);claudeThinkingStates.delete(label);}
+      for(const [label,state] of claudeThinkingStates)if(obsolete(label,seen,scopes)){clearTimeout(state.timer);claudeThinkingStates.delete(label);}
     }
     function onReducedMotionChange(){schedule();}
     if(reducedMotionQuery?.addEventListener)reducedMotionQuery.addEventListener('change',onReducedMotionChange);
@@ -186,12 +199,20 @@
       record.bubble.removeAttribute('data-shell-beauty-bubble');marked.delete(row);
     }
     function decorate(){
-      frame=0;if(!active)return;syncObserver();
-      if(mode){if(root.getAttribute('data-shell-beauty')!==mode)root.setAttribute('data-shell-beauty',mode);}else root.removeAttribute('data-shell-beauty');
-      if(mode==='claude')decorateClaudeThinking();else if(claudeThinkingStates.size)clearClaudeThinking();
-      for(const role of ['user','assistant']){const k='--shell-beauty-'+role;if(validColor(colors[role]))root.style.setProperty(k,colors[role]);else root.style.removeProperty(k);}
-      const seen=new Set();
-      if(mode)for(const bubble of document.querySelectorAll('.fbb737a4,.ds-assistant-message-main-content')){
+      frame=0;if(!active)return;
+      const scopes=fullRefresh?null:new Set(dirtyRows);
+      fullRefresh=false;dirtyRows.clear();
+      if(!scopes){
+        syncObserver();
+        if(mode){if(root.getAttribute('data-shell-beauty')!==mode)root.setAttribute('data-shell-beauty',mode);}else root.removeAttribute('data-shell-beauty');
+        for(const role of ['user','assistant']){const k='--shell-beauty-'+role;if(validColor(colors[role]))root.style.setProperty(k,colors[role]);else root.style.removeProperty(k);}
+      }
+      if(!scopes||composerDirty)decorateComposer();
+      composerDirty=false;
+      if(scopes&&!scopes.size)return;
+      if(mode==='claude')decorateClaudeThinking(scopes);else if(claudeThinkingStates.size)clearClaudeThinking();
+      const seen=new Set(),avatars={};
+      if(mode)for(const bubble of elements(scopes,bubbles)){
         if(bubble.closest('form,[role="dialog"],aside,nav,[data-shell-beauty-panel],.ds-think-content,[contenteditable="true"]'))continue;
         const role=bubble.matches('.fbb737a4')?'user':'assistant';
         const row=bubble.closest('[data-message-role],[data-message-id]')||bubble.parentElement;
@@ -205,12 +226,17 @@
         if(mode==='chatgpt'&&role==='assistant')animateChatgptText(bubble);
         const name=profiles[mode]?.[role==='user'?'userName':'assistantName']||(role==='user'?'我':'DeepSeek');
         if(row.getAttribute('data-shell-beauty-name')!==name)row.setAttribute('data-shell-beauty-name',name);
-        const url=avatar(role);if(/^(data:image\/(?:jpeg|png|webp|svg\+xml)[;,]|https:\/\/)/i.test(url))row.style.setProperty('--shell-beauty-avatar','url('+JSON.stringify(url)+')');
+        const url=avatars[role]??=avatar(role);if(/^(data:image\/(?:jpeg|png|webp|svg\+xml)[;,]|https:\/\/)/i.test(url))row.style.setProperty('--shell-beauty-avatar','url('+JSON.stringify(url)+')');
       }
-      for(const [row,record] of marked)if(!seen.has(row)||!row.isConnected)forget(row,record);
-      decorateActions();decorateComposer();
+      for(const [row,record] of marked)if(obsolete(row,seen,scopes))forget(row,record);
+      decorateActions(scopes);
+      for(const span of activeChatgptChars)if(!span.isConnected)activeChatgptChars.delete(span);
     }
-    function schedule(){if(!frame&&active)frame=requestAnimationFrame(decorate);}
+    function enqueue(){if(!frame&&active)frame=requestAnimationFrame(decorate);}
+    function schedule(){fullRefresh=true;enqueue();}
+    function viewportScroll(){
+      if(mode==='claude'&&composer&&(keyboardOpen||editing)){composerDirty=true;enqueue();}
+    }
     function saveSharedState(){window.ShellHost?.setBeautyMode?.({mode,bubbleColors:colors}).catch(()=>{});}
     function loadSharedState(){
       const revision=stateRevision;
@@ -241,7 +267,7 @@
     const api={version:'shell-messages-3',getState:()=>({beautyMode:mode,beautyProfiles:profiles,bubbleColors:colors}),setBeautyMode:setMode,
       openSettings:open,closeSettings:close,setBeautyProfile:(m,p)=>{if(modes.includes(m)){profiles[m]={...profiles[m],...p};schedule();}},
       setConfig:value=>{if(Object.prototype.hasOwnProperty.call(value,'beautyMode'))setMode(value.beautyMode);},
-      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();clearComposer();clearChatgptChars();clearClaudeThinking();if(reducedMotionQuery?.removeEventListener)reducedMotionQuery.removeEventListener('change',onReducedMotionChange);else reducedMotionQuery?.removeListener?.(onReducedMotionChange);document.removeEventListener('focusin',focusComposer);document.removeEventListener('focusout',blurComposer);document.removeEventListener('pointerdown',focusComposer);window.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('scroll',schedule);for(const [row,record] of marked)forget(row,record);mode='';decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
+      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();clearComposer();clearChatgptChars();clearClaudeThinking();if(reducedMotionQuery?.removeEventListener)reducedMotionQuery.removeEventListener('change',onReducedMotionChange);else reducedMotionQuery?.removeListener?.(onReducedMotionChange);document.removeEventListener('focusin',focusComposer);document.removeEventListener('focusout',blurComposer);document.removeEventListener('pointerdown',focusComposer);window.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('scroll',viewportScroll);window.removeEventListener('popstate',schedule);for(const [row,record] of marked)forget(row,record);mode='';decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
     };
     window.__shellMessageBeautyApi=api;
     let observingMode=null;
@@ -259,18 +285,36 @@
     }
     function start(){
       observer=new MutationObserver(changes=>{
-        if(mode==='chatgpt')for(const change of changes){
+        for(const change of changes){
           const parent=change.target.nodeType===3?change.target.parentElement:change.target;
-          const bubble=parent?.closest?.('.ds-assistant-message-main-content');
-          if(bubble)dirtyBubbles.add(bubble);
+          if(!parent)continue;
+          if(mode==='chatgpt'){
+            const bubble=parent.closest('.ds-assistant-message-main-content');
+            if(bubble)dirtyBubbles.add(bubble);
+            else if(change.type==='characterData')continue;
+          }
+          if(fullRefresh)continue;
+          const row=parent.closest(virtualRow);
+          if(row){dirtyRows.add(row);continue;}
+          // A list splice has the list as its target, not the affected row.
+          // Fall back to a full pass only for layout changes outside the list.
+          if(change.type==='childList'&&!parent.closest(bubbles)){
+            let onlyRows=true;
+            for(const nodes of [change.addedNodes,change.removedNodes])for(const node of nodes){
+              if(node.nodeType!==1)continue;
+              if(node.matches(virtualRow))dirtyRows.add(node);else onlyRows=false;
+            }
+            if(onlyRows)continue;
+          }
+          fullRefresh=true;
         }
-        schedule();
+        if(fullRefresh||dirtyRows.size)enqueue();
       });
       syncObserver();schedule();
     }
     document.addEventListener('keydown',e=>{if(e.key==='Escape'&&panel){e.preventDefault();close();}});
     document.addEventListener('focusin',focusComposer);document.addEventListener('focusout',blurComposer);document.addEventListener('pointerdown',focusComposer);
-    window.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('scroll',schedule);window.addEventListener('popstate',schedule);
+    window.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('resize',resizeComposer);window.visualViewport?.addEventListener('scroll',viewportScroll);window.addEventListener('popstate',schedule);
     if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
     if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',loadSharedState,{once:true});else loadSharedState();
     return api;

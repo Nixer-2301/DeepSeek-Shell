@@ -66,7 +66,10 @@ public class DeepSeekThinkingTest {
     @Test public void unrelatedProvidersKeepTheirExistingRequestContract() throws Exception {
         JSONObject config=config("chat_completions").put("endpoint","https://example.com/v1");
         JSONObject body=AgentApiRequest.body(config,messages(),"api-agent-none-plain-1");
-        assertFalse(body.has("thinking"));assertEquals("none",body.getString("reasoning_effort"));
+        // Same isolated-provider contract as tests/ApiProviderRequestTest.java.
+        assertFalse(body.has("thinking"));assertFalse(body.has("reasoning_effort"));
+        assertFalse(body.has("safety_check"));assertTrue(body.has("tools"));
+        assertEquals("synthetic fixture",body.getJSONArray("messages").getJSONObject(0).getString("content"));
     }
 }
 

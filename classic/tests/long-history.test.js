@@ -30,7 +30,70 @@ function paged(n,len,other=90){
   const post=async(path,data)=>a.window.fetch(new Request('http://localhost/api/v0/chat_session/'+path,{method:'POST',body:JSON.stringify(data)}));
   return {a,id,reads,writes,pages,history,post};
 }
+async function largeArchive(){
+  const {a,id,history,reads,pages}=paged(130,30,1);
+  const page=JSON.parse(pages.get(id)[0]),m=page[1];
+  m.fragments=P.fragments('visible','thinking');
+  m.api_reasoning_content='private reasoning';
+  m.shell_tools={phase:'done',final:'visible',calls:[],results:[]};
+  m.web_agent={schema:1,steps:[]};
+  m.tool_exchange=[{role:'assistant',content:'',tool_calls:[{id:'t'}]},
+    {role:'tool',content:'x'.repeat(6_100_000)},{role:'assistant',content:'visible'}];
+  pages.get(id)[0]=JSON.stringify(page);
+  let bound;
+  a.window.ShellToolsAgent={setView:(key,rows)=>{bound=rows;},displayText:record=>record.final};
+  const shown=await history();
+  assert.equal(shown.length,130);
+  assert.equal(P.messageText(shown[1]),'visible');
+  assert.equal(shown[1].fragments[0].content,'thinking');
+  assert.equal(shown[1].thinking_enabled,true);
+  for(const field of ['shell_tools','tool_exchange','web_agent','api_reasoning_content'])assert(!Object.hasOwn(shown[1],field));
+  assert.equal(bound[1].tool_exchange[1].content.length,6_100_000);
+  assert.equal(bound[1].api_reasoning_content,'private reasoning');
+  assert.equal(bound[1].shell_tools.final,'visible');
+  assert(JSON.stringify(shown).length<50000);
+  await history('shell-other-1');
+  assert.equal(a.s.messages.length,0,'release an oversized inactive session even with just two tabs');
+  assert.equal((await history()).length,130);
+  assert.equal(reads.filter(r=>r.session===id).length,2);
+  assert.equal(bound[1].tool_exchange[1].content.length,6_100_000);
+}
+async function concurrentHistory(){
+  const {a,id,history,pages}=paged(4,10,4);
+  const batch=JSON.parse(pages.get(id)[0]);batch[0].ref_file_ids=['sample'];pages.get(id)[0]=JSON.stringify(batch);
+  let release,ready;
+  const pending=new Promise(resolve=>{ready=resolve;});
+  a.host.attachmentInfo=()=>new Promise(resolve=>{release=resolve;ready();});
+  const opening=history();await pending;
+  for(let i=1;i<=4;i++)await history('shell-other-'+i);
+  release([{id:'sample',file_name:'fixture.txt'}]);
+  const result=await opening;
+  assert.equal(result.length,4,'a tab waiting for file metadata must remain pinned');
+  assert.equal(result[0].fragments[0].files[0].file_name,'fixture.txt');
+}
+function boundedBranch(){
+  const messages=rows(11,5),s=new P.Sessions();
+  messages[3].tool_exchange=[{role:'assistant',content:'call',tool_calls:[{id:'t'}]},
+    {role:'tool',content:'x'.repeat(1_000_000)},{role:'assistant',content:'answer'}];
+  messages[5].tool_exchange=[{role:'assistant',content:'call',tool_calls:[{id:'s'}]},
+    {role:'tool',content:'observed'},{role:'user',content:'observation',shell_tool_images:['image']},
+    {role:'assistant',content:'answer'}];
+  messages[8].parent_id=6; // Do not cross the sibling pair.
+  const run={session:{messages},userId:11,continuing:true,prefixText:'continue me'};
+  const full=s.context(run);
+  const limited=s.context(run,{forRequest:true});
+  assert.deepEqual(P.recentContext(limited,true),P.recentContext(full,true));
+  assert.deepEqual(s.context(run,{forRequest:true,summarize:true}),full);
+  assert(!limited.some(m=>m.content===messages[7].fragments[0].content));
+  Object.defineProperty(messages[0],'fragments',{get(){throw Error('expanded a discarded ancestor');}});
+  assert.deepEqual(P.recentContext(s.context(run,{forRequest:true}),true),P.recentContext(full,true));
+  messages[0].parent_id=2;
+  assert.throws(()=>s.context(run,{forRequest:true}),/循环/);
+  const chain=[{role:'user',content:'first long question'},...messages[5].tool_exchange.slice(2),{role:'user',content:'next'}];
+  assert.deepEqual(P.recentContext(chain,false,32),chain.slice(-1),'never begin with a tool observation');
+}
 async function main(){
+  boundedBranch();await largeArchive();await concurrentHistory();
   const n=12000,{a,id,reads,writes,pages,history,post}=paged(n,100);
   const list=(await(await a.window.fetch('/api/v0/chat_session/fetch_page')).json()).data.biz_data.chat_sessions;
   assert.equal(list.length,91);assert.equal(reads.length,0);

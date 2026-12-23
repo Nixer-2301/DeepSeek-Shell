@@ -535,7 +535,8 @@
       const copy={...m};if(parents.has(copy.parent_id))copy.parent_id=parents.get(copy.parent_id);
       if(copy.role==='ASSISTANT'&&!finals.has(copy.message_id)){
         const raw=P.messageText(copy);
-        if(P.ToolProtocol.parse(raw).hasProtocol)copy.fragments=replaceReply(copy.fragments,P.ToolProtocol.display(raw,!!agent&&handled.has(copy.message_id)));
+        const parsed=P.ToolProtocol.parse(raw);
+        if(parsed.hasProtocol)copy.fragments=replaceReply(copy.fragments,P.ToolProtocol.display(raw,!!agent&&handled.has(copy.message_id),parsed));
       }
       if(finals.has(copy.message_id))copy.fragments=replaceReply(copy.fragments,finals.get(copy.message_id));
       return copy;
@@ -583,7 +584,8 @@
           r.calls.push(...calls);r.skillRequests=requested;r.head=parent;r.phase='awaiting-skill';break;
         }
         if(!calls.length&&!part.hasProtocol){if(!currentRaw.trim())throw Error('工具后的回答为空');r.ack=currentRaw;r.final=currentRaw;r.head=parent;r.phase='done';break;}
-        if(!calls.length&&++stepOnly>1)throw Error('模型连续只返回步骤，未给出工具或最终回答');if(calls.length)stepOnly=0;
+        if(!calls.length)finalOnly=P.ToolProtocol.stepFinal(++stepOnly,rounds,finalOnly);
+        else stepOnly=0;
         for(let i=0;i<calls.length;i++){const call=calls[i];if(call.id?.startsWith('shell-call-'))call.id='official-'+messageId+'-'+round+'-'+i;if(ids.has(call.id)||!call.id)throw Error('工具 ID 无效或重复');ids.add(call.id);}
         const batch=agent.record(binding.session,messageId,currentRaw,calls);batch.origin=origin;r.calls.push(...calls);
         diagnostic('tool_round_dispatch',{traceId,phase:'tool_dispatch',round,rounds,callCount:calls.length,toolNames:calls.map(call=>call.function.name)});
@@ -832,11 +834,42 @@
   function watchQuotaBanner(){
     if(!host.continuationConsent||!document.body||!document.createTreeWalker||bannerObserver)return;
     for(const event of ['change','paste','drop'])document.addEventListener(event,stageTakeoverAttachments,true);
-    const tracked='textarea,[data-virtual-list-item-key],.db183363';
+    const virtualRow='[data-virtual-list-item-key]',tracked='textarea,[data-virtual-list-item-key],.db183363';
+    const pendingRows=new Set();
+    let rowFrame=0;
+    function refreshRows(){
+      rowFrame=0;
+      const id=quotaPage();
+      if(bannerTimer==null&&id!==null&&scope)renderTakeoverRows(takeoverBranchForPage(id),pendingRows);
+      pendingRows.clear();
+    }
     const changed=node=>node.nodeType===1&&(node.matches?.(tracked)||node.querySelector?.(tracked));
     bannerObserver=new MutationObserver(records=>{
       if(bannerTimer!=null)return;
-      if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||records.some(row=>row.type==='attributes'||(row.type==='characterData'
+      // Quota banners are outside virtual rows. Scrolling the chat should
+      // not walk every text node or reposition the composer and footer.
+      const outside=[];
+      for(const record of records){
+        const target=record.target.nodeType===1?record.target:record.target.parentElement;
+        const row=target?.closest?.(virtualRow);
+        if(row){
+          if(record.type==='attributes'||(record.type==='childList'&&target===row))pendingRows.add(row);
+          continue;
+        }
+        if(record.type==='childList'){
+          let splice=false,other=false;
+          for(const node of record.addedNodes){
+            if(node.matches?.(virtualRow)){pendingRows.add(node);splice=true;}else other=true;
+          }
+          for(const node of record.removedNodes){
+            if(node.matches?.(virtualRow))splice=true;else other=true;
+          }
+          if(splice&&!other)continue;
+        }
+        outside.push(record);
+      }
+      if(pendingRows.size&&!rowFrame)rowFrame=requestAnimationFrame(refreshRows);
+      if(bannerPath!==location.pathname||attachmentStrip&&!attachmentStrip.isConnected||outside.some(row=>row.type==='attributes'||(row.type==='characterData'
         ?((row.target.nodeValue?.length||0)<240&&/服务器|使用|额度|将于|AI\s*生成|AI-generated/.test(row.target.nodeValue||''))||fadedQuotaCards.size>0
         :Array.from(row.addedNodes||[]).some(node=>changed(node)||((node.nodeType===3?node.nodeValue?.length:node.textContent?.length)||0)<240&&/服务器|使用额度|额度已达|将于|AI\s*生成|AI-generated/.test((node.nodeType===3?node.nodeValue:node.textContent)||''))||
           Array.from(row.removedNodes||[]).some(changed))))scheduleQuotaBanner();
@@ -1032,10 +1065,19 @@
     throw Error('附件解析超时，请稍后重试');
   }
   let takeoverReplyStyle;
-  function renderTakeoverRows(branch){
-    const rows=new Map((branch?.rows||[]).map(row=>[String(row.message_id),row]));
-    for(const el of document.querySelectorAll?.('[data-virtual-list-item-key]')||[]){
-      const row=rows.get(el.getAttribute('data-virtual-list-item-key'));
+  const takeoverIndexes=new WeakMap();
+  function renderTakeoverRows(branch,targets){
+    const local=branch?.rows;
+    let rows=local&&takeoverIndexes.get(local);
+    // Rows are appended in pairs or rolled back on a failed save.
+    if(local&&(!rows||rows.count!==local.length||rows.last!==local.at(-1))){
+      rows={count:local.length,last:local.at(-1),byId:new Map()};
+      for(const row of local)rows.byId.set(String(row.message_id),row);
+      takeoverIndexes.set(local,rows);
+    }
+    for(const el of targets||document.querySelectorAll?.('[data-virtual-list-item-key]')||[]){
+      if(el.isConnected===false)continue;
+      const row=rows?.byId.get(el.getAttribute('data-virtual-list-item-key'));
       el.toggleAttribute?.('data-shell-api-reply',row?.role==='ASSISTANT');
       if(row?.role==='ASSISTANT'&&!takeoverReplyStyle){
         // The native icon buttons do not all expose a label until their tooltip opens.
@@ -1266,8 +1308,13 @@
     }
     return persist().then(()=>writeTakeoverArchive(id,account,removed));
   }
+  function lastTakeoverId(rows,local=[]){
+    let last=1000000000;
+    for(const list of [rows,local])for(const row of list)last=Math.max(last,row.message_id);
+    return last;
+  }
   function restoreLegacyRows(branch,history){
-    let next=Math.max(1000000000,...history.chat_messages.map(row=>row.message_id));
+    let next=lastTakeoverId(history.chat_messages);
     let parent=history.chat_session.current_message_id;
     branch.history=takeoverSnapshot(history);
     branch.rows=branch.messages.filter(row=>row&&typeof row.content==='string'&&['user','assistant'].includes(row.role)).map(row=>{
@@ -1280,6 +1327,7 @@
     delete branch.legacy;
   }
   function takeFiles(ids,account,rows=[]){
+    if(!ids?.length)return [];
     const files=new Map(rows.flatMap(row=>(row.fragments||[]).flatMap(f=>(Array.isArray(f.files)?f.files:[]).map(file=>[file.id,file]))));
     return [...new Set(ids)].map(id=>{
       const cached=archive.continuationFiles?.[account]?.[id];
@@ -1288,13 +1336,18 @@
       return {name,text:cached?.text??('[当前 API 无法读取此附件：'+name+']')};
     }).filter(Boolean);
   }
-  function takeoverHistory(history,branch){
+  function takeoverHistory(history,branch,forRequest=false){
     if(!branch?.rows?.length)return;
     const map=new Map(Object.entries(branch.receipts||{}).map(([id,parent])=>[Number(id),parent]));
     const actual=history.chat_session.current_message_id;
-    const local=branch.rows.map(row=>row.status==='WIP'?{...row,status:'INCOMPLETE'}:P.copy(row));
+    // Request traversal only reads the originals. The renderer does not need
+    // the original attachments or private traces already bound to the controls.
+    const local=forRequest?branch.rows:branch.rows.map(({shellTakeoverOriginalFiles,shell_tools,tool_exchange,api_reasoning_content,...row})=>{
+      if(row.status==='WIP')row.status='INCOMPLETE';
+      return row;
+    });
     history.chat_messages=history.chat_messages.filter(row=>!map.has(row.message_id)).map(row=>map.has(row.parent_id)?{...row,parent_id:map.get(row.parent_id)}:row);
-    history.chat_messages.push(...local);
+    for(const row of local)history.chat_messages.push(row);
     history.chat_session.current_message_id=branch.inline?local.at(-1).message_id:map.get(actual)??actual;
   }
   function takeoverSnapshot(history){
@@ -1309,17 +1362,22 @@
       const text=content+files.filter(file=>!file.localId).map(file=>'\n\n[附件 '+file.name+']\n'+file.text).join('');
       return {role,content:text.trim()?text:ids.length?'请参阅附件内容':'',...(ids.length?{shell_attachments:ids}:{})};
     };
-    const index=new Map(history.chat_messages.map(row=>[row.message_id,row]));
+    const index=new Map();
+    for(const row of history.chat_messages)index.set(row.message_id,row);
     const visited=new Set(),context=[];
+    let chars=0;
     while(parent!=null){
       const row=index.get(parent);
       if(!row||visited.has(parent))throw Error('无法确认当前对话记录。先复制草稿，再从对话列表重新打开原对话。');
       visited.add(parent);parent=row.parent_id;
+      // Continue checking parent links, but not the contents once even the
+      // lower bound has exceeded the native limit. Keep the overflowing row.
+      if(context.length>=10000||chars>2*1024*1024)continue;
       if(row.role!=='USER'&&row.role!=='ASSISTANT')continue;
-      if(row.role==='ASSISTANT'&&(row.fragments||[]).some(f=>f.type==='TEMPLATE_RESPONSE'))continue;
+      if(row.role==='ASSISTANT'&&(row.shell_tools?.phase==='failed'||(row.fragments||[]).some(f=>f.type==='TEMPLATE_RESPONSE')))continue;
       const files=row.shellTakeoverOriginalFiles||takeFiles(P.messageFiles(row),scope,[row]);
       const message=rowWithFiles(row.role,P.messageText(row),files);
-      if(message.content)context.push(message);
+      if(message.content){context.push(message);chars+=message.content.length;}
     }
     const files=savedFiles||[...takeFiles(request.ref_file_ids||[],scope,history.chat_messages),...localFiles];
     const current=rowWithFiles('USER',request.prompt||'',files);
@@ -1349,10 +1407,10 @@
       guard();
       const headers=binding.headers;
       if(session&&!branch.history&&!headers)throw Error('会话历史尚未加载，请稍后重试');
-      const history=branch.history?P.copy(branch.history):session?takeoverSnapshot(await readHistory(session,headers,controller.signal)):
+      const history=branch.history?{chat_session:{...branch.history.chat_session},chat_messages:branch.history.chat_messages}:session?takeoverSnapshot(await readHistory(session,headers,controller.signal)):
         {chat_session:{current_message_id:null},chat_messages:[]};guard();
-      const raw=history.chat_messages.slice();
-      takeoverHistory(history,branch);
+      const raw=history.chat_messages;
+      takeoverHistory(history,branch,true);
       let originalUser;
       if(retry){
         const latest=branch.rows?.at(-1),target=Number(data.child_message_id??data.message_id);
@@ -1386,8 +1444,10 @@
       guard();
       const added=turnFiles.filter(file=>file?.name&&typeof file.content==='string'&&file.content.trim())
         .map(file=>({name:file.name,text:file.content}));
-      const messages=[...added.map(file=>({role:'system',content:'【'+file.name+'】\n'+file.text})),...context,current];
-      const id=Math.max(1000000000,...raw.map(m=>m.message_id),...(branch.rows||[]).map(m=>m.message_id))+1;
+      const full=[...added.map(file=>({role:'system',content:'【'+file.name+'】\n'+file.text})),...context,current];
+      const messages=P.continuationWindow(full);
+      if(messages!==full)notify('续聊上下文超过上限，本次仅发送最近的完整轮次。本机历史已保留。',true,'warning');
+      const id=lastTakeoverId(raw,branch.rows||[])+1;
       const now=Date.now()/1000;
       const refs=[...(data.ref_file_ids||[]),...localFiles.map(file=>file.localId)];
       const user=originalUser||{message_id:id,parent_id:parent,role:'USER',status:'FINISHED',ref_file_ids:refs,fragments:[P.fragment('REQUEST',data.prompt||''),...(refs.length?[{type:'FILE',files:refs.map((id,i)=>({id,file_name:files.find(file=>file.localId===id)?.name||files[i]?.name||String(id),status:'SUCCESS'}))}]:[])],inserted_at:now,updated_at:now};
@@ -1482,11 +1542,12 @@
             origin:{message_id:user.message_id,content:data.prompt||'',attachment_ids:data.ref_file_ids||[]}}))
             write('delta',{p:'response/fragments',o:'SET',v:answer.fragments});
         }
+        if(answer.shell_tools?.phase==='failed')throw Error(answer.shell_tools.error||'工具处理未完成');
         if(!P.messageText(answer).trim())throw Error('API 未返回正文');
       }catch(error){finishReasoning();streamError=error;}
       answer.status=streamError?'INCOMPLETE':'FINISHED';
       const result=P.messageText(answer);
-      if(result.trim()&&(!retry||!streamError)){
+      if(result.trim()&&answer.shell_tools?.phase!=='failed'&&(!retry||!streamError)){
         if(retry&&branch.messages.at(-1)?.role==='assistant')branch.messages.pop();
         branch.messages.push({role:'assistant',content:result});
       }
@@ -1817,8 +1878,9 @@
         // Explicitly resolve EVERY subsequent original top-level delta using
         // the independent server parser state to prevent cross-frame corruption.
         const raw=P.messageText(reducer.root.response);
-        if(P.ToolProtocol.parse(raw).hasProtocol){
-          const projected={...reducer.root.response,fragments:replaceReply(reducer.root.response?.fragments,P.ToolProtocol.visible(raw))};
+        const parsed=P.ToolProtocol.parse(raw);
+        if(parsed.hasProtocol){
+          const projected={...reducer.root.response,fragments:replaceReply(reducer.root.response?.fragments,parsed.visible)};
           if(projected.status==='FINISHED'&&binding.operation!=='/api/v0/chat/resume_stream')projected.status='WIP';
           // The official mobile renderer rejects mid-stream response-root SET.
           if(!initialized)output+=P.frame('delta',{v:{...reducer.root,response:projected}});

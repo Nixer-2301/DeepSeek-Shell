@@ -33,24 +33,57 @@
     return text&&!structuralNotice.test(text)?text:'';
   }
   const documentNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
-  function send(action,data,callback,archiveJson){const id='bridge-'+documentNonce+'-'+(++sequence);const request={...data,id,action};
+  const nextId=()=>'bridge-'+documentNonce+'-'+(++sequence);
+  const timeoutError=action=>Error(action==='save'?'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。':'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。');
+  function finish(p,value,error){
+    pending.delete(p.id);
+    if(p.probe)pending.delete(p.probe);
+    clearTimeout(p.timer);
+    if(error)p.reject(error);else p.resolve(value);
+  }
+  function expire(p){
+    if(!pending.has(p.id))return;
+    if(!p.action.startsWith('tool-diagnostic'))flow('bridge_timeout',{phase:p.action});
+    if(p.action==='save'&&!p.probe){
+      // The original write may still be on the disk queue. Race its reply
+      // against one scoped, read-only check, never a second write.
+      p.probe=nextId();
+      pending.set(p.probe,p);
+      p.timer=setTimeout(()=>expire(p),30000);
+      try{
+        ShellNative.postMessage(JSON.stringify({id:p.probe,action:'load',saveReceipt:p.id}));
+        return;
+      }catch{ /* The port may have closed before the check was posted. */ }
+    }
+    finish(p,null,timeoutError(p.action));
+  }
+  function send(action,data,callback,archiveJson){const id=nextId();const request={...data,id,action};
     const trace=!action.startsWith('tool-diagnostic');
     if(trace)flow('bridge_start',{phase:action,contextCount:Array.isArray(data?.messages)?data.messages.length:0});
     if(callback){pending.set(id,{callback,action,started:flowNow(),chunks:0});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);if(trace)flow('bridge_error',{phase:action,errorType:error.name});throw error;}return id;}
-    return new Promise((resolve,reject)=>{const timer=setTimeout(()=>{pending.delete(id);if(trace)flow('bridge_timeout',{phase:action});reject(Error(action==='save'?'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。':'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。'));},['load','web-search-consent','continuation-consent','speech-tts'].includes(action)?120000:15000);pending.set(id,{resolve,reject,timer,action,started:flowNow()});try{
-      const wire=archiveJson===undefined?JSON.stringify(request):JSON.stringify({id,action}).slice(0,-1)+',"data":'+archiveJson+'}';
-      ShellNative.postMessage(wire);
-    }catch(error){pending.delete(id);clearTimeout(timer);if(trace)flow('bridge_error',{phase:action,errorType:error.name});reject(error);}});
+    return new Promise((resolve,reject)=>{
+      const p={id,resolve,reject,action,started:flowNow()};
+      p.timer=setTimeout(()=>expire(p),['load','web-search-consent','continuation-consent','speech-tts'].includes(action)?120000:15000);
+      pending.set(id,p);
+      try{
+        const wire=archiveJson===undefined?JSON.stringify(request):JSON.stringify({id,action}).slice(0,-1)+',"data":'+archiveJson+'}';
+        ShellNative.postMessage(wire);
+      }catch(error){if(trace)flow('bridge_error',{phase:action,errorType:error.name});finish(p,null,error);}
+    });
   }
   ShellNative.onmessage=e=>{let value;try{value=JSON.parse(e.data);}catch{return;}if(value.id==='dss-native-diagnostic'&&value.type==='diagnostic'){flow(value.event,value.data||{});return;}const p=pending.get(value.id);if(!p)return;
     if(p.action&&!p.action.startsWith('tool-diagnostic')){if(value.type==='data')p.chunks++;if(value.type!=='data'||p.chunks===1||p.chunks%50===0)flow('bridge_reply',{phase:p.action,durationMs:Math.round(flowNow()-p.started),chunkCount:p.chunks||0,httpStatus:Number.isInteger(value.httpStatus)?value.httpStatus:undefined,completed:['end','error','cancel'].includes(value.type),errorType:value.type==='error'?'NativeError':'None'});}
     if(p.callback){p.callback(value);if(['end','error','cancel'].includes(value.type))pending.delete(value.id);}
-    else{pending.delete(value.id);clearTimeout(p.timer);value.type==='error'?p.reject(Error(value.message)):p.resolve(value);}
+    else if(value.id===p.probe){
+      if(value.type!=='result'||value.saveReceipt!==p.id)finish(p,null,timeoutError('save'));
+      else finish(p,{...value,id:p.id});
+    }else finish(p,value,value.type==='error'?Error(value.message):null);
   };
   if('ondisconnect' in ShellNative)ShellNative.ondisconnect=error=>{
     const requests=[...pending];
     pending.clear();
     for(const [id,request] of requests){
+      if(id===request.probe)continue;
       clearTimeout(request.timer);
       if(request.callback){
         try{request.callback({id,type:'error',message:error.message});}

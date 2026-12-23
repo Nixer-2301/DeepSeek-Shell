@@ -24,4 +24,22 @@ for(const limit of [50000,30000,20000,10000]){
   }
   assert.equal(result,source);
 }
+// The first prompt, current user task and subsequent synthetic tool responses
+// form a single mandatory group. Older turns can only be dropped as a whole.
+const policy={role:'system',content:'policy'},task={role:'user',content:'latest',shell_attachments:['fixture']};
+const tail=[task,{role:'assistant',content:'tool'},{role:'user',content:'result'}];
+const old=[{role:'user',content:'older'},{role:'assistant',content:'中文😀/"\n'.repeat(170000)}];
+const recent=[{role:'user',content:'earlier'},{role:'assistant',content:'earlier answer'}];
+const oversized=[policy,...old,...recent,...tail];
+const kept=P.continuationWindow(oversized,5);
+assert.deepEqual(kept,[policy,...recent,...tail]);
+assert.equal(oversized.length,8);
+assert(Buffer.byteLength(JSON.stringify(kept).replaceAll('/','\\/'))<=2*1024*1024);
+const long=Array.from({length:12000},(_,i)=>({role:i%2?'assistant':'user',content:'x'+i}));
+const bounded=P.continuationWindow([policy,...long,task]);
+assert.equal(bounded.length,10000);
+assert.equal(bounded[1].role,'user');assert.equal(bounded.at(-1),task);
+assert.throws(()=>P.continuationWindow([policy,task,{role:'user',content:'/'.repeat(1100000)}],1),/上限/);
+assert.throws(()=>P.continuationWindow([{role:'user',content:'汉'.repeat(710000)}]),/上限/);
+assert.equal(P.continuationWindow(tail,0),tail);
 console.log('continuation context: current branch only, no reasoning, UTF-8 offsets and four limits passed');

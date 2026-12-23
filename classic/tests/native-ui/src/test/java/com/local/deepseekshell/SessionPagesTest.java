@@ -48,6 +48,61 @@ public class SessionPagesTest {
             .put("removed",remove?new JSONArray().put("abc"):new JSONArray());
         return new JSONObject().put("historyPatch",patch);
     }
+    private JSONObject receipt(Vault vault,String key,String id) throws Exception {
+        JSONObject reply=new JSONObject();
+        assertTrue(SessionPages.load(null,vault,key,new JSONObject().put("saveReceipt",id),reply));
+        assertFalse(reply.has("data"));assertFalse(reply.has("historyIndex"));
+        return reply;
+    }
+    @Test public void lostApiReplyCanBeRecoveredOnlyFromCurrentCommit() throws Exception {
+        Vault v=fixture();String id="bridge-0123456789abcdef0123456789abcdef-1";
+        String legacy=v.d(KEY);
+        assertFalse(receipt(v,KEY,id).has("saveReceipt"));
+        assertEquals(legacy,v.d(KEY));assertEquals(0,v.pageWrites); // No migration on a probe.
+        JSONObject header=load(v),saved=new JSONObject();
+        SessionPages.save(v,KEY,patch(header,false).put("id",id),saved);
+        Map<String,String> files=new HashMap<>(v.files);
+        JSONObject proof=receipt(v,KEY,id);
+        assertEquals(id,proof.getString("saveReceipt"));
+        assertEquals(saved.getString("revision"),proof.getString("revision"));
+        assertEquals(saved.getJSONObject("stamps").toString(),proof.getJSONObject("stamps").toString());
+        assertEquals(files,v.files);assertEquals(4,v.pageWrites);
+        assertFalse(receipt(v,KEY,id+"1").has("saveReceipt"));
+        assertFalse(SessionPages.exportText(v,KEY).contains(id));
+        String newer=id+"2";
+        SessionPages.save(v,KEY,patch(load(v),true).put("id",newer),new JSONObject());
+        assertFalse(receipt(v,KEY,id).has("saveReceipt"));
+        assertEquals(0,receipt(v,KEY,newer).getJSONObject("stamps").length());
+        v.f(KEY,files.get(KEY)); // A reverted manifest cannot prove the deletion.
+        assertFalse(receipt(v,KEY,newer).has("saveReceipt"));
+    }
+    @Test public void failedOrStaleWriteCannotBeConfirmed() throws Exception {
+        Vault v=fixture();JSONObject header=load(v);String id="bridge-0123456789abcdef0123456789abcdef-2";
+        v.rejectIndex=true;
+        try{SessionPages.save(v,KEY,patch(header,false).put("id",id),new JSONObject());fail();}catch(IOException expected){}
+        assertFalse(receipt(v,KEY,id).has("saveReceipt"));
+        v.rejectIndex=false;
+        SessionPages.save(v,KEY,patch(header,false).put("id",id+"1"),new JSONObject());
+        try{SessionPages.save(v,KEY,patch(header,false).put("id",id),new JSONObject());fail();}catch(IOException expected){}
+        assertFalse(receipt(v,KEY,id).has("saveReceipt"));
+    }
+    @Test public void officialProofIsScopedAndInvalidatedOnImportOrDiskChange() throws Exception {
+        Vault v=new Vault();String key="official-retention-a",other="official-retention-b";
+        String id="bridge-0123456789abcdef0123456789abcdef-3";
+        JSONObject data=new JSONObject().put("records",new JSONObject().put("body","fixture"));
+        JSONObject request=new JSONObject().put("data",data).put("id",id);
+        SessionPages.save(v,key,request,new JSONObject());
+        assertEquals(data.toString(),SessionPages.exportText(v,key));
+        assertEquals(id,receipt(v,key,id).getString("saveReceipt"));
+        Vault copy=new Vault();copy.f(key,v.d(key));v.f(other,v.d(key));
+        assertFalse(receipt(copy,key,id).has("saveReceipt"));
+        assertFalse(receipt(v,other,id).has("saveReceipt"));
+        SessionPages.importText(v,key,data.toString());
+        assertFalse(receipt(v,key,id).has("saveReceipt"));
+        SessionPages.save(v,key,request.put("id",id+"1"),new JSONObject());
+        v.f(key,data.toString().replace("fixture","changed"));
+        assertFalse(receipt(v,key,id+"1").has("saveReceipt"));
+    }
     @Test public void legacyRoundtripLazyReadAppendAndDelete() throws Exception {
         Vault v=fixture();String old=v.d(KEY);JSONObject header=load(v);
         assertEquals(3,v.pageWrites);assertEquals(old,LegacyBackupMigration.readText(v,KEY));

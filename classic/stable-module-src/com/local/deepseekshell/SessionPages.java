@@ -4,10 +4,16 @@ import android.app.Activity;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
+import java.util.WeakHashMap;
 
 /** API history lives in immutable encrypted pages. The vault's AtomicFile for
  * the index is the only commit point. Page keys never come from the renderer. */
@@ -16,6 +22,49 @@ public final class SessionPages {
     private static final int READ_CHARS = 1_000_000;
     private SessionPages() {}
 
+    // A lost renderer reply can be recovered only while the exact commit is
+    // still current. Never keep chat text or put bridge IDs into a backup.
+    private static final class Receipt {
+        final String id,revision;
+        final JSONObject stamps;
+        final byte[] hash;
+        Receipt(String id,String text,JSONObject reply) throws NoSuchAlgorithmException {
+            this.id=id;
+            revision=reply.optString("revision",null);
+            stamps=reply.optJSONObject("stamps");
+            hash=digest(text);
+        }
+        private static byte[] digest(String text) throws NoSuchAlgorithmException {
+            MessageDigest sha=MessageDigest.getInstance("SHA-256");
+            // Do not allocate a second archive-sized buffer for long official chats.
+            for(int start=0;start<text.length();){
+                int end=Math.min(text.length(),start+32768);
+                if(end<text.length() && Character.isHighSurrogate(text.charAt(end-1)))end--;
+                sha.update(text.substring(start,end).getBytes(StandardCharsets.UTF_8));
+                start=end;
+            }
+            return sha.digest();
+        }
+    }
+    // Access each partition map only under the same vault lock as disk writes.
+    private static final Map<Object,Map<String,Receipt>> receipts=new WeakHashMap<>();
+    private static synchronized Map<String,Receipt> receiptsFor(Object vault) {
+        Map<String,Receipt> current=receipts.get(vault);
+        if(current==null){current=new LinkedHashMap<>();receipts.put(vault,current);}
+        return current;
+    }
+    private static void remember(Object vault,String key,JSONObject request,String text,JSONObject reply) {
+        String id=request.optString("id","");
+        if(id.isEmpty()||id.length()>100)return;
+        try {
+            Receipt saved=new Receipt(id,text,reply);
+            Map<String,Receipt> current=receiptsFor(vault);
+            if(current.size()>=8)current.remove(current.keySet().iterator().next());
+            current.put(key,saved);
+        } catch(NoSuchAlgorithmException unavailable) {
+            // Receipt recovery is optional. The normal write already succeeded.
+        }
+    }
     private static void check(boolean valid) throws IOException {
         if (!valid) throw new IOException("Invalid or stale session archive");
     }
@@ -76,13 +125,14 @@ public final class SessionPages {
         }
         return root;
     }
-    private static void commit(Object vault, String key, JSONObject root, List<String> old) throws Exception {
+    private static String commit(Object vault, String key, JSONObject root, List<String> old) throws Exception {
         String text=checkedIndex(root).toString();
         check(text!=null);
         LegacyBackupMigration.rawWrite(vault,key,text);
         // Do not reclaim the previous generation until the new manifest is readable.
         check(text.equals(LegacyBackupMigration.rawRead(vault,key)));
         discard(vault,old);
+        return text;
     }
     /** Used for initial conversion and explicit backup imports only. */
     private static JSONObject replace(Object vault,String key,JSONObject data,JSONObject prior) throws Exception {
@@ -113,6 +163,18 @@ public final class SessionPages {
         return root;
     }
     public static boolean load(Activity activity,Object vault,String key,JSONObject request,JSONObject reply) throws Exception {
+        if(request.has("saveReceipt")){
+            synchronized(vault){
+                Receipt saved=receiptsFor(vault).get(key);
+                if(saved==null || !saved.id.equals(request.getString("saveReceipt")))return true;
+                String text=LegacyBackupMigration.rawRead(vault,key);
+                if(text!=null && MessageDigest.isEqual(saved.hash,Receipt.digest(text))){
+                    reply.put("saveReceipt",saved.id);
+                    if(api(key))reply.put("revision",saved.revision).put("stamps",saved.stamps);
+                }
+                return true; // No migration, config or chat data on a confirmation read.
+            }
+        }
         if(activity!=null && !request.has("history"))LegacyBackupMigration.prepare(activity,vault);
         synchronized(vault){
             String text=LegacyBackupMigration.rawRead(vault,key);
@@ -151,9 +213,13 @@ public final class SessionPages {
     }
     public static void save(Object vault,String key,JSONObject request,JSONObject reply) throws Exception {
         synchronized(vault){
+            receiptsFor(vault).remove(key);
             if(!api(key)){
                 check(!request.has("historyPatch"));
-                LegacyBackupMigration.rawWrite(vault,key,request.getJSONObject("data").toString());
+                String text=request.getJSONObject("data").toString();
+                check(text!=null);
+                LegacyBackupMigration.rawWrite(vault,key,text);
+                remember(vault,key,request,text,reply);
                 return;
             }
             JSONObject patch=request.getJSONObject("historyPatch");
@@ -196,8 +262,9 @@ public final class SessionPages {
                 }
             }catch(Exception failure){discard(vault,created);throw failure;}
             JSONObject next=index(data,entries);
-            commit(vault,key,next,old);
+            String text=commit(vault,key,next,old);
             reply.put("revision",next.getString("revision")).put("stamps",stamps);
+            remember(vault,key,request,text,reply);
         }
     }
     // Backup and data management continue to see the complete schema-1 archive.
@@ -224,6 +291,7 @@ public final class SessionPages {
     }
     static void importText(Object vault,String key,String text) throws Exception {
         synchronized(vault){
+            receiptsFor(vault).remove(key);
             if(!api(key)){LegacyBackupMigration.rawWrite(vault,key,text);return;}
             String current=LegacyBackupMigration.rawRead(vault,key);
             JSONObject prior=current==null||current.trim().isEmpty()?null:new JSONObject(current);

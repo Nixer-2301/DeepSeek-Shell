@@ -134,7 +134,14 @@
     feed(chunk) { this.reader.feed(chunk); }
     tool(key,id,name,args,replace=false){
       key=String(key);let tool=this.toolParts.get(key);if(!tool){if(this.toolParts.size>=5)throw Error('单轮工具调用超过 5 个');tool={id:'',type:'function',function:{name:'',arguments:''}};this.toolParts.set(key,tool);}
-      if(id)tool.id=id;if(name)tool.function.name=name;
+      if(id)tool.id=id;
+      if(name){
+        if(typeof name!=='string')throw Error('工具名称格式错误');
+        const prior=tool.function.name;
+        // Some streams split a name; others repeat the complete name on each delta.
+        tool.function.name=replace||name.startsWith(prior)?name:prior+name;
+        if(tool.function.name.length>128)throw Error('工具名称过长');
+      }
       tool.function.arguments=replace?String(args):tool.function.arguments+String(args);
       if(tool.function.arguments.length>16384)throw Error('工具参数过大');
     }
@@ -277,6 +284,38 @@
       current=row.parent_id;
     }
     return branch.reverse();
+  }
+  // Match the native consent envelope, including JSON punctuation and UTF-8.
+  // Android's writer can escape '/' too. Never split the current task from
+  // the synthetic user messages containing its tool results.
+  function continuationWindow(messages,task=messages.length-1){
+    if(messages[task]?.role!=='user')throw Error('无法确认本次续聊提问');
+    let head=0,count=0,bytes=1;
+    function fits(row){
+      if(++count>10000||bytes+(row.content?.length||0)>2*1024*1024)return false;
+      const json=JSON.stringify(row);
+      bytes+=json.length+1;
+      for(let i=0;i<json.length;i++){
+        const c=json.charCodeAt(i);
+        if(c===47)bytes++;
+        else if(c>=128){
+          if(c>=0xd800&&c<=0xdbff){bytes+=2;i++;}
+          else bytes+=c<2048?1:2;
+        }
+      }
+      return bytes<=2*1024*1024;
+    }
+    const tooLarge=()=>Error('本次提问、必要提示词或工具结果超过续聊上限，请缩短后重试。本机历史已保留。');
+    while(head<task&&messages[head].role==='system')if(!fits(messages[head++]))throw tooLarge();
+    let start=messages.length;
+    for(let i=messages.length-1;i>=head;i--){
+      if(!fits(messages[i])){
+        if(start===messages.length)throw tooLarge();
+        return messages.slice(0,head).concat(messages.slice(start));
+      }
+      if(i<=task&&messages[i].role==='user')start=i;
+    }
+    return messages;
   }
   function continuationChunkEnd(text,limit=50000){
     if(!Number.isInteger(limit)||limit<4||limit>51200)throw Error('分片大小无效');
@@ -477,19 +516,20 @@
   }
   // Apply the transport budget *after* memory summarization. Never split a
   // user turn (including its search context, tool calls/results and continuation).
-  function recentContext(messages,continuing=false,limit=1_000_000){
-    const cost=m=>(typeof m.content==='string'?m.content.length:JSON.stringify(m.content||'').length)
-      +(m.reasoning_content?.length||0)+(m.tool_calls?JSON.stringify(m.tool_calls).length:2);
+  const contextLimit=1_000_000;
+  const contextCost=m=>(typeof m.content==='string'?m.content.length:JSON.stringify(m.content||'').length)
+    +(m.reasoning_content?.length||0)+(m.tool_calls?JSON.stringify(m.tool_calls).length:2);
+  function recentContext(messages,continuing=false,limit=contextLimit){
     let head=0,used=0;
-    while(messages[head]?.role==='system')used+=cost(messages[head++]);
+    while(messages[head]?.role==='system')used+=contextCost(messages[head++]);
     let start=messages.length;
     for(let i=messages.length-1;i>=head;i--){
-      used+=cost(messages[i]);
+      used+=contextCost(messages[i]);
       if(used>limit){
         if(start===messages.length)throw Error('本次消息和必要提示词超过上下文上限，请缩短后重试');
         return messages.slice(0,head).concat(messages.slice(start));
       }
-      if(messages[i].role==='user'&&!(continuing&&i===messages.length-1))start=i;
+      if(messages[i].role==='user'&&!messages[i].shell_tool_images?.length&&!(continuing&&i===messages.length-1))start=i;
     }
     if(used>limit)throw Error('必要提示词超过上下文上限，请缩短后重试');
     return messages;
@@ -531,8 +571,16 @@
       if (s.title === '新对话') s.title = text.trim()?text.slice(0, 32):'附件会话';
       return {session: s, answer, userId, assistantId};
     }
-    context(run) {
+    context(run,{forRequest=false,summarize=false}={}) {
       const s = run.session, branch = [], visited = new Set();
+      const bounded=forRequest&&!summarize;
+      let used=0;
+      // Keep the first overflowing item: recentContext still determines the
+      // exact turn boundary after system prompts and continuation are added.
+      const append=message=>{
+        branch.push(message);
+        if(bounded)used+=contextCost(message);
+      };
       const index = new Map();
       for (const message of s.messages) if (!index.has(message.message_id)) index.set(message.message_id,message);
       let id = run.userId;
@@ -541,14 +589,29 @@
         visited.add(id);
         const m = index.get(id);
         if (!m) throw Error('会话历史不完整');
-        const files=(m.ref_file_ids||[]).filter(file=>!(m.turn_file_ids||[]).includes(file));
-        if(m.role==='ASSISTANT'&&Array.isArray(m.tool_exchange)&&m.tool_exchange.length){
-          const exchange=copy(m.tool_exchange);
-          for(let i=exchange.length-1;i>=0;i--)branch.push(exchange[i]);
-        }
-        else branch.push({role: m.role.toLowerCase(), content: m.fragments.filter(f => ['REQUEST', 'RESPONSE', 'TEMPLATE_RESPONSE'].includes(f.type)).map(f => f.content).join(''),...(m.role==='ASSISTANT'?{reasoning_content:typeof m.api_reasoning_content==='string'?m.api_reasoning_content:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')} :{}),...(files.length?{shell_attachments:files}:{})});
-        if(m.role==='ASSISTANT'&&WebSearch.stored(m.search_data))branch.push({role:'system',content:WebSearch.context(m.search_data)});
         id = m.parent_id;
+        // Validate even ancestors outside the window without expanding their
+        // contents. Summarization still receives the complete selected branch.
+        // A search instruction at the cut must not become a leading system prompt.
+        if(used>contextLimit&&branch.at(-1)?.role!=='system')continue;
+        const files=m.ref_file_ids?.length?m.ref_file_ids.filter(file=>!m.turn_file_ids?.includes(file)):[];
+        if(m.role==='ASSISTANT'&&Array.isArray(m.tool_exchange)&&m.tool_exchange.length){
+          const exchange=forRequest?m.tool_exchange:copy(m.tool_exchange);
+          // Only top-level attachment lists may be replaced by the adapter.
+          for(let i=exchange.length-1;i>=0&&used<=contextLimit;i--)append(forRequest?{...exchange[i]}:exchange[i]);
+        }
+        else {
+          const parts=m.fragments,only=parts.length===1?parts[0]:null;
+          const content=only&&['REQUEST','RESPONSE','TEMPLATE_RESPONSE'].includes(only.type)
+            ?String(only.content??'')
+            :parts.filter(f=>['REQUEST','RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)).map(f=>f.content).join('');
+          const message={role:m.role.toLowerCase(),content};
+          if(m.role==='ASSISTANT')message.reasoning_content=typeof m.api_reasoning_content==='string'
+            ?m.api_reasoning_content:only&&only.type!=='THINK'?'':parts.filter(f=>f.type==='THINK').map(f=>f.content).join('');
+          if(files.length)message.shell_attachments=files;
+          append(message);
+        }
+        if(used<=contextLimit&&m.role==='ASSISTANT'&&m.search_data&&WebSearch.stored(m.search_data))append({role:'system',content:WebSearch.context(m.search_data)});
       }
       if (s.prompt) branch.push({role: 'system', content: s.prompt});
       branch.reverse();
@@ -598,24 +661,57 @@
     // Failures the user caused or that may have had partial side effects end the tool phase;
     // ordinary read/lookup failures leave the next step to the model.
     halts(results){return (results||[]).some(item=>item&&item.ok===false&&/用户(?:未同意|取消)|提问窗口已关闭|可能已有部分效果|已停止|已取消|会话已改变|对话已改变/.test(String(item.error||'')));},
+    // One step-only repair, then at most one answer-only request if results exist.
+    stepFinal(count,rounds,finalOnly){
+      if(count===1)return finalOnly;
+      if(count===2&&rounds>0&&!finalOnly&&rounds<ToolProtocol.maxRounds)return true;
+      throw Error('模型连续只返回步骤，未给出工具或最终回答');
+    },
+    // Cap each observation separately so a large Skill cannot erase later results or break JSON.
+    resultText(row,limit=16384){
+      const json=JSON.stringify(row);
+      if(json.length<=limit)return json;
+      const summary={index:row.index,name:row.name,ok:row.ok,truncated:true,
+        ...(row.error?{error:String(row.error).slice(0,300)}:{})};
+      let size=limit-JSON.stringify(summary).length-32;
+      for(;;){
+        const text=JSON.stringify({...summary,json_prefix:json.slice(0,Math.max(0,size))});
+        if(text.length<=limit||size<=0)return text;
+        size-=text.length-limit;
+      }
+    },
+    batchResults(rows){
+      if(JSON.stringify(rows).length<=60000)return rows;
+      const share=Math.floor((60000-2)/rows.length)-1;
+      return rows.map(row=>JSON.parse(ToolProtocol.resultText(row,share)));
+    },
     continuation(origin,results,{finalOnly=false,repair=false,round=0}={}){
       if(!origin||!Number.isSafeInteger(origin.message_id)||origin.message_id<=0||typeof origin.content!=='string'||origin.content.length>200000)throw Error('本次工具对应的用户消息未确认，未自动续接');
       const data={kind:'tool_result_continuation',target_user_message:{role:'user',message_id:origin.message_id,content:origin.content,attachment_ids:copy(origin.attachment_ids||[])}};
-      if(results!==undefined){const json=JSON.stringify(results);data.tool_results=json.length<=60000?copy(results):{truncated:true,json_prefix:json.slice(0,60000)};}
-      const limit=round>=ToolProtocol.maxRounds,notice=round===ToolProtocol.maxRounds-1;
-      data.response_protocol={version:2,final_only:finalOnly||limit,...(round?{tool_round:round,max_tool_rounds:ToolProtocol.maxRounds}:{})};
+      if(results!==undefined)data.tool_results=ToolProtocol.batchResults(results);
+      const limit=round>=ToolProtocol.maxRounds,notice=!finalOnly&&round===ToolProtocol.maxRounds-1;
+      data.response_protocol={version:2,final_only:finalOnly||limit,...(round?{tool_round:round,max_tool_rounds:ToolProtocol.maxRounds,remaining_tool_rounds:finalOnly?0:Math.max(0,ToolProtocol.maxRounds-round)}:{})};
       if(notice)data.notice=ToolProtocol.roundNotice;
-      const stage=limit?'本条用户消息的工具调用已达 '+ToolProtocol.maxRounds+' 轮上限，不得再调用工具；用 <final_answer> 根据已有结果回答，未完成的部分如实说明，请用户下一轮继续。':finalOnly?'本轮操作失败或被拒绝，不得再次调用工具或重试原操作；用 <final_answer> 如实说明已有结果与未完成部分。':repair?'刚才只收到了步骤说明，尚无工具或最终回答。请继续本次任务：需要操作就调用工具，已经完成就用 <final_answer> 回答；不要只重复步骤。':'仍需操作时，输出本步 tool_step 并继续调用已开启的工具；任务完成后用 final_answer 完整回答本次用户。不重复已成功、失败或被拒绝的操作，不伪造用户授权。';
+      const stage=limit?'本条用户消息的工具调用已达 '+ToolProtocol.maxRounds+' 轮上限，不得再调用工具；用 <final_answer> 根据已有结果回答，未完成的部分如实说明，请用户下一轮继续。':finalOnly?'现已进入最终回答阶段，不得再次调用工具或重试原操作；不要再输出步骤，用 <final_answer> 根据已有结果直接回答，如实说明失败、拒绝或未完成的部分。':repair?'刚才只收到了步骤说明，本轮未提供新的工具调用或最终回答。请沿用此前已有的结果。请继续本次任务：需要操作就调用工具，已经完成就用 <final_answer> 回答；不要只重复步骤。':'先核对每项结果。依赖上一轮的参数必须取自实际结果，例如用目录返回的 id 读取 Skill，不要重复列目录。失败时可修改无效参数或改用其他已开启的查询工具；结果标记 truncated 时只能依据可见部分。仍需操作时，在同一轮输出本步 tool_step 和完整调用；已完成或无法继续就用 final_answer 回答本次用户。不重复已成功、失败或被拒绝的操作，不伪造用户授权。';
       return ToolProtocol.confirmation+'\n'+ToolProtocol.instructions+'\n'+stage+(notice?'\n'+ToolProtocol.roundNotice:'')+'\n\n[Shell工具结果续接数据]\n'+JSON.stringify(data);
     },
     parse(raw){
       const text=String(raw||'');
-      if(!text.includes('<')&&!text.includes('['))return {calls:[],error:'',pending:false,hasTool:false,hasProtocol:false,hasFinal:false,final:null,steps:[],visible:text};
+      if(!text.includes('<')&&(!text.includes('[')||!/\[(?:skill|memory):/i.test(text)))return {calls:[],error:'',pending:false,hasTool:false,hasProtocol:false,hasFinal:false,final:null,steps:[],visible:text};
       const masked=text.replace(/```[^\n]*\n[\s\S]*?(?:```|$)/g,m=>' '.repeat(m.length)).replace(/`[^`\n]*`/g,m=>' '.repeat(m.length)).replace(/^\s*>[^\n]*$/gm,m=>' '.repeat(m.length));
       const calls=[],steps=[];let error='',pending=false,hasTool=false,hasFinal=false,final='',at=-1,cursor=0;
       const add=item=>{
         if(Array.isArray(item)){for(const value of item)add(value);return;}
         if(!item||typeof item!=='object')throw Error('工具指令必须是 JSON 对象');
+        // A tagged function envelope is still subject to the same allowlist and batch checks.
+        if(Object.hasOwn(item,'function')){
+          if(item.type!=null&&item.type!=='function'||!item.function||typeof item.function!=='object'||
+            Array.isArray(item.function)||typeof item.function.name!=='string'||
+            Object.keys(item).some(k=>!['function','type','id','index'].includes(k)))throw Error('工具调用格式不明确');
+          item=item.function;
+        }
+        if(item.tool!=null&&item.name!=null&&item.tool!==item.name||
+          ['arguments','args','parameters'].filter(key=>Object.hasOwn(item,key)).length>1)throw Error('工具名称或参数不明确');
         const name=item.tool||item.name;let args=item.arguments??item.args??item.parameters??{};
         if(typeof args==='string')args=args.trim()?JSON.parse(args):{};
         if(!ToolProtocol.names.includes(name)||!args||typeof args!=='object'||Array.isArray(args))throw Error('不支持的工具或参数');
@@ -654,12 +750,21 @@
       }
       if(hasTool&&hasFinal)error='工具调用与最终回答不能放在同一轮';
       if(!hasFinal){const start=masked.lastIndexOf('<'),tail=masked.slice(start).toLowerCase().replace(/^<final[- ]/,'<final_');if(start>=cursor&&tail.length>=2&&['<tool_use>','<tool_call>','<tool_step>','<final_answer>'].some(tag=>tag.startsWith(tail))){if(at<0)at=start;pending=true;if('<tool_use>'.startsWith(tail)||'<tool_call>'.startsWith(tail))hasTool=true;}}
+      // Only a standalone legacy command immediately after a complete step is actionable.
+      // Never strip Markdown or intervening prose to manufacture a command.
+      if(steps.length&&!hasFinal&&!hasTool&&!error&&!pending){
+        const tail=text.slice(cursor);
+        if(/^[ \t]*\r?\n\s*\[(?:skill:(?:list|read)|memory:(?:add|search|read))(?::[^\n]*)?\]\s*$/i.test(tail)){
+          hasTool=true;
+          try{commands(tail);}catch(e){error=e.message||'工具指令格式错误';}
+        }
+      }
       if(at<0){const legacy=/^\s*\[(?:skill:(?:list|read)|memory:(?:add|search|read))(?::[^\n]*)?\]\s*$/im.exec(masked);if(legacy){at=legacy.index;hasTool=true;try{commands(masked.slice(at));}catch(e){error=e.message||'工具指令格式错误';}}}
       const visible=hasFinal&&!error?final.trim():at>=0?text.slice(0,at).trimEnd():text;
       return {calls:error||pending?[]:calls,error,pending,hasTool,hasProtocol:at>=0,hasFinal,final:hasFinal?final.trim():null,steps,visible};
     },
     visible(text){return ToolProtocol.parse(text).visible;},
-    display(text,toolsAvailable=true){const parsed=ToolProtocol.parse(text),visible=parsed.visible,needsTools=parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length>0);if(needsTools&&!toolsAvailable)return [visible,ToolProtocol.unavailableText].filter(Boolean).join('\n\n');return visible;}
+    display(text,toolsAvailable=true,parsed=ToolProtocol.parse(text)){const visible=parsed.visible,needsTools=parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length>0);if(needsTools&&!toolsAvailable)return [visible,ToolProtocol.unavailableText].filter(Boolean).join('\n\n');return visible;}
   };
   const WebSearch={
     query(text){const value=String(text||'').trim();if(!value)throw Error('开启联网搜索时请输入搜索问题');return Array.from(value).slice(0,128).join('');},
@@ -686,5 +791,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, recentContext, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationWindow, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, recentContext, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });

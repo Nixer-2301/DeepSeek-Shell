@@ -269,7 +269,9 @@ function ui(env){
   fresh.host.memoryEnabled=false;
   fresh.host.continuationConsent=async(messages,conversation,approval,approvalKey)=>{
     assert.equal(conversation,newKey);assert.equal(approval,activeApproval);assert.equal(approvalKey,newKey);
-    assert(messages.every(row=>typeof row.content==='string'));
+    // Mirrors ContinuationConsent.digest: no reasoning/tool fields on takeover rows.
+    assert(messages.every(row=>typeof row.content==='string'&&row.content.trim()));
+    for(const row of messages)assert.deepEqual(Object.keys(row).sort(),['content','role']);
     assert.equal(messages.at(-1).role,'user');
     const token='official-cont-'+authorizations.size;authorizations.set(token,JSON.stringify(messages));return token;
   };
@@ -287,6 +289,43 @@ function ui(env){
   assert(toolWire.includes('已使用本机 Skill 完成回答。')&&!toolWire.includes('<tool_use>'));
   assert.equal(toolCalls.length,3);assert.equal(toolReads,1);assert.equal(generated,0);
   assert.equal(fresh.saved.continuations[newKey].rows.at(-1).shell_tools.phase,'done');
+
+  let localCalls=0,round=0;
+  fresh.host.localTool=async(name,args)=>{
+    assert.equal(name,'calculate');assert.equal(args.expression,'5+7');
+    localCalls++;return {ok:true,value:12};
+  };
+  fresh.host.localToolCatalog=async()=>({ok:true,tools:[
+    {name:'calculate',enabled:true,parameters:{required:['expression']}},
+    {name:'encode_text',enabled:false},{name:'clipboard_read',enabled:true}
+  ]});
+  const commands=(await fresh.window.__shellSeedFiles(newKey,false,'api-takeover'))[0].content;
+  assert.match(commands,/expression/);assert(!commands.includes('encode_text')&&!commands.includes('clipboard_read'));
+  const flow=['<tool_step>需要计算</tool_step>','<tool_use>{"tool":"calculate","arguments":{"expression":"5+7"}}</tool_use>',
+    '<tool_step>整理结果</tool_step>','<final_answer>结果是 12。</final_answer>'];
+  fresh.host.stream=(id,messages,cb)=>{
+    assert.equal(JSON.stringify(messages),authorizations.get(id));
+    assert(!toolCalls.includes(id));toolCalls.push(id);
+    assert(!JSON.stringify(messages).includes('PRIVATE_THOUGHT'));
+    if(round===2)assert(messages.at(-1).content.includes('"value":12'));
+    const content=flow[round++];
+    queueMicrotask(()=>{cb({type:'data',text:'data: '+JSON.stringify({choices:[{delta:{content,reasoning_content:'PRIVATE_THOUGHT'},finish_reason:'stop'}]})+'\n\n'});cb({type:'end'});});
+  };
+  const ask=async text=>(await fresh.window.fetch(post('new-empty',fresh.saved.continuations[newKey].rows.at(-1).message_id,text))).text();
+  const mathWire=await ask('计算 5+7');
+  const math=fresh.saved.continuations[newKey].rows.at(-1);
+  assert.equal(math.shell_tools.phase,'done',math.shell_tools.error);
+  assert.match(mathWire,/结果是 12/);assert.equal(math.shell_tools.round,1);
+  assert.equal(round,4);assert.equal(localCalls,1);assert.equal(authorizations.size,7);
+  assert.equal(fresh.saved.continuations[newKey].messages.at(-1).content,'结果是 12。');
+  round=0;flow.splice(0,flow.length,'<tool_step>还在处理</tool_step>','<tool_step>仍无结果</tool_step>');
+  const failedWire=await ask('另一个问题');
+  const stopped=fresh.saved.continuations[newKey];
+  assert.equal(round,2);assert.equal(localCalls,1);
+  assert.equal(stopped.rows.at(-1).shell_tools.phase,'failed');
+  assert.equal(stopped.rows.at(-1).status,'INCOMPLETE');
+  assert.match(failedWire,/INCOMPLETE/);
+  assert.equal(stopped.messages.at(-1).role,'user','do not hand back a failure placeholder as an answer');
 
   let websiteUploads=0,clock=0;
   const attachments=environment(true,{fetch:async input=>{

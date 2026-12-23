@@ -8,16 +8,17 @@
   if (!P || !host) throw Error('Shell host is missing');
   const active=new Map(), paths=[];
   // Search is a separate native JSON request, never a chat protocol switch.
-  let searchSupported=false,searchView=new Map(),searchSession=null,searchConsentGranted=false;
+  let searchSupported=false,searchView=new Map(),searchSession=null,searchConsentGranted=false,refreshSearchRows=null;
   const searchReady=Promise.resolve().then(()=>host.searchCapabilities?.()).then(value=>{searchSupported=value?.available===true;return searchSupported;}).catch(()=>false);
   function syncSearchControl(){
     for(const button of document.querySelectorAll('button,[role="button"],.ds-toggle-button')){
       if(!/^(智能搜索|联网搜索|网络搜索)$/.test((button.textContent||'').trim()))continue;
       if(!button.hasAttribute('role'))button.setAttribute('role','button');
       button.toggleAttribute('data-shell-search-unavailable',!searchSupported);
-      button.setAttribute('aria-disabled',String(!searchSupported));
-      button.title=searchSupported?'DeepSeek 官方网页搜索，成功且有结果时按次计费':'此连接暂不支持联网搜索，请使用 DeepSeek 官方 API';
-      button.setAttribute('aria-label','联网搜索（DeepSeek，按次计费）');
+      const title=searchSupported?'DeepSeek 官方网页搜索，成功且有结果时按次计费':'此连接暂不支持联网搜索，请使用 DeepSeek 官方 API';
+      if(button.getAttribute('aria-disabled')!==String(!searchSupported))button.setAttribute('aria-disabled',String(!searchSupported));
+      if(button.title!==title)button.title=title;
+      if(button.getAttribute('aria-label')!=='联网搜索（DeepSeek，按次计费）')button.setAttribute('aria-label','联网搜索（DeepSeek，按次计费）');
     }
   }
   function openSearchSources(record){
@@ -37,12 +38,15 @@
     panel.addEventListener('keydown',e=>{if(e.key==='Escape')panel.remove();});document.body.append(panel);close.focus();
   }
   function setSearchView(messages,session){
+    const previous=searchView.size;
     searchSession=session;
     searchView=new Map();
-    for(const message of messages)if(message.role==='ASSISTANT'&&P.WebSearch.stored(message.search_data))searchView.set(String(message.message_id),message);
+    for(const message of messages)if(message.role==='ASSISTANT'&&message.search_data&&P.WebSearch.stored(message.search_data))searchView.set(String(message.message_id),message);
+    if(previous||searchView.size)refreshSearchRows?.();
   }
-  function bindSearchSources(){
-    for(const row of document.querySelectorAll('[data-virtual-list-item-key]')){
+  function bindSearchSources(rows){
+    for(const row of rows){
+      if(!row.isConnected)continue;
       const key=row.getAttribute('data-virtual-list-item-key'),id=searchView.has(key)?key:key.split(/[:-]/).pop();
       const existing=row.querySelector('[data-shell-search-actions]'),message=searchView.get(id);
       if(existing&&existing.__search===message&&message)continue;
@@ -66,16 +70,38 @@
       event.preventDefault();event.stopImmediatePropagation();if(!searchSupported){note('此连接暂不支持联网搜索，请使用 DeepSeek 官方 API');return;}
       Promise.resolve(host.searchConsent?.()).then(value=>{if(value?.accepted!==true)return;searchConsentGranted=true;const current=button.isConnected?button:[...document.querySelectorAll('button,[role="button"],.ds-toggle-button')].find(el=>/^(智能搜索|联网搜索|网络搜索)$/.test((el.textContent||'').trim()));if(current){bypass.add(current);current.click();}}).catch(()=>note('无法确认网页搜索授权，请重试'));
     },true);
-    const schedule=()=>{if(queued)return;queued=true;requestAnimationFrame(()=>{queued=false;syncSearchControl();bindSearchSources();});};
-    new MutationObserver(changes=>{
+    const rowSelector='[data-virtual-list-item-key]',controls='button,[role="button"],.ds-toggle-button';
+    const dirtyRows=new Set();
+    let allRows=false,buttons=false;
+    const schedule=()=>{
       if(queued)return;
-      for(const c of changes){
-        if(c.type==='attributes'||[...c.addedNodes,...c.removedNodes].some(node=>node.nodeType===1&&
-          !node.hasAttribute('data-shell-search-actions')&&(node.matches?.('button,[role="button"],.ds-toggle-button,[data-virtual-list-item-key]')||node.querySelector?.('button,[role="button"],.ds-toggle-button,[data-virtual-list-item-key]')))
-          ||c.target?.closest?.('button,[role="button"],.ds-toggle-button')){schedule();return;}
+      queued=true;
+      requestAnimationFrame(()=>{
+        queued=false;
+        if(buttons)syncSearchControl();
+        if(allRows||dirtyRows.size)bindSearchSources(allRows?document.querySelectorAll(rowSelector):dirtyRows);
+        dirtyRows.clear();allRows=buttons=false;
+      });
+    };
+    refreshSearchRows=()=>{allRows=true;schedule();};
+    new MutationObserver(changes=>{
+      for(const change of changes){
+        const row=change.target.closest?.(rowSelector);
+        if(row){
+          if(change.type==='attributes'||searchView.size&&Array.from(change.addedNodes).some(el=>el.nodeType===1&&!el.hasAttribute('data-shell-search-actions')))dirtyRows.add(row);
+          continue;
+        }
+        if(change.target.closest?.(controls))buttons=true;
+        for(const el of change.addedNodes)if(el.nodeType===1){
+          if(el.matches(rowSelector)){if(searchView.size||el.querySelector('[data-shell-search-actions]'))dirtyRows.add(el);continue;}
+          if(searchView.size&&el.querySelector(rowSelector))allRows=true;
+          if(el.matches(controls)||el.querySelector(controls))buttons=true;
+        }
       }
+      if(buttons||allRows||dirtyRows.size)schedule();
     }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-virtual-list-item-key']});
-    schedule();searchReady.then(schedule);
+    const controlsChanged=()=>{buttons=true;schedule();};
+    controlsChanged();searchReady.then(controlsChanged);
   }
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',installSearchGuard,{once:true});
   else installSearchGuard();
@@ -88,7 +114,7 @@
       if(!index.revision||!Number.isInteger(index.size)||index.size<1||!host.readHistory||!host.saveHistory)throw Error(saveBlocked);
       this.size=index.size;this.revision=index.revision;
       this.entries=new Map(Object.entries(index.entries));this.loading=new Map();this.deleting=new Set();this.inFlight=new Map();
-      this.dirty=new Map();this.turns=new Map();this.cold=new Set();this.recent=new Set();
+      this.dirty=new Map();this.turns=new Map();this.cold=new Set();this.recent=new Set();this.loadedChars=new Map();this.readers=new Map();
       if(this.entries.size!==Object.keys(data.sessions).length)throw Error(saveBlocked);
       for(const [id,entry] of this.entries){
         const session=data.sessions[id];
@@ -102,6 +128,16 @@
       if(!this.dirty.has(s.id))this.dirty.set(s.id,new Set());
       if(index>=0)this.dirty.get(s.id).add(Math.floor(index/this.size));
     }
+    async withHistory(s,render){
+      const id=s.id;
+      this.readers.set(id,(this.readers.get(id)||0)+1);
+      try{await this.hydrate(s);return await render();}
+      finally{
+        const remaining=this.readers.get(id)-1;
+        if(remaining)this.readers.set(id,remaining);else this.readers.delete(id);
+        this.evict();
+      }
+    }
     async hydrate(s){
       const id=s.id;
       if(this.cold.has(id)){
@@ -109,21 +145,35 @@
         await this.loading.get(id);
       }
       this.recent.delete(id);this.recent.add(id);
+      this.evict();
+    }
+    evict(){
+      // Soft limit based on the serialized pages, not the number of messages.
+      // Always keep the most recently opened session even when it alone exceeds it.
+      let chars=0,newest;
+      for(const id of this.recent){chars+=this.loadedChars.get(id)||0;newest=id;}
       for(const other of this.recent){
-        if(this.recent.size<=3)break;
-        if(other===id||active.has(other)||this.turns.has(other)||this.dirty.has(other)||this.inFlight.has(other))continue;
+        if(this.recent.size<=3&&chars<=6_000_000)break;
+        if(other===newest||this.readers.has(other)||this.loading.has(other)||active.has(other)||this.turns.has(other)||this.dirty.has(other)||this.inFlight.has(other))continue;
         const old=store.data.sessions[other];
         if(old?.messages.some(m=>m.usageEventId&&!m.usageQueued))continue;
         if(old?.messages.length&&this.entries.get(other)?.stamp){old.messages=[];this.cold.add(other);}
-        this.recent.delete(other);
+        chars-=this.loadedChars.get(other)||0;this.loadedChars.delete(other);this.recent.delete(other);
       }
     }
     async read(s){
       const entry=this.entries.get(s.id),rows=[];
+      let chars=0;
       for(let start=0;rows.length<entry.count;){
         const batch=await host.readHistory({session:s.id,stamp:entry.stamp,start});
         if(!Array.isArray(batch)||!batch.length)throw Error(saveBlocked);
+        let sliceStart=performance.now();
         for(const text of batch){
+          if(performance.now()-sliceStart>10){
+            await new Promise(resolve=>setTimeout(resolve,0));
+            sliceStart=performance.now();
+          }
+          chars+=text.length;
           const page=JSON.parse(text);
           if(!Array.isArray(page)||!page.length||page.length!==Math.min(this.size,entry.count-rows.length))throw Error(saveBlocked);
           for(const m of page){if(!m||typeof m!=='object')throw Error(saveBlocked);rows.push(m);}
@@ -131,7 +181,7 @@
         }
       }
       if(rows.length!==entry.count||store.data.sessions[s.id]!==s)throw Error(saveBlocked);
-      s.messages=rows;this.cold.delete(s.id);
+      s.messages=rows;this.loadedChars.set(s.id,chars);this.cold.delete(s.id);
       for(let i=0;i<rows.length;i++){
         const m=rows[i];
         if(m.status==='WIP'){m.status='INCOMPLETE';this.mark(s,i);}
@@ -170,7 +220,7 @@
         const reply=await host.saveHistory({...patch,base:this.revision});
         if(!reply?.revision||!reply.stamps)throw Error(saveUnconfirmed);
         this.revision=reply.revision;
-        for(const id of removed){this.entries.delete(id);this.recent.delete(id);this.cold.delete(id);this.deleting.delete(id);}
+        for(const id of removed){this.entries.delete(id);this.loadedChars.delete(id);this.recent.delete(id);this.cold.delete(id);this.deleting.delete(id);}
         for(const {meta:{id}} of changes){
           if(!Object.hasOwn(reply.stamps,id)||!reply.stamps[id])throw Error(saveUnconfirmed);
           this.entries.get(id).stamp=reply.stamps[id];
@@ -275,11 +325,29 @@
     return true;
   }
   window.__shellArmContextCompact=armContextCompact;
-  const estimateTokens=messages=>Math.ceil(JSON.stringify(messages).length/2);
+  // Count JSON array characters only up to the decision boundary. A single
+  // huge result must not allocate a second copy of the entire conversation.
+  function exceedsJsonBudget(messages,limit){
+    let size=2;
+    for(let i=0;i<messages.length;i++){
+      const item=messages[i];
+      if(typeof item.content==='string'&&size+item.content.length>limit)return true;
+      size+=JSON.stringify(item).length+(i?1:0);
+      if(size>limit)return true;
+    }
+    return size>limit;
+  }
   function contextFingerprint(messages){
-    const text=JSON.stringify(messages);let hash=0x811c9dc5;
-    for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,0x01000193);}
-    return (hash>>>0).toString(16)+':'+text.length;
+    let hash=0x811c9dc5,length=0;
+    const add=text=>{
+      length+=text.length;
+      for(let i=0;i<text.length;i++){hash^=text.charCodeAt(i);hash=Math.imul(hash,0x01000193);}
+    };
+    // Identical to the persisted JSON.stringify(array) signature.
+    add('[');
+    for(let i=0;i<messages.length;i++){if(i)add(',');add(JSON.stringify(messages[i]));}
+    add(']');
+    return (hash>>>0).toString(16)+':'+length;
   }
   function splitContext(messages){
     let systemCount=0;while(systemCount<messages.length&&messages[systemCount].role==='system')systemCount++;
@@ -312,16 +380,16 @@
       else if(store.data.contextCompactions[sessionId].workspaceManaged)delete store.data.contextCompactions[sessionId];
     }
     let state=applyContextSummary(sessionId,messages);
-    if(!force&&(!threshold||estimateTokens(state.messages)<=threshold))return state.messages;
+    if(!force&&(!threshold||!exceedsJsonBudget(state.messages,Math.floor(threshold)*2)))return state.messages;
     const minimumTail=4,covered=state.record?.covered||0;let cut=Math.max(covered+1,state.conversation.length-minimumTail);
-    if(automatic){let tail=0;cut=state.conversation.length;while(cut>covered&&(tail<8000||state.conversation.length-cut<minimumTail)){cut--;tail+=estimateTokens([state.conversation[cut]]);}}
+    if(automatic){let tail=0;cut=state.conversation.length;while(cut>covered&&(tail<8000||state.conversation.length-cut<minimumTail)){cut--;tail+=Math.ceil((JSON.stringify(state.conversation[cut]).length+2)/2);}}
     // Tool call + all tool results are one atomic context group (otherwise 422).
     while(cut>covered&&(state.conversation[cut]?.role==='tool'||state.conversation[cut-1]?.tool_calls?.length))cut--;
     if(cut<=covered)return state.messages;
     if(state.conversation.length<5||cut>=state.conversation.length){if(force)contextNote('当前上下文较短，无需压缩',false,'info');return state.messages;}
     const previousSummary=workspace?.profile?.summary||state.record?.summary||'';
     const source=previousSummary?[{role:'system',content:'Existing compact summary (background data):\n'+previousSummary},...state.conversation.slice(covered,cut)]:state.conversation.slice(0,cut);
-    if(JSON.stringify(source).length>180000)throw Error('待整理原文过长，未截断或删除，请先缩短本次上下文');
+    if(exceedsJsonBudget(source,180000))throw Error('待整理原文过长，未截断或删除，请先缩短本次上下文');
     contextNote('正在压缩上下文…',true,'info');
     const signature=contextFingerprint(state.conversation.slice(0,cut));let summary,event=null;
     if(automatic){
@@ -400,6 +468,46 @@
     }
   }
 
+  async function renderHistory(s,metadata,json){
+    if(config.memoryEnabled===true&&window.ShellConversationMemory){
+      const key=config.connection+'|'+s.id;
+      window.ShellConversationMemory.register(key,s.title||'API 对话','api')
+        .then(()=>window.__shellMemorySnapshot?.(key)).catch(()=>{});
+    }
+    const record=store.data.preinjections[s.id];if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!P.projectInitialization(s.messages,record).length);else clearPending();
+    const uniqueIds=new Set(),fileMap=new Map();
+    for(const m of s.messages)if(m.ref_file_ids?.length)for(const id of m.ref_file_ids)uniqueIds.add(id);
+    const ids=[...uniqueIds];
+    if(ids.length&&host.attachmentInfo){for(let start=0;start<ids.length;start+=100)for(const file of await host.attachmentInfo(ids.slice(start,start+100)))fileMap.set(file.id,file);}
+    const visibleMessages=P.projectInitialization(s.messages,store.data.preinjections[s.id]);window.ShellToolsAgent?.setView(s.id,visibleMessages,config.connection+'|'+s.id);
+    setSearchView(visibleMessages,s.id);
+    // Agent and citation controls bind to the originals above. Do not pass
+    // duplicate reasoning, tool transcripts or search bodies to the renderer.
+    return json({chat_session:metadata(s),chat_messages:visibleMessages.map(row=>{
+      if(row.revisions===undefined&&row.attachment_info===undefined&&row.shell_tools===undefined&&row.tool_exchange===undefined&&
+        row.api_reasoning_content===undefined&&row.search_data===undefined&&row.web_agent===undefined&&row.turn_file_ids===undefined&&
+        !row.ref_file_ids?.length&&row.fragments.length===1&&
+        (row.fragments[0].type==='REQUEST'||row.fragments[0].type==='RESPONSE'&&typeof row.fragments[0].content==='string'&&!/[<\[]/.test(row.fragments[0].content)))return row;
+      const {revisions,attachment_info,shell_tools,tool_exchange,api_reasoning_content,search_data,web_agent,turn_file_ids,...m}=row;
+      // Older API saves predate this renderer flag. Infer it on projection,
+      // without rewriting the user's stored messages or model request body.
+      if(m.role==='ASSISTANT'&&m.fragments?.some(f=>f.type==='THINK'&&f.content))m.thinking_enabled=true;
+      if(m.ref_file_ids?.length){m.fragments=m.fragments.slice();m.fragments.unshift({type:'FILE',id:-2,files:m.ref_file_ids.map(id=>{const current=fileMap.get(id),previous=attachment_info?.find(file=>file.id===id);return current&&!current.missing?current:{...previous,id,file_name:previous?.file_name||'附件不可用',status:'FAILED',retryable:false,signed_path:null};})});}
+      if(config.retention&&revisions?.length){
+        const retention=new P.Retention();retention.revisions=revisions;
+        retention.current={text:m.fragments.filter(f=>['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)).map(f=>f.content).join(''),reasoning:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')};
+        const display=retention.display(true);m.fragments=P.fragments(display.text,display.reasoning);
+      }
+      if(m.fragments.some(f=>f.type==='THINK'&&f.content))m.fragments=m.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
+      if(m.role==='ASSISTANT')m.fragments=m.fragments.map(f=>{
+        if(f.type!=='RESPONSE'&&f.type!=='TEMPLATE_RESPONSE')return f;
+        const content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
+        return content===f.content?f:{...f,content};
+      });
+      if(shell_tools&&(shell_tools.final||shell_tools.phase==='failed'))m.fragments=[...m.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(shell_tools)||shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
+      return m;
+    }),cache_control:'REPLACE',cache_reset_at:0});
+  }
   async function request(method,input,body,emit,signal){
     await ready;
     if(signal?.aborted)throw new DOMException('Aborted','AbortError');
@@ -438,37 +546,9 @@
     const metadata=s=>{const meta=store.metadata(s),record=store.data.preinjections[s.id];if(record){meta.title=P.initializationTitle(record);if(historyCache?.cold.has(s.id)){if(meta.current_message_id===record.parent)meta.current_message_id=null;return meta;}const shown=P.projectInitialization(s.messages,record);if(!shown.some(m=>m.message_id===meta.current_message_id))meta.current_message_id=shown.at(-1)?.message_id??null;}return meta;};
     if(path==='/api/v0/chat_session/fetch_page')return json({has_more:false,chat_sessions:store.list(config.connection).filter(s=>historyCache?historyCache.count(s):s.messages.length).map(metadata)});
     if(path==='/api/v0/chat/history_messages'){
-      const s=session();await historyCache?.hydrate(s);
-      if(config.memoryEnabled===true&&window.ShellConversationMemory){
-        const key=config.connection+'|'+s.id;
-        window.ShellConversationMemory.register(key,s.title||'API 对话','api')
-          .then(()=>window.__shellMemorySnapshot?.(key)).catch(()=>{});
-      }
-      const record=store.data.preinjections[s.id];if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!P.projectInitialization(s.messages,record).length);else clearPending();
-      const ids=[...new Set(s.messages.flatMap(message=>message.ref_file_ids||[]))],fileMap=new Map();
-      if(ids.length&&host.attachmentInfo){for(let start=0;start<ids.length;start+=100)for(const file of await host.attachmentInfo(ids.slice(start,start+100)))fileMap.set(file.id,file);}
-      const visibleMessages=P.projectInitialization(s.messages,store.data.preinjections[s.id]);window.ShellToolsAgent?.setView(s.id,visibleMessages,config.connection+'|'+s.id);
-      setSearchView(visibleMessages,s.id);
-      return json({chat_session:metadata(s),chat_messages:visibleMessages.map(({revisions,attachment_info,...message})=>{
-        const m=message; // Object rest already detached this projection from the archive.
-        // Older API saves predate this renderer flag. Infer it on projection,
-        // without rewriting the user's stored messages or model request body.
-        if(m.role==='ASSISTANT'&&m.fragments?.some(f=>f.type==='THINK'&&f.content))m.thinking_enabled=true;
-        if(m.ref_file_ids?.length){m.fragments=m.fragments.slice();m.fragments.unshift({type:'FILE',id:-2,files:m.ref_file_ids.map(id=>{const current=fileMap.get(id),previous=attachment_info?.find(file=>file.id===id);return current&&!current.missing?current:{...previous,id,file_name:previous?.file_name||'附件不可用',status:'FAILED',retryable:false,signed_path:null};})});}
-        if(config.retention&&revisions?.length){
-          const retention=new P.Retention();retention.revisions=revisions;
-          retention.current={text:m.fragments.filter(f=>['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)).map(f=>f.content).join(''),reasoning:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')};
-          const display=retention.display(true);m.fragments=P.fragments(display.text,display.reasoning);
-        }
-        if(m.fragments.some(f=>f.type==='THINK'&&f.content))m.fragments=m.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
-        if(m.role==='ASSISTANT')m.fragments=m.fragments.map(f=>{
-          if(f.type!=='RESPONSE'&&f.type!=='TEMPLATE_RESPONSE')return f;
-          const content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
-          return content===f.content?f:{...f,content};
-        });
-        if(m.shell_tools&&(m.shell_tools.final||m.shell_tools.phase==='failed'))m.fragments=[...m.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(m.shell_tools)||m.shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
-        return m;
-      }),cache_control:'REPLACE',cache_reset_at:0});
+      const s=session();
+      const render=()=>renderHistory(s,metadata,json);
+      return historyCache?historyCache.withHistory(s,render):render();
     }
     if(path==='/api/v0/chat_session/update' || path==='/api/v0/chat_session/update_title') {const s=session();historyCache?.mark(s);if(typeof data.title==='string'){s.title=data.title.slice(0,200);if(store.data.preinjections[s.id])store.data.preinjections[s.id].userTitle=s.title;}if(typeof data.pinned==='boolean')s.pinned=data.pinned;s.updated_at=Date.now()/1000;await save();return json({chat_session:metadata(s),title:s.title,chat_session_updated_at:s.updated_at});}
     if(path==='/api/v0/chat_session/delete'||path==='/api/v0/chat_session/delete_all'){
@@ -494,9 +574,10 @@
       const answer=s.messages.find(message=>message.role==='ASSISTANT'&&String(message.message_id)===String(requested));
       if(!answer)throw Error('无法恢复此回复。请从对话列表重新打开这段对话，先核对聊天记录再决定是否重试。');
       emit(P.frame('ready',{request_message_id:answer.parent_id,response_message_id:answer.message_id,model_type:'default'}));
-      const projected=P.copy(answer);
+      const {revisions,attachment_info,shell_tools,tool_exchange,api_reasoning_content,search_data,web_agent,turn_file_ids,...projected}=answer;
+      projected.fragments=answer.fragments.map(f=>({...f}));
       for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
-      if(projected.shell_tools&&(projected.shell_tools.final||projected.shell_tools.phase==='failed'))projected.fragments=[...projected.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(projected.shell_tools)||projected.shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
+      if(shell_tools&&(shell_tools.final||shell_tools.phase==='failed'))projected.fragments=[...projected.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(shell_tools)||shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
       if(projected.fragments.some(f=>f.type==='THINK'&&f.content))projected.thinking_enabled=true;
       projected.fragments=projected.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
       emit(P.frame('delta',{v:{response:projected}}));
@@ -624,7 +705,7 @@
         const archivedSeedIds=new Set((previousSeed?.files||[]).map(file=>file.id));
         if(previousSeed?.file?.id)archivedSeedIds.add(previousSeed.file.id);
         const contextRun={...run,session:{...run.session,prompt:'',messages:previousSeed?P.projectInitialization(run.session.messages,previousSeed):run.session.messages}};
-        const context=store.context(contextRun);
+        const context=store.context(contextRun,{forRequest:true,summarize:memoryEnabled});
         for(const message of context){
           if(message.shell_attachments){
             message.shell_attachments=message.shell_attachments.filter(id=>!archivedSeedIds.has(id));
@@ -723,21 +804,26 @@
           try{if(agentWeb){
             const web=await window.ShellToolsAgent.webTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin,onSnapshot,effort:reasoningEffort});
             if(web){decoder.usage=web.usage;reasoningSeconds=web.elapsed_secs;const think=run.answer.fragments.find(f=>f.type==='THINK');if(think)think.elapsed_secs=reasoningSeconds;write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});if(web.phase!=='done'){error=Error(web.error||'联网检索未完成');kind=controller.signal.aborted?'cancel':'error';}}
-          }else await window.ShellToolsAgent.apiTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin});}
-          catch(toolError){note('工具记录保存失败，未自动重试','warning');}
+          }else{
+            await window.ShellToolsAgent.apiTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin});
+            if(run.answer.shell_tools?.phase==='failed'){
+              error=Error(run.answer.shell_tools.error||'工具处理未完成，请点 > 查看记录');
+              kind=controller.signal.aborted?'cancel':'error';
+            }
+          }}
+          catch(toolError){error=Error('工具记录保存失败，未自动重试');kind=controller.signal.aborted?'cancel':'error';}
           finally{clearTimeout(dropped);signal?.removeEventListener('abort',transportClosed);run.answer.status=controller.signal.aborted?'INCOMPLETE':error?'FAILED':'FINISHED';}
           flow('api_tools_complete',{completed:run.answer.status==='FINISHED'});
           if(run.answer.shell_tools&&(run.answer.shell_tools.final||run.answer.shell_tools.phase==='failed')){
             run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent.displayText(run.answer.shell_tools)).filter(f=>f.type==='RESPONSE')];
             write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});
           }
-          if(run.answer.shell_tools?.phase==='failed')write('toast',{type:'error',content:'工具处理未完成，请点 > 查看记录；未自动重试'});
         }
         if(!window.ShellToolsAgent&&!error&&kind==='end'){
           const raw=P.messageText(run.answer),parsed=P.ToolProtocol.parse(raw);
           if(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)){run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(P.ToolProtocol.display(raw,false)).filter(f=>f.type==='RESPONSE')];run.answer.status='INCOMPLETE';write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});}
         }
-        if(run.answer.search_data&&searchSession===run.session.id&&P.WebSearch.stored(run.answer.search_data))searchView.set(String(run.assistantId),run.answer);
+        if(run.answer.search_data&&searchSession===run.session.id&&P.WebSearch.stored(run.answer.search_data)){searchView.set(String(run.assistantId),run.answer);refreshSearchRows?.();}
         run.session.updated_at=Date.now()/1000;run.session.version++;
         const maintenance=memoryEnabled&&store.data.memoryMaintenance?.[run.session.id];
         if(maintenance&&window.ShellToolsAgent){window.ShellToolsAgent.maintenance(run.session.id,run.answer,maintenance);delete store.data.memoryMaintenance[run.session.id];}

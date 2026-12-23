@@ -27,21 +27,36 @@
     }
     return fallback(text);
   };
-  let guardObserver;
+  const selector = '.ds-assistant-message-main-content', dirty = new Set();
+  let guardObserver, all = false;
   const scan = () => {
     if (window.ShellToolsAgent) { guardObserver?.disconnect?.(); guardObserver = null; return; }
-    for (const root of document.querySelectorAll('.ds-assistant-message-main-content')) {
+    const roots = all ? document.querySelectorAll(selector) : dirty;
+    for (const root of roots) {
+      if (root.isConnected === false) continue;
       const raw = root.textContent || '';
       if (!protocolPrefix.test(raw)) continue;
       const safe = sanitize(raw);
       if (safe !== raw) root.replaceChildren(document.createTextNode(safe));
     }
+    dirty.clear();
+    all = false;
   };
   let timer;
   let pending = false;
-  const schedule = () => {
+  const schedule = changes => {
     if (window.ShellToolsAgent) { guardObserver?.disconnect?.(); guardObserver = null; return; }
-    if (pending) return;
+    if (!changes) all = true;
+    if (!all) for (const change of changes) {
+      const el = change.target.nodeType === 1 ? change.target : change.target.parentElement;
+      const bubble = el?.closest?.(selector);
+      if (bubble) dirty.add(bubble);
+      for (const node of change.addedNodes) if (node.nodeType === 1) {
+        if (node.matches(selector)) dirty.add(node);
+        node.querySelectorAll(selector).forEach(root => dirty.add(root));
+      }
+    }
+    if (pending || (!all && !dirty.size)) return;
     pending = true;
     timer = setTimeout(() => { pending = false; timer = null; scan(); }, 40);
   };

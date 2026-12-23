@@ -31,16 +31,17 @@ final class DeepSeekHistoryImport {
         JSONArray sessions = new JSONArray();
         HashSet<String> paths = new HashSet<>(), ids = new HashSet<>();
         try (ZipInputStream zip = new ZipInputStream(input, StandardCharsets.UTF_8)) {
-            ZipEntry entry = zip.getNextEntry();
-            if (entry == null || !"manifest.json".equals(entry.getName())
-                    || ((JSONObject)json(readEntry(zip, remaining, true))).optInt("export_format_version") != 3)
-                throw new IllegalArgumentException("仅支持 DeepSeek v3 对话 ZIP");
-            paths.add(entry.getName());
+            ZipEntry entry;
             int count = 0;
             while ((entry = zip.getNextEntry()) != null) {
                 String name = entry.getName();
                 if (++count > 10000 || !paths.add(name)) throw new IllegalArgumentException("压缩包条目过多或重复");
                 boolean session = name.matches("chat_sessions/[^/\\\\]+\\.json");
+                if ("manifest.json".equals(name)) {
+                    if (((JSONObject)json(readEntry(zip, remaining, true))).optInt("export_format_version") != 3)
+                        throw new IllegalArgumentException("仅支持 DeepSeek v3 对话 ZIP");
+                    continue;
+                }
                 byte[] bytes = readEntry(zip, remaining, session);
                 if (!session) continue;
                 JSONObject row = (JSONObject)json(bytes);
@@ -50,6 +51,7 @@ final class DeepSeekHistoryImport {
                 append(sessions, convert(row));
             }
         }
+        if (!paths.contains("manifest.json")) throw new IllegalArgumentException("缺少 DeepSeek v3 清单");
         return requireSessions(sessions);
     }
 
@@ -102,6 +104,53 @@ final class DeepSeekHistoryImport {
         return sessions;
     }
 
+    // The official archive stores the pre-takeover snapshot, approvals, files and tool
+    // exchanges alongside the local rows. Only project visible local text, never copy a branch wholesale.
+    static String continuationTitle(JSONObject branch) {
+        JSONArray rows=branch.optJSONArray("rows");
+        JSONObject first=rows==null?null:rows.optJSONObject(0);
+        JSONArray parts=first==null?null:first.optJSONArray("fragments");
+        if(parts!=null)for(int i=0;i<parts.length();i++){
+            JSONObject part=parts.optJSONObject(i);
+            if(part==null||!"REQUEST".equals(part.optString("type")))continue;
+            String s=part.optString("content","").trim();
+            if(!s.isEmpty())return s.substring(0,Math.min(40,s.length())).replace('\n',' ');
+        }
+        return "附件或未命名对话";
+    }
+
+    static JSONObject continuation(JSONObject branch) throws Exception {
+        JSONArray rows=branch.getJSONArray("rows"), normalized=new JSONArray();
+        if(rows.length()==0||rows.length()>10000)throw new IllegalArgumentException("续聊须有 1–10000 条消息");
+        HashMap<Long,Integer> ids=new HashMap<>();
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            if(ids.put(messageId(row.get("message_id")),i+1)!=null)throw new IllegalArgumentException("续聊消息编号重复");
+        }
+        for(int i=0;i<rows.length();i++){
+            JSONObject row=rows.getJSONObject(i);
+            if(!row.has("parent_id"))throw new IllegalArgumentException("续聊消息关系不完整");
+            // A local USER may start from an official parent outside the copied portion.
+            Integer parent=row.isNull("parent_id")?null:ids.get(messageId(row.get("parent_id")));
+            if(parent==null&&!"USER".equals(row.optString("role")))throw new IllegalArgumentException("续聊回复缺少对应问题");
+            normalized.put(new JSONObject().put("id",i+1).put("parent_id",parent==null?JSONObject.NULL:parent)
+                    .put("role",row.getString("role")).put("status",row.optString("status"))
+                    .put("fragments",row.getJSONArray("fragments")));
+        }
+        JSONObject result=convert(new JSONObject().put("id","local-continuation").put("title","API 续聊 · "+continuationTitle(branch))
+                .put("messages",normalized).put("current_message_id",rows.length()));
+        JSONArray messages=result.getJSONArray("messages");
+        for(int i=0;i<messages.length();i++){
+            JSONObject message=messages.getJSONObject(i);
+            double time=rows.getJSONObject(i).optDouble("inserted_at",0);
+            if(time>0&&time<1e11)message.put("inserted_at",time).put("updated_at",time);
+            JSONObject part=message.getJSONArray("fragments").getJSONObject(0);
+            if(part.getString("content").trim().isEmpty())
+                part.put("content","USER".equals(message.getString("role"))?"[原消息无正文，附件未迁移]":"[原回复无正文]");
+        }
+        return result;
+    }
+
     static JSONObject convert(JSONObject source) throws Exception {
         if (source.getString("id").trim().isEmpty()) throw new IllegalArgumentException("会话编号为空");
         JSONArray input = source.getJSONArray("messages"), messages = new JSONArray();
@@ -151,7 +200,7 @@ final class DeepSeekHistoryImport {
                 .put("prompt", "").put("messages", messages);
     }
 
-    private static long messageId(Object value) {
+    static long messageId(Object value) {
         if (!(value instanceof Number)) throw new IllegalArgumentException("无效的消息编号");
         long id = ((Number)value).longValue();
         if (id <= 0 || id > 9007199254740991L || ((Number)value).doubleValue() != id)

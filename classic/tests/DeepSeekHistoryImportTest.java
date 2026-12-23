@@ -32,6 +32,15 @@ public final class DeepSeekHistoryImportTest {
         try {read(bytes);} catch(Exception expected) {return;}
         throw new AssertionError("Invalid archive was accepted");
     }
+    static byte[] reorderedZip(String manifest) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        try(ZipOutputStream zip=new ZipOutputStream(out)) {
+            zipEntry(zip,"chat_sessions/","");
+            zipEntry(zip,"chat_sessions/c.json",session("c").toString());
+            if(manifest!=null)zipEntry(zip,"manifest.json",manifest);
+        }
+        return out.toByteArray();
+    }
     public static void main(String[] args) throws Exception {
         byte[] json=new JSONArray().put(session("a")).put(session("b")).toString().getBytes(StandardCharsets.UTF_8);
         JSONArray rows=read(json);
@@ -46,6 +55,9 @@ public final class DeepSeekHistoryImportTest {
             }
             check(read(out.toByteArray()).length()==2&&!read(out.toByteArray()).toString().contains("PRIVATE"));
         }
+        check(read(reorderedZip("{\"export_format_version\":3}")).length()==1);
+        invalid(reorderedZip(null));
+        invalid(reorderedZip("{\"export_format_version\":2}"));
         invalid(new JSONArray().put(session("a")).put(session("a")).toString().getBytes(StandardCharsets.UTF_8));
         JSONObject bad=session("a");
         bad.getJSONArray("messages").getJSONObject(2).put("parent_id",2);
