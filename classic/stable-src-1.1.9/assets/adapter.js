@@ -113,6 +113,7 @@
     constructor(index,data){
       if(!index.revision||!Number.isInteger(index.size)||index.size<1||!host.readHistory||!host.saveHistory)throw Error(saveBlocked);
       this.size=index.size;this.revision=index.revision;
+      this.warm=new Map();this.warming=false;
       this.entries=new Map(Object.entries(index.entries));this.loading=new Map();this.deleting=new Set();this.inFlight=new Map();
       this.dirty=new Map();this.turns=new Map();this.cold=new Set();this.recent=new Set();this.loadedChars=new Map();this.readers=new Map();
       if(this.entries.size!==Object.keys(data.sessions).length)throw Error(saveBlocked);
@@ -161,11 +162,40 @@
         chars-=this.loadedChars.get(other)||0;this.loadedChars.delete(other);this.recent.delete(other);
       }
     }
+    // Never wait for a page to show the sidebar. Warm only the two newest
+    // short chats in idle time. Keep raw pages, not installed messages: no
+    // recovery, usage reports or tool effects until a conversation is opened.
+    warmRecent(sessions){
+      if(this.warming||this.warm.size||document.hidden||!window.requestIdleCallback)return;
+      const candidates=sessions.slice(0,2).filter(s=>this.cold.has(s.id)&&this.count(s)<=Math.min(this.size,8));
+      if(!candidates.length)return;
+      this.warming=true;
+      const next=async()=>{
+        if(document.hidden||active.size||this.loading.size||!candidates.length){this.warming=false;return;}
+        const s=candidates.shift(),id=s.id,entry=this.entries.get(id);
+        if(store.data.sessions[id]===s&&this.cold.has(id)&&entry&&!this.deleting.has(id)){
+          const stamp=entry.stamp;
+          const job={stamp};
+          this.warm.set(id,job);
+          job.pages=Promise.resolve().then(()=>host.readHistory({session:id,stamp,start:0,preview:true}))
+            .then(batch=>Array.isArray(batch)&&batch.length===1&&typeof batch[0]==='string'&&batch[0].length<=65536?batch:null)
+            .catch(()=>null);
+          const batch=await job.pages;
+          if(!batch||entry.stamp!==stamp||store.data.sessions[id]!==s)this.warm.delete(id);
+        }
+        if(candidates.length)window.requestIdleCallback(next);
+        else this.warming=false;
+      };
+      window.requestIdleCallback(next);
+    }
     async read(s){
       const entry=this.entries.get(s.id),rows=[];
       let chars=0;
       for(let start=0;rows.length<entry.count;){
-        const batch=await host.readHistory({session:s.id,stamp:entry.stamp,start});
+        const warm=start===0&&this.warm.get(s.id);
+        this.warm.delete(s.id);
+        const cached=warm&&warm.stamp===entry.stamp?await warm.pages:null;
+        const batch=cached??await host.readHistory({session:s.id,stamp:entry.stamp,start});
         if(!Array.isArray(batch)||!batch.length)throw Error(saveBlocked);
         let sliceStart=performance.now();
         for(const text of batch){
@@ -220,7 +250,7 @@
         const reply=await host.saveHistory({...patch,base:this.revision});
         if(!reply?.revision||!reply.stamps)throw Error(saveUnconfirmed);
         this.revision=reply.revision;
-        for(const id of removed){this.entries.delete(id);this.loadedChars.delete(id);this.recent.delete(id);this.cold.delete(id);this.deleting.delete(id);}
+        for(const id of removed){this.warm.delete(id);this.entries.delete(id);this.loadedChars.delete(id);this.recent.delete(id);this.cold.delete(id);this.deleting.delete(id);}
         for(const {meta:{id}} of changes){
           if(!Object.hasOwn(reply.stamps,id)||!reply.stamps[id])throw Error(saveUnconfirmed);
           this.entries.get(id).stamp=reply.stamps[id];
@@ -474,16 +504,17 @@
       window.ShellConversationMemory.register(key,s.title||'API 对话','api')
         .then(()=>window.__shellMemorySnapshot?.(key)).catch(()=>{});
     }
-    const record=store.data.preinjections[s.id];if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!P.projectInitialization(s.messages,record).length);else clearPending();
     const uniqueIds=new Set(),fileMap=new Map();
     for(const m of s.messages)if(m.ref_file_ids?.length)for(const id of m.ref_file_ids)uniqueIds.add(id);
     const ids=[...uniqueIds];
     if(ids.length&&host.attachmentInfo){for(let start=0;start<ids.length;start+=100)for(const file of await host.attachmentInfo(ids.slice(start,start+100)))fileMap.set(file.id,file);}
-    const visibleMessages=P.projectInitialization(s.messages,store.data.preinjections[s.id]);window.ShellToolsAgent?.setView(s.id,visibleMessages,config.connection+'|'+s.id);
+    const record=store.data.preinjections[s.id],visibleMessages=P.projectInitialization(s.messages,record);
+    if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!visibleMessages.length);else clearPending();
+    window.ShellToolsAgent?.setView(s.id,visibleMessages,config.connection+'|'+s.id);
     setSearchView(visibleMessages,s.id);
     // Agent and citation controls bind to the originals above. Do not pass
     // duplicate reasoning, tool transcripts or search bodies to the renderer.
-    return json({chat_session:metadata(s),chat_messages:visibleMessages.map(row=>{
+    return json({chat_session:metadata(s,visibleMessages),chat_messages:visibleMessages.map(row=>{
       if(row.revisions===undefined&&row.attachment_info===undefined&&row.shell_tools===undefined&&row.tool_exchange===undefined&&
         row.api_reasoning_content===undefined&&row.search_data===undefined&&row.web_agent===undefined&&row.turn_file_ids===undefined&&
         !row.ref_file_ids?.length&&row.fragments.length===1&&
@@ -508,7 +539,20 @@
       return m;
     }),cache_control:'REPLACE',cache_reset_at:0});
   }
+  // Delayed visual feedback only. Navigation and history reads start immediately.
+  let readCount=0,readIndicator;
   async function request(method,input,body,emit,signal){
+    const browsing=/^\/api\/v0\/(?:chat_session\/fetch_page|chat\/history_messages)\/?$/.test(new URL(input,location.origin).pathname);
+    if(!browsing)return handleRequest(method,input,body,emit,signal);
+    if(++readCount===1)readIndicator=setTimeout(()=>document.documentElement?.setAttribute?.('data-shell-reading',''),120);
+    const start=performance.now();
+    try{return await handleRequest(method,input,body,emit,signal);}
+    finally{
+      if(!--readCount){clearTimeout(readIndicator);document.documentElement?.removeAttribute?.('data-shell-reading');}
+      flow('api_browse_ready',{phase:String(input).includes('history_messages')?'history':'sidebar',durationMs:Math.round(performance.now()-start)});
+    }
+  }
+  async function handleRequest(method,input,body,emit,signal){
     await ready;
     if(signal?.aborted)throw new DOMException('Aborted','AbortError');
     const url=new URL(input,location.origin), path=url.pathname.replace(/\/+$/,'');
@@ -543,8 +587,24 @@
     }
     const session=()=>store.get(data.chat_session_id||url.searchParams.get('chat_session_id'),config.connection);
     if(path==='/api/v0/chat_session/create') {if(persistenceError)throw Error(saveBlocked);const s=store.create(config.connection,config.prompt);window.ShellToolsAgent?.setView(s.id,[],config.connection+'|'+s.id);await save();return json({chat_session:store.metadata(s),ttl_seconds:3600});}
-    const metadata=s=>{const meta=store.metadata(s),record=store.data.preinjections[s.id];if(record){meta.title=P.initializationTitle(record);if(historyCache?.cold.has(s.id)){if(meta.current_message_id===record.parent)meta.current_message_id=null;return meta;}const shown=P.projectInitialization(s.messages,record);if(!shown.some(m=>m.message_id===meta.current_message_id))meta.current_message_id=shown.at(-1)?.message_id??null;}return meta;};
-    if(path==='/api/v0/chat_session/fetch_page')return json({has_more:false,chat_sessions:store.list(config.connection).filter(s=>historyCache?historyCache.count(s):s.messages.length).map(metadata)});
+    const metadata=(s,projected)=>{
+      const meta=store.metadata(s),record=store.data.preinjections[s.id];
+      if(record){
+        meta.title=P.initializationTitle(record);
+        if(historyCache?.cold.has(s.id)){
+          if(meta.current_message_id===record.parent)meta.current_message_id=null;
+          return meta;
+        }
+        const shown=projected??P.projectInitialization(s.messages,record);
+        if(!shown.some(m=>m.message_id===meta.current_message_id))meta.current_message_id=shown.at(-1)?.message_id??null;
+      }
+      return meta;
+    };
+    if(path==='/api/v0/chat_session/fetch_page'){
+      const sessions=store.list(config.connection).filter(s=>historyCache?historyCache.count(s):s.messages.length);
+      historyCache?.warmRecent(sessions);
+      return json({has_more:false,chat_sessions:sessions.map(s=>metadata(s))});
+    }
     if(path==='/api/v0/chat/history_messages'){
       const s=session();
       const render=()=>renderHistory(s,metadata,json);

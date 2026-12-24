@@ -36,10 +36,21 @@ public final class DataManagementActivity extends Activity {
     private final ArrayList<JSONObject> sessions = new ArrayList<>();
     private boolean exportAsJson = true;
     private LinearLayout list;
-    private JSONObject apiArchive = new JSONObject();
+    // Serialize work across rotations. Only the UI thread owns the busy state and views.
+    private static final java.util.concurrent.Executor IO=java.util.concurrent.Executors.newSingleThreadExecutor(
+            task -> new Thread(task,"shell-chat-archive"));
+    private static final java.util.regex.Pattern PRIVATE_FIELD=java.util.regex.Pattern.compile(
+            "apikey|api_key|authorization|cookie|password|secret|token|credential",java.util.regex.Pattern.CASE_INSENSITIVE);
+    private TextView open,progressText;
+    private LinearLayout progress;
+    private boolean working;
+    private Activity archiveOwner;
+    private String archiveScope,officialScope;
+    private Object archiveVault;
     private JSONObject officialArchive = new JSONObject();
     private final LinkedHashMap<String,JSONObject> continuations=new LinkedHashMap<>();
     private boolean archivesLoaded;
+    private int apiSessionCount;
     private String archiveError;
     private File pendingFile;
     private boolean pendingJson;
@@ -62,20 +73,47 @@ public final class DataManagementActivity extends Activity {
             pendingJson=state.getBoolean("export_pending_json",true);
             pendingTitle=state.getString("export_pending_title");
         }
-        loadArchives();
         LinearLayout root = new LinearLayout(this); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(18),dp(14),dp(18),dp(18));
         root.addView(text("数据管理", 22, MarketUi.TEXT), new LinearLayout.LayoutParams(-1,dp(42)));
-        TextView open = MarketUi.action(this,"选择档案导入",true);
+        open = MarketUi.action(this,"选择档案导入",true);
         open.setOnClickListener(v -> chooseImportFile());
         root.addView(open);
         root.addView(text("支持 Shell JSON、API 续聊档案和 DeepSeek JSON／v3 ZIP。只追加，不覆盖。TXT 仅供阅读。",13,MarketUi.MUTED), MarketUi.spaced(this,-2,10));
         TextView format = MarketUi.chip(this,"导出格式 · JSON",36);
         format.setOnClickListener(v -> {exportAsJson=!exportAsJson;format.setText(exportAsJson?"导出格式 · JSON":"导出格式 · TXT");});
         root.addView(format,MarketUi.spaced(this,-2,12));
+        progress=MarketUi.vertical(this);progress.setOrientation(LinearLayout.HORIZONTAL);
+        progress.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        progress.addView(new android.widget.ProgressBar(this),new LinearLayout.LayoutParams(dp(24),dp(24)));
+        progressText=text("",14,MarketUi.MUTED);progressText.setPadding(dp(10),0,0,0);
+        progress.addView(progressText);root.addView(progress,MarketUi.spaced(this,-2,10));
         ScrollView scroll = new ScrollView(this); list = MarketUi.vertical(this);
-        renderExportList();
         scroll.addView(list); root.addView(scroll,new LinearLayout.LayoutParams(-1,0,1)); setContentView(root);
         UiMotion.enterPage(this,root);
+        reloadArchives();
+    }
+
+    private boolean alive(){return !isFinishing()&&!isDestroyed();}
+    boolean archiveBusy(){return working;}
+    private void status(String label){
+        working=label!=null;
+        open.setEnabled(!working);progressText.setText(label);
+        progress.setVisibility(working?android.view.View.VISIBLE:android.view.View.GONE);
+    }
+    private void reloadArchives(){
+        list.removeAllViews();
+        status("正在读取会话目录…");
+        archiveOwner=AboutContent.dataOwner();
+        IO.execute(() -> {
+            loadArchives();
+            runOnUiThread(() -> {
+                if(!alive())return;
+                if(archiveOwner!=AboutContent.dataOwner()){
+                    archivesLoaded=false;sessions.clear();archiveError="数据空间已切换，请重新进入";
+                }
+                status(null);renderExportList();
+            });
+        });
     }
 
     private void renderExportList() {
@@ -84,20 +122,36 @@ public final class DataManagementActivity extends Activity {
         TextView all = MarketUi.action(this,"导出全部会话",false); all.setContentDescription("导出全部聊天记录"); all.setEnabled(archivesLoaded); all.setOnClickListener(v -> prepareAndChoose(null)); list.addView(all,MarketUi.spaced(this,-2,8));
         if (!archivesLoaded) list.addView(text(archiveError,14,Color.rgb(104,110,120)),new LinearLayout.LayoutParams(-1,-2));
         else if (sessions.isEmpty()) list.addView(text("暂无可单独导出的会话；导出全部仍会保留本地记录（如有）。",14,Color.rgb(104,110,120)),new LinearLayout.LayoutParams(-1,dp(56)));
-        for (JSONObject item : sessions) {
+        renderBatch(0);
+    }
+    private void renderBatch(int start) {
+        int end=Math.min(start+24,sessions.size());
+        for(int i=start;i<end;i++){
+            JSONObject item=sessions.get(i);
             final String id = item.optString("id");
             JSONObject branch=continuations.get(id);
             LinearLayout row = MarketUi.row(this,item.optString("title","未命名会话"),branch!=null?"导出续聊正文":id.startsWith("official:")?"官网恢复片段":"API 会话",15);
             if(branch!=null){
                 TextView copy=MarketUi.chip(this,"复制到 API",36);
                 copy.setOnClickListener(v -> {
-                    try {showImportPreview(new JSONArray().put(DeepSeekHistoryImport.continuation(branch)),null,true);}
-                    catch(Exception error){toast(safeError(error));}
+                    if(working)return;
+                    status("正在整理续聊分支…");
+                    IO.execute(() -> {
+                        try{
+                            JSONArray rows=new JSONArray().put(DeepSeekHistoryImport.continuation(branch));
+                            presentPreview(rows,null,true);
+                        }catch(Exception error){failed(error);}
+                    });
                 });
                 row.addView(copy,1);
             }
             row.setContentDescription("导出会话："+item.optString("title","未命名会话"));
             row.setOnClickListener(v -> prepareAndChoose(id)); list.addView(row,MarketUi.spaced(this,-2,8));
+        }
+        if(end<sessions.size()){
+            TextView more=MarketUi.action(this,"加载更多会话（剩余 "+(sessions.size()-end)+" 条）",false);
+            more.setOnClickListener(v -> {list.removeView(more);renderBatch(end);});
+            list.addView(more,MarketUi.spaced(this,-2,8));
         }
     }
 
@@ -122,8 +176,8 @@ public final class DataManagementActivity extends Activity {
     }
 
     private void loadArchives() {
-        Activity owner = AboutContent.dataOwner();
-        sessions.clear(); continuations.clear(); apiArchive=new JSONObject(); officialArchive=new JSONObject();
+        Activity owner=archiveOwner;
+        sessions.clear();continuations.clear();officialArchive=new JSONObject();
         archivesLoaded=false;
         archiveError="本机主数据尚未就绪，请返回后重试";
         if (owner == null) return;
@@ -131,13 +185,15 @@ public final class DataManagementActivity extends Activity {
             Object vault = field(owner,"vault"); Object rawScope=field(owner,"dataScope");
             if(vault==null||!(rawScope instanceof String)||((String)rawScope).isEmpty()) throw new IllegalStateException("主数据尚未就绪");
             String scope=(String)rawScope;
-            String api = LegacyBackupMigration.readText(vault,"api-sessions-"+scope);
-            String official = LegacyBackupMigration.readText(vault,"official-retention-"+OfficialAccounts.archiveScope(owner,scope));
-            if (api != null && !api.trim().isEmpty()) apiArchive = new JSONObject(api);
+            archiveScope=scope;archiveVault=vault;
+            officialScope=OfficialAccounts.archiveScope(owner,scope);
+            JSONObject apiArchive=SessionPages.readArchive(vault,"api-sessions-"+scope,true,null);
+            String official = LegacyBackupMigration.readText(vault,"official-retention-"+officialScope);
             if (official != null && !official.trim().isEmpty()) officialArchive = new JSONObject(official);
             JSONObject rows = apiArchive.optJSONObject("sessions");
             omitEmptyDrafts(rows);
             if (rows != null) for (Iterator<String> it=rows.keys();it.hasNext();) { String id=it.next(); JSONObject row=rows.optJSONObject(id); if(row!=null){ JSONObject meta=new JSONObject(); meta.put("id",id); meta.put("title",row.optString("title","未命名会话")); sessions.add(meta); } }
+            apiSessionCount=sessions.size();
             JSONObject records = officialArchive.optJSONObject("records");
             if (records != null) {
                 // official-retention stores one record per message. The middle key
@@ -169,7 +225,7 @@ public final class DataManagementActivity extends Activity {
             }
             archivesLoaded=true;
         } catch (Exception ignored) {
-            sessions.clear(); apiArchive=new JSONObject(); officialArchive=new JSONObject();
+            sessions.clear();continuations.clear();officialArchive=new JSONObject();
             archiveError="读取会话失败，已停止导出。请返回主页面后重试。";
         }
     }
@@ -190,36 +246,72 @@ public final class DataManagementActivity extends Activity {
 
     private Object field(Activity owner,String name) throws Exception { Field f=owner.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(owner); }
     private void prepareAndChoose(String sessionId) {
-        if(!archivesLoaded) { Toast.makeText(this,archiveError,Toast.LENGTH_LONG).show(); return; }
-        try {
-            discardPending();
-            pendingJson = exportAsJson;
-            JSONObject out = new JSONObject(); out.put("schema",1); out.put("exported_at",new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",Locale.US).format(new Date())); out.put("source","DeepSeek Shell");
-            JSONObject rows = apiArchive.optJSONObject("sessions"), selected = new JSONObject();
-            JSONObject official = officialArchive.optJSONObject("records"), officialSelected = new JSONObject();
-            if (sessionId == null) {
-                if (rows != null) for (Iterator<String> it=rows.keys();it.hasNext();) { String id=it.next(); selected.put(id,sanitize(rows.optJSONObject(id))); }
-                if (official != null) for (Iterator<String> it=official.keys();it.hasNext();) { String id=it.next(); officialSelected.put(id,sanitize(official.optJSONObject(id))); }
-            } else if (continuations.containsKey(sessionId)) {
-                selected.put(sessionId,exportContinuation(sessionId));
-            } else if (sessionId.startsWith("official:")) {
-                String id=sessionId.substring("official:".length());
-                if (official != null) {
-                    for (Iterator<String> it=official.keys();it.hasNext();) {
-                        String recordKey=it.next();
-                        if (belongsToOfficialSession(recordKey,id)) {
-                            officialSelected.put(recordKey,sanitize(official.optJSONObject(recordKey)));
-                        }
+        if(working||!archivesLoaded)return;
+        discardPending();
+        final boolean json=exportAsJson;
+        status("正在准备导出…");
+        IO.execute(() -> {
+            File file=null;
+            try {
+                String payload=exportPayload(sessionId,json);
+                file=File.createTempFile("chat-export-",".tmp",getCacheDir());
+                try(OutputStream output=new FileOutputStream(file)){output.write(payload.getBytes(StandardCharsets.UTF_8));}
+                File prepared=file;
+                runOnUiThread(() -> {
+                    if(!alive()){prepared.delete();return;}
+                    status(null);
+                    try {
+                        checkArchiveOwner();
+                        pendingJson=json;pendingFile=prepared;
+                        pendingTitle=sessionId==null?"deepseek-shell-conversations":"deepseek-shell-"+sessionId;
+                        Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
+                        intent.addCategory(Intent.CATEGORY_OPENABLE);
+                        intent.setType(json?"application/json":"text/plain");
+                        intent.putExtra(Intent.EXTRA_TITLE,pendingTitle+(json?".json":".txt"));
+                        startActivityForResult(intent,CREATE_FILE);
+                    }catch(Exception error){prepared.delete();discardPending();toast("准备导出失败："+safeError(error));}
+                });
+            }catch(Exception error){if(file!=null)file.delete();failed(error);}
+        });
+    }
+
+    private String exportPayload(String sessionId,boolean json) throws Exception {
+        checkArchiveOwner();
+        JSONObject rows=null;
+        if(sessionId==null||!sessionId.startsWith("official:")&&!continuations.containsKey(sessionId)){
+            rows=SessionPages.readArchive(archiveVault,"api-sessions-"+archiveScope,false,sessionId).getJSONObject("sessions");
+            omitEmptyDrafts(rows);
+            if(sessionId!=null&&!rows.has(sessionId))throw new IllegalStateException("会话已变更，请重新进入");
+        }
+        JSONObject out = new JSONObject(); out.put("schema",1); out.put("exported_at",new SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ssXXX",Locale.US).format(new Date())); out.put("source","DeepSeek Shell");
+        JSONObject selected = new JSONObject();
+        JSONObject official = officialArchive.optJSONObject("records"), officialSelected = new JSONObject();
+        if (sessionId == null) {
+            if (rows != null) for (Iterator<String> it=rows.keys();it.hasNext();) { String id=it.next(); selected.put(id,sanitize(rows.optJSONObject(id))); }
+            if (official != null) for (Iterator<String> it=official.keys();it.hasNext();) { String id=it.next(); officialSelected.put(id,sanitize(official.optJSONObject(id))); }
+        } else if (continuations.containsKey(sessionId)) {
+            selected.put(sessionId,exportContinuation(sessionId));
+        } else if (sessionId.startsWith("official:")) {
+            String id=sessionId.substring("official:".length());
+            if (official != null) {
+                for (Iterator<String> it=official.keys();it.hasNext();) {
+                    String recordKey=it.next();
+                    if (belongsToOfficialSession(recordKey,id)) {
+                        officialSelected.put(recordKey,sanitize(official.optJSONObject(recordKey)));
                     }
                 }
-            } else if (rows != null && rows.has(sessionId)) selected.put(sessionId,sanitize(rows.optJSONObject(sessionId)));
-            if(sessionId==null)for(String id:continuations.keySet())selected.put(id,exportContinuation(id));
-            out.put("conversations",selected); out.put("official_records",officialSelected);
-            String payload = pendingJson ? out.toString(2) : textExport(out); pendingTitle = sessionId==null?"deepseek-shell-conversations":"deepseek-shell-"+sessionId;
-            pendingFile=File.createTempFile("chat-export-",".tmp",getCacheDir());
-            try(OutputStream output=new FileOutputStream(pendingFile)){output.write(payload.getBytes(StandardCharsets.UTF_8));}
-            Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT); intent.addCategory(Intent.CATEGORY_OPENABLE); intent.setType(pendingJson?"application/json":"text/plain"); intent.putExtra(Intent.EXTRA_TITLE,pendingTitle+(pendingJson?".json":".txt")); startActivityForResult(intent,CREATE_FILE);
-        } catch (Exception error) { discardPending(); Toast.makeText(this,"准备导出失败："+error.getMessage(),Toast.LENGTH_LONG).show(); }
+            }
+        } else if (rows != null && rows.has(sessionId)) selected.put(sessionId,sanitize(rows.optJSONObject(sessionId)));
+        if(sessionId==null)for(String id:continuations.keySet())selected.put(id,exportContinuation(id));
+        out.put("conversations",selected); out.put("official_records",officialSelected);
+        return json?out.toString(2):textExport(out);
+    }
+
+    private void checkArchiveOwner() throws Exception {
+        if(archiveOwner==null||archiveOwner!=AboutContent.dataOwner()||archiveOwner.isDestroyed()
+                ||!dataScope(archiveOwner).equals(archiveScope)||field(archiveOwner,"vault")!=archiveVault
+                ||!OfficialAccounts.archiveScope(archiveOwner,archiveScope).equals(officialScope))
+            throw new IllegalStateException("数据空间已切换，请重新进入");
     }
 
     private JSONObject exportContinuation(String id) throws Exception {
@@ -228,7 +320,7 @@ public final class DataManagementActivity extends Activity {
 
     private JSONObject sanitize(JSONObject input) throws Exception {
         if (input == null) return new JSONObject(); JSONObject out = new JSONObject();
-        for (Iterator<String> it=input.keys();it.hasNext();) { String key=it.next(); if(key.toLowerCase(Locale.ROOT).matches(".*(apikey|api_key|authorization|cookie|password|secret|token|credential).*")) continue; Object value=input.opt(key); if(value instanceof JSONObject)value=sanitize((JSONObject)value); else if(value instanceof JSONArray)value=sanitize((JSONArray)value); out.put(key,value); }
+        for (Iterator<String> it=input.keys();it.hasNext();) { String key=it.next(); if(PRIVATE_FIELD.matcher(key).find()) continue; Object value=input.opt(key); if(value instanceof JSONObject)value=sanitize((JSONObject)value); else if(value instanceof JSONArray)value=sanitize((JSONArray)value); out.put(key,value); }
         return out;
     }
     private JSONArray sanitize(JSONArray input) throws Exception { JSONArray out=new JSONArray(); if(input==null)return out; for(int i=0;i<input.length();i++){Object value=input.opt(i); if(value instanceof JSONObject)value=sanitize((JSONObject)value); else if(value instanceof JSONArray)value=sanitize((JSONArray)value); out.put(value);} return out; }
@@ -285,12 +377,17 @@ public final class DataManagementActivity extends Activity {
         if(requestCode!=CREATE_FILE)return;
         if(resultCode!=RESULT_OK||data==null||data.getData()==null){discardPending();return;}
         if(pendingFile==null||!pendingFile.isFile()){Toast.makeText(this,"待导出数据已失效，请重新选择会话",Toast.LENGTH_LONG).show();discardPending();return;}
-        try(FileInputStream input=new FileInputStream(pendingFile);OutputStream out=getContentResolver().openOutputStream(data.getData())) {
-            if(out==null)throw new IllegalStateException("无法写入目标文件");
-            byte[] buffer=new byte[8192];int count;while((count=input.read(buffer))!=-1)out.write(buffer,0,count);
-            Toast.makeText(this,"已导出聊天记录",Toast.LENGTH_SHORT).show();
-        }catch(Exception error){Toast.makeText(this,"写入失败："+error.getMessage(),Toast.LENGTH_LONG).show();}
-        finally{discardPending();}
+        File snapshot=pendingFile;pendingFile=null;pendingTitle=null;
+        Uri destination=data.getData();
+        status("正在写入导出文件…");
+        IO.execute(() -> {
+            try(FileInputStream input=new FileInputStream(snapshot);OutputStream out=getContentResolver().openOutputStream(destination)) {
+                if(out==null)throw new IllegalStateException("无法写入目标文件");
+                byte[] buffer=new byte[8192];int count;while((count=input.read(buffer))!=-1)out.write(buffer,0,count);
+            }catch(Exception error){failed(error);return;}
+            finally{snapshot.delete();}
+            runOnUiThread(() -> {if(alive()){status(null);toast("已导出聊天记录");}});
+        });
     }
 
     private JSONArray continuationDocument(JSONObject file) throws Exception {
@@ -315,11 +412,10 @@ public final class DataManagementActivity extends Activity {
         return rows;
     }
 
-    private boolean importing;
     private void previewImport(Uri uri) {
-        if (importing) return;
-        importing=true;
-        Thread worker=new Thread(() -> {
+        if(working)return;
+        status("正在读取聊天档案…");
+        IO.execute(() -> {
             try (InputStream source=getContentResolver().openInputStream(uri)) {
                 if(source==null)throw new IllegalStateException("无法读取所选文件");
                 java.io.BufferedInputStream input=new java.io.BufferedInputStream(source);
@@ -331,12 +427,24 @@ public final class DataManagementActivity extends Activity {
                 if(legacy!=null)omitEmptyDrafts(legacy.optJSONObject("conversations"));
                 JSONArray local=continuationDocument(legacy);
                 JSONArray rows=zip?(JSONArray)parsed:legacy==null?DeepSeekHistoryImport.fromJson(parsed):local;
-                runOnUiThread(() -> {importing=false;if(!isFinishing()&&!isDestroyed())showImportPreview(rows,local==null?legacy:null,local!=null);});
+                presentPreview(rows,local==null?legacy:null,local!=null);
             } catch(Exception error) {
-                runOnUiThread(() -> {importing=false;if(!isFinishing()&&!isDestroyed())toast("导入失败：无法读取有效的聊天档案");});
+                failed(new IllegalArgumentException("导入失败：无法读取有效的聊天档案"));
             }
-        },"shell-chat-import");
-        worker.start();
+        });
+    }
+
+    private void failed(Exception error){
+        runOnUiThread(() -> {if(alive()){status(null);toast(safeError(error));}});
+    }
+    private void presentPreview(JSONArray rows,JSONObject legacy,boolean continuation) throws Exception {
+        int official=legacy==null?0:groupOfficialRecords(legacy.optJSONObject("official_records")).size();
+        runOnUiThread(() -> {
+            if(!alive())return;
+            status(null);
+            try{checkArchiveOwner();showImportPreview(rows,legacy,continuation,official);}
+            catch(Exception error){toast(safeError(error));}
+        });
     }
 
     private byte[] readBytes(InputStream input) throws Exception {
@@ -346,14 +454,11 @@ public final class DataManagementActivity extends Activity {
         return bytes.toByteArray();
     }
 
-    private void showImportPreview(JSONArray rows,JSONObject legacy,boolean continuation) {
+    private void showImportPreview(JSONArray rows,JSONObject legacy,boolean continuation,int shellOfficialCount) {
         Activity owner=AboutContent.dataOwner();
         if(owner==null||owner.isDestroyed()){toast("应用数据尚未就绪");return;}
         final String scope,connection;
         int shellApiCount=legacy==null?0:legacy.optJSONObject("conversations")==null?0:legacy.optJSONObject("conversations").length();
-        int shellOfficialCount;
-        try{shellOfficialCount=legacy==null?0:groupOfficialRecords(legacy.optJSONObject("official_records")).size();}
-        catch(Exception error){toast(safeError(error));return;}
         if(legacy!=null&&shellApiCount+shellOfficialCount==0){toast("档案中没有可导入的会话");return;}
         try {scope=dataScope(owner);connection=rows!=null||shellApiCount>0?activeConnection(owner):"";}
         catch(Exception error){toast(safeError(error));return;}
@@ -373,23 +478,76 @@ public final class DataManagementActivity extends Activity {
         body.addView(confirm,MarketUi.spaced(this,-2,14));
         android.app.Dialog dialog=ShellPage.show(this,"预览导入",body);
         confirm.setOnClickListener(view -> {
+            if(working||!confirm.isEnabled())return;
             confirm.setEnabled(false);
-            android.webkit.ValueCallback<String> commit=busy -> {
-                if(isFinishing()||!dialog.isShowing())return;
-                try {
-                    if(owner!=AboutContent.dataOwner()||!"false".equals(busy)||!scope.equals(dataScope(owner))
-                            ||(rows!=null||shellApiCount>0)&&!connection.equals(activeConnection(owner)))
-                        throw new IllegalStateException("请先停止生成，并确认数据空间和 API 连接未切换");
-                    if(rows==null)importShellArchive(owner,scope,connection,legacy);
-                    else mergeApiRows(owner,scope,connection,rows);
-                    boolean api=Boolean.TRUE.equals(field(owner,"api"));
-                    if(api||rows==null)owner.getClass().getMethod("k4",boolean.class).invoke(owner,api);
-                    dialog.dismiss();loadArchives();renderExportList();toast("聊天记录已导入");
-                } catch(Exception error){confirm.setEnabled(true);toast(safeError(error));}
-            };
-            try{owner.getClass().getMethod("B1",android.webkit.ValueCallback.class).invoke(owner,commit);}
-            catch(Exception error){confirm.setEnabled(true);toast("暂时无法检查发送状态");}
+            confirm.setOnClickListener(null);
+            dialog.dismiss();
+            status("正在校验会话和分支…");
+            IO.execute(() -> {
+                try{
+                    PendingImport batch=rows==null?prepareShell(connection,legacy):prepareRows(connection,rows);
+                    runOnUiThread(() -> confirmImport(owner,scope,connection,batch));
+                }catch(Exception error){failed(error);}
+            });
         });
+    }
+
+    private static final class PendingImport {
+        final JSONObject sessions=new JSONObject();
+        long counter;
+        LinkedHashMap<String,JSONObject> official=new LinkedHashMap<>();
+    }
+
+    private void confirmImport(Activity owner,String scope,String connection,PendingImport batch){
+        if(!alive())return;
+        status("正在检查当前对话状态…");
+        android.webkit.ValueCallback<String> commit=busy -> {
+            if(!alive())return;
+            try {
+                checkArchiveOwner();
+                if(owner!=archiveOwner||!"false".equals(busy)||!scope.equals(dataScope(owner))
+                        ||batch.sessions.length()>0&&!connection.equals(activeConnection(owner)))
+                    throw new IllegalStateException("请先停止生成，并确认数据空间和 API 连接未切换");
+                status("正在保存聊天记录，请稍候…");
+                IO.execute(() -> {
+                    ArrayList<JSONObject> added=new ArrayList<>();
+                    try{
+                        for(Iterator<String> it=batch.sessions.keys();it.hasNext();){
+                            String id=it.next();
+                            String title=batch.sessions.getJSONObject(id).optString("title","未命名会话");
+                            added.add(new JSONObject().put("id",id).put("title",title));
+                        }
+                        synchronized(archiveVault){
+                            checkArchiveOwner();
+                            commitImport(scope,batch);
+                        }
+                    }catch(Exception error){failed(error);return;}
+                    boolean officialChanged=!batch.official.isEmpty();
+                    runOnUiThread(() -> finishImport(owner,added,officialChanged));
+                });
+            } catch(Exception error){failed(error);}
+        };
+        try{owner.getClass().getMethod("B1",android.webkit.ValueCallback.class).invoke(owner,commit);}
+        catch(Exception error){failed(new IllegalStateException("暂时无法检查发送状态"));}
+    }
+
+    private void finishImport(Activity owner,ArrayList<JSONObject> added,boolean officialChanged){
+        // A successful write is final even if the renderer failed or the page was rotated.
+        boolean refreshed=true;
+        try{
+            checkArchiveOwner();
+            boolean api=Boolean.TRUE.equals(field(owner,"api"));
+            if(api?!added.isEmpty():officialChanged)owner.getClass().getMethod("k4",boolean.class).invoke(owner,api);
+        }catch(Exception error){refreshed=false;}
+        if(!alive())return;
+        toast(refreshed?"聊天记录已导入":"聊天记录已写入，请刷新页面，不要重复导入");
+        if(refreshed && archivesLoaded && !officialChanged){
+            // The continuation source may itself be large. Only insert the committed
+            // headers; neither archive needs to be decrypted again for this list.
+            sessions.addAll(apiSessionCount,added);
+            apiSessionCount+=added.size();
+            status(null);renderExportList();
+        }else reloadArchives();
     }
 
     private String activeConnection(Activity owner) throws Exception {
@@ -399,21 +557,19 @@ public final class DataManagementActivity extends Activity {
         return (String)owner.getClass().getMethod("L1").invoke(owner);
     }
 
-    private void mergeApiRows(Activity owner,String scope,String connection,JSONArray rows) throws Exception {
-        String key="api-sessions-"+scope;
-        JSONObject archive=parseArchive(LegacyBackupMigration.readText(field(owner,"vault"),key),"sessions");
-        JSONObject target=archive.getJSONObject("sessions");
-        long counter=Math.max(0,archive.optLong("counter",0));
+    private PendingImport prepareRows(String connection,JSONArray rows) throws Exception {
+        PendingImport batch=new PendingImport();
+        long counter=0;
         for(int i=0;i<rows.length();i++){
             JSONObject row=rows.getJSONObject(i);
             JSONArray messages=row.getJSONArray("messages");
             for(int j=0;j<messages.length();j++)counter=Math.max(counter,messages.getJSONObject(j).getLong("message_id"));
             String id="shell-import-"+java.util.UUID.randomUUID();
-            target.put(id,new JSONObject(row.toString()).put("id",id).put("connection",connection));
+            batch.sessions.put(id,row.put("id",id).put("connection",connection));
         }
         if(counter>=9007199254740000L)throw new IllegalArgumentException("档案消息编号超出可用范围");
-        archive.put("counter",counter);
-        LegacyBackupMigration.writeText(field(owner,"vault"),key,archive.toString());
+        batch.counter=counter;
+        return batch;
     }
 
     private void toast(String value){Toast.makeText(this,value,Toast.LENGTH_LONG).show();}
@@ -451,7 +607,24 @@ public final class DataManagementActivity extends Activity {
         if(message.isNull("status"))message.put("status","FINISHED");
     }
 
-    private void importShellArchive(Activity owner,String scope,String connection,JSONObject source) throws Exception {
+    // This is a private, single-use parsed import, not the live storage snapshot.
+    // Remove disallowed fields in place instead of duplicating a full message tree.
+    private void cleanImport(Object value,int depth) throws Exception {
+        if(depth>96)throw new IllegalArgumentException("导入档案嵌套过深");
+        if(value instanceof JSONObject){
+            JSONObject object=(JSONObject)value;
+            for(Iterator<String> it=object.keys();it.hasNext();){
+                String key=it.next();
+                if(PRIVATE_FIELD.matcher(key).find()){it.remove();continue;}
+                cleanImport(object.opt(key),depth+1);
+            }
+        }else if(value instanceof JSONArray){
+            JSONArray array=(JSONArray)value;
+            for(int i=0;i<array.length();i++)cleanImport(array.opt(i),depth+1);
+        }
+    }
+
+    private PendingImport prepareShell(String connection,JSONObject source) throws Exception {
         if(source==null||source.optInt("schema",-1)!=1)throw new IllegalArgumentException("不支持的 Shell 档案格式");
         JSONObject conversations=source.optJSONObject("conversations"),records=source.optJSONObject("official_records");
         if(source.has("conversations")&&conversations==null||source.has("official_records")&&records==null)
@@ -460,39 +633,38 @@ public final class DataManagementActivity extends Activity {
         int apiCount=conversations==null?0:conversations.length();
         if(apiCount+official.size()==0||apiCount+official.size()>2000)throw new IllegalArgumentException("档案会话数量无效（最多 2000 条）");
 
-        String apiKey="api-sessions-"+scope,officialKey="official-retention-"+OfficialAccounts.archiveScope(owner,scope);
-        JSONObject apiArchive=null,officialArchive=null;
-        Object vault=field(owner,"vault");
-        String oldApi=apiCount>0?LegacyBackupMigration.readText(vault,apiKey):null;
-        String oldOfficial=official.isEmpty()?null:LegacyBackupMigration.readText(vault,officialKey);
-        if(oldApi==null)oldApi=new JSONObject().put("schema",1).put("sessions",new JSONObject()).toString();
-        if(oldOfficial==null)oldOfficial=new JSONObject().put("schema",1).put("records",new JSONObject()).toString();
+        PendingImport batch=new PendingImport();
+        for(JSONObject group:official.values())for(Iterator<String> it=group.keys();it.hasNext();)
+            cleanImport(group.getJSONObject(it.next()),0);
+        batch.official=official;
         if(apiCount>0) {
-            apiArchive=parseArchive(oldApi,"sessions");JSONObject target=apiArchive.getJSONObject("sessions");
-            long counter=Math.max(0,apiArchive.optLong("counter",0));
+            JSONObject target=batch.sessions;
+            long counter=0;
             for(Iterator<String> it=conversations.keys();it.hasNext();) {
-                JSONObject row=sanitize(conversations.optJSONObject(it.next()));JSONArray messages=row.optJSONArray("messages");
+                JSONObject row=conversations.getJSONObject(it.next());
+                cleanImport(row,0);
+                JSONArray messages=row.optJSONArray("messages");
                 if(messages==null||messages.length()==0||messages.length()>MAX_IMPORT_MESSAGES)throw new IllegalArgumentException("API 会话消息数无效");
                 if(row.optString("connection","").isEmpty())throw new IllegalArgumentException("API 会话缺少连接信息");
-                java.util.HashSet<String> ids=new java.util.HashSet<>();
+                java.util.HashSet<Long> ids=new java.util.HashSet<>();
                 for(int i=0;i<messages.length();i++) {
                     JSONObject message=messages.optJSONObject(i);
                     if(message==null||message.isNull("message_id")||message.isNull("role"))throw new IllegalArgumentException("API 会话消息格式无效");
                     normalizeApiMessage(message);
                     long messageId=DeepSeekHistoryImport.messageId(message.get("message_id"));
-                    if(!ids.add(String.valueOf(messageId)))throw new IllegalArgumentException("API 会话包含重复消息编号");
+                    if(!ids.add(messageId))throw new IllegalArgumentException("API 会话包含重复消息编号");
                     counter=Math.max(counter,messageId);
                 }
                 for(int i=0;i<messages.length();i++){
                     JSONObject message=messages.getJSONObject(i);
                     if(!message.isNull("parent_id")){
                         long parent=DeepSeekHistoryImport.messageId(message.get("parent_id"));
-                        if(!ids.contains(String.valueOf(parent))||parent>=message.getLong("message_id"))
+                        if(!ids.contains(parent)||parent>=message.getLong("message_id"))
                             throw new IllegalArgumentException("API 会话消息关系不完整");
                     }
                 }
                 if(row.isNull("current_message_id"))row.put("current_message_id",messages.getJSONObject(messages.length()-1).getLong("message_id"));
-                if(!ids.contains(String.valueOf(DeepSeekHistoryImport.messageId(row.get("current_message_id")))))
+                if(!ids.contains(DeepSeekHistoryImport.messageId(row.get("current_message_id"))))
                     throw new IllegalArgumentException("API 会话当前分支不存在");
                 if(row.optLong("version")<=0)row.put("version",1);
                 if(row.isNull("updated_at"))row.put("updated_at",System.currentTimeMillis()/1000d);
@@ -504,21 +676,34 @@ public final class DataManagementActivity extends Activity {
                 target.put(id,row.put("id",id).put("connection",connection));
             }
             if(counter>=9007199254740000L)throw new IllegalArgumentException("档案消息编号超出可用范围");
-            apiArchive.put("counter",counter);
+            batch.counter=counter;
         }
+        return batch;
+    }
+
+    private void commitImport(String scope,PendingImport batch) throws Exception {
+        Object vault=archiveVault;
+        String apiKey="api-sessions-"+scope,officialKey="official-retention-"+officialScope;
+        LinkedHashMap<String,JSONObject> official=batch.official;
+        String oldOfficial=official.isEmpty()?null:LegacyBackupMigration.readText(vault,officialKey);
+        JSONObject officialArchive=null;
         if(!official.isEmpty()) {
             officialArchive=parseArchive(oldOfficial,"records");JSONObject target=officialArchive.getJSONObject("records");
             for(Map.Entry<String,JSONObject> item:official.entrySet())for(Iterator<String> it=item.getValue().keys();it.hasNext();) {
                 String recordKey=it.next();if(!belongsToOfficialSession(recordKey,item.getKey()))throw new IllegalArgumentException("官网会话记录编号不一致");
                 if(target.has(recordKey))throw new IllegalArgumentException("本机已存在官网会话记录，未覆盖任何数据");
-                target.put(recordKey,sanitize(item.getValue().optJSONObject(recordKey)));
+                target.put(recordKey,item.getValue().getJSONObject(recordKey));
             }
         }
         try {
-            if(apiArchive!=null)LegacyBackupMigration.writeText(vault,apiKey,apiArchive.toString());
+            // Write the reversible single-file portion first, then atomically publish the API index.
             if(officialArchive!=null)LegacyBackupMigration.writeText(vault,officialKey,officialArchive.toString());
+            if(batch.sessions.length()>0)SessionPages.append(vault,apiKey,batch.sessions,batch.counter);
         } catch(Exception error) {
-            try {if(apiArchive!=null)LegacyBackupMigration.writeText(vault,apiKey,oldApi);if(officialArchive!=null)LegacyBackupMigration.writeText(vault,officialKey,oldOfficial);} catch(Exception ignored) {}
+            if(officialArchive!=null)try{
+                if(oldOfficial==null)LegacyBackupMigration.invoke(vault,"a",new Class<?>[]{String.class},officialKey);
+                else LegacyBackupMigration.writeText(vault,officialKey,oldOfficial);
+            }catch(Exception rollback){throw new IllegalStateException("写入中断，官网档案回滚失败，请先检查记录再重试",rollback);}
             throw error;
         }
     }

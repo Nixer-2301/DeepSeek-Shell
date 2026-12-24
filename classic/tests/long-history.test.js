@@ -92,7 +92,39 @@ function boundedBranch(){
   const chain=[{role:'user',content:'first long question'},...messages[5].tool_exchange.slice(2),{role:'user',content:'next'}];
   assert.deepEqual(P.recentContext(chain,false,32),chain.slice(-1),'never begin with a tool observation');
 }
+async function idleWarmup(){
+  const list=async a=>(await(await a.window.fetch('/api/v0/chat_session/fetch_page')).json()).data.biz_data.chat_sessions;
+  for(const result of ['success','tooLarge','failed']){
+    const {a,id,history,reads,writes,pages}=paged(4,10,0);
+    const idle=[];a.window.requestIdleCallback=callback=>idle.push(callback);
+    const read=a.host.readHistory;
+    a.host.readHistory=async q=>{
+      const batch=await read(q);
+      if(q.preview&&result==='failed')throw Error('preview failed');
+      if(q.preview&&result==='tooLarge')return [];
+      return batch;
+    };
+    assert.equal((await list(a)).length,1);
+    await list(a);
+    assert.equal(idle.length,1);assert.equal(reads.length,0);
+    await idle.shift()();
+    assert.equal(reads.length,1);assert.equal(reads[0].preview,true);assert.equal(reads[0].session,id);
+    assert.equal(a.s.messages.length,0);assert.equal(writes.length,0);
+    assert.equal((await history()).length,4);
+    assert.equal(reads.length,result==='success'?1:2);
+    assert.equal(a.s.messages[0].message_id,JSON.parse(pages.get(id)[0])[0].message_id);
+  }
+  const big=paged(100,12,0);
+  big.a.window.requestIdleCallback=()=>assert.fail('background read of a long chat');
+  await list(big.a);
+  const removed=paged(2,12,0);
+  let idle;removed.a.window.requestIdleCallback=callback=>{idle=callback;};
+  await list(removed.a);
+  await removed.post('delete',{chat_session_ids:[removed.id]});
+  await idle();assert.equal(removed.reads.length,0);
+}
 async function main(){
+  await idleWarmup();
   boundedBranch();await largeArchive();await concurrentHistory();
   const n=12000,{a,id,reads,writes,pages,history,post}=paged(n,100);
   const list=(await(await a.window.fetch('/api/v0/chat_session/fetch_page')).json()).data.biz_data.chat_sessions;

@@ -185,7 +185,7 @@
   }
   function schedule(){if(timer==null)timer=setTimeout(update,100);}
   window.__shellAppearance=value=>{configured=true;enabled=!!value.backgroundEnabled;colors=clean(value.bubbleColors);style ||=document.createElement('style');if(!style.textContent)style.textContent=css;if(!style.isConnected)(document.head||root).append(style);if(timer!=null)clearTimeout(timer);update();};
-  ShellHost.load().then(value=>{if(!configured)window.__shellAppearance(value);}).catch(()=>{});
+  (ShellHost.loadAppearance?.()??ShellHost.load()).then(value=>{if(!configured)window.__shellAppearance(value);}).catch(()=>{});
   const start=()=>{new MutationObserver(messageMutations).observe(document.body,{childList:true,characterData:true,attributes:true,attributeFilter:['aria-expanded','aria-label','title'],subtree:true});for(const el of [root,document.body])new MutationObserver(schedule).observe(el,{attributes:true,attributeFilter:['class','data-ds-dark-theme','data-theme','style']});window.addEventListener('resize',schedule);window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',schedule);schedule();};
   if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
 })();

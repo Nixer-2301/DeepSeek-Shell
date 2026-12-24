@@ -134,6 +134,71 @@ public final class SessionPages {
         discard(vault,old);
         return text;
     }
+    private static void storeSession(Object vault,String id,JSONObject session,JSONObject entries,
+                                     List<String> created,List<String> old) throws Exception {
+        if(!session.has("id"))session.put("id",id);
+        check(id.equals(session.getString("id")));
+        JSONArray rows=session.getJSONArray("messages"), keys=new JSONArray();
+        for(int start=0;start<rows.length();start+=SIZE){
+            JSONArray batch=new JSONArray();
+            for(int j=start;j<Math.min(start+SIZE,rows.length());j++)batch.put(rows.getJSONObject(j));
+            writePage(vault,batch,start/SIZE,keys,created,old);
+        }
+        session.remove("messages");
+        entries.put(id,new JSONObject().put("count",rows.length()).put("keys",keys).put("stamp",revision()));
+    }
+
+    /** Append under the same lock as bridge saves. Existing immutable pages and
+     * their stamps survive; legacy stores are paged once at the same commit. */
+    static void append(Object vault,String key,JSONObject additions,long counter) throws Exception {
+        synchronized(vault){
+            check(api(key) && additions.length()>0);
+            String raw=LegacyBackupMigration.rawRead(vault,key);
+            JSONObject root=raw==null||raw.trim().isEmpty()?empty():new JSONObject(raw);
+            boolean paged=root.optInt("schema")==2;
+            JSONObject data=paged?checkedIndex(root).getJSONObject("data"):root;
+            if(!paged){
+                if(data.length()==0)data.put("schema",1);
+                if(!data.has("sessions"))data.put("sessions",new JSONObject());
+                if(!data.has("counter"))data.put("counter",0);
+                validate(data);
+            }
+            JSONObject sessions=data.getJSONObject("sessions");
+            counter=Math.max(counter,data.getLong("counter"));
+            check(counter>=0 && counter<9007199254740000L);
+            data.put("counter",counter);
+            for(Iterator<String> it=additions.keys();it.hasNext();){
+                String id=it.next();
+                check(!sessions.has(id));
+                // A failed import can be retried from the preview; never detach its rows.
+                JSONObject src=additions.getJSONObject(id);
+                JSONObject copy=new JSONObject();
+                for(Iterator<String> fields=src.keys();fields.hasNext();){
+                    String field=fields.next();copy.put(field,src.get(field));
+                }
+                sessions.put(id,copy);
+            }
+            receiptsFor(vault).remove(key);
+            JSONObject entries=paged?root.getJSONObject("entries"):new JSONObject();
+            JSONObject next=index(data,entries);
+            JSONObject pending=paged?additions:sessions;
+            List<String> created=new ArrayList<>(),old=new ArrayList<>();
+            try{
+                for(Iterator<String> it=pending.keys();it.hasNext();){
+                    String id=it.next();
+                    storeSession(vault,id,sessions.getJSONObject(id),entries,created,old);
+                }
+                commit(vault,key,next,old);
+            }catch(Exception failure){
+                // A verification failure can occur *after* AtomicFile committed.
+                // Only remove new pages if the previous manifest is still current.
+                String current=LegacyBackupMigration.rawRead(vault,key);
+                if(java.util.Objects.equals(raw,current))discard(vault,created);
+                else if(current!=null && current.equals(next.toString()))return;
+                throw failure;
+            }
+        }
+    }
     /** Used for initial conversion and explicit backup imports only. */
     private static JSONObject replace(Object vault,String key,JSONObject data,JSONObject prior) throws Exception {
         validate(data);
@@ -147,20 +212,17 @@ public final class SessionPages {
         try {
             for (Iterator<String> it=sessions.keys();it.hasNext();) {
                 String id=it.next(); JSONObject session=sessions.getJSONObject(id);
-                if(!session.has("id"))session.put("id",id);
-                check(id.equals(session.getString("id")));
-                JSONArray rows=session.getJSONArray("messages"), keys=new JSONArray();
-                for(int start=0;start<rows.length();start+=SIZE){
-                    JSONArray batch=new JSONArray();
-                    for(int j=start;j<Math.min(start+SIZE,rows.length());j++)batch.put(rows.getJSONObject(j));
-                    writePage(vault,batch,start/SIZE,keys,created,old);
-                }
-                session.remove("messages");
-                entries.put(id,new JSONObject().put("count",rows.length()).put("keys",keys).put("stamp",revision()));
+                storeSession(vault,id,session,entries,created,old);
             }
         } catch(Exception failure){discard(vault,created);throw failure;}
         commit(vault,key,root,old);
         return root;
+    }
+    /** Called from the archive worker, before posting to the UI thread. */
+    public static String encodeResult(JSONObject reply,String id) throws Exception {
+        String wire=reply.put("id",id).put("type","result").toString();
+        check(wire!=null);
+        return wire;
     }
     public static boolean load(Activity activity,Object vault,String key,JSONObject request,JSONObject reply) throws Exception {
         if(request.has("saveReceipt")){
@@ -175,7 +237,12 @@ public final class SessionPages {
                 return true; // No migration, config or chat data on a confirmation read.
             }
         }
-        if(activity!=null && !request.has("history"))LegacyBackupMigration.prepare(activity,vault);
+        if(activity!=null && !request.has("history")){
+            LegacyBackupMigration.prepare(activity,vault);
+            // One startup round trip. Leave live feature checks on their normal path.
+            try{reply.put("chatFeatures",ChatFeatures.state(activity));}
+            catch(Exception unavailable){/* Older bridge or unavailable state: query separately. */}
+        }
         synchronized(vault){
             String text=LegacyBackupMigration.rawRead(vault,key);
             if(!api(key)){
@@ -190,9 +257,12 @@ public final class SessionPages {
                 check(entry.getString("stamp").equals(read.getString("stamp")));
                 JSONArray keys=entry.getJSONArray("keys"), batch=new JSONArray();
                 int start=read.getInt("start");check(start>=0 && start<keys.length());
+                boolean preview=read.optBoolean("preview",false);
+                if(preview)check(start==0 && entry.getInt("count")<=8 && keys.length()==1);
                 int chars=0;
                 for(int i=start;i<keys.length()&&chars<READ_CHARS;i++){
                     String page=readPage(vault,keys.getString(i));
+                    if(preview && page.length()>65536)break;
                     batch.put(page);chars+=page.length();
                 }
                 reply.put("pages",batch);
@@ -267,26 +337,44 @@ public final class SessionPages {
             remember(vault,key,request,text,reply);
         }
     }
-    // Backup and data management continue to see the complete schema-1 archive.
+    // The catalogue reads the manifest alone. A single export only opens its own pages.
+    static JSONObject readArchive(Object vault,String key,boolean catalogue,String selected) throws Exception {
+        synchronized(vault){
+            check(api(key));
+            String text=LegacyBackupMigration.rawRead(vault,key);
+            if(text==null||text.trim().isEmpty())return empty();
+            JSONObject root=new JSONObject(text);
+            if(root.optInt("schema")!=2){
+                if(!root.has("sessions")&&root.optInt("schema",1)==1)root.put("sessions",new JSONObject());
+                root.getJSONObject("sessions");
+                return root;
+            }
+            return materialize(vault,root,catalogue,selected);
+        }
+    }
+    private static JSONObject materialize(Object vault,JSONObject root,boolean catalogue,String selected) throws Exception {
+        JSONObject data=checkedIndex(root).getJSONObject("data"),entries=root.getJSONObject("entries");
+        JSONObject sessions=data.getJSONObject("sessions");
+        for(Iterator<String> it=entries.keys();it.hasNext();){
+            String id=it.next();JSONObject entry=entries.getJSONObject(id);
+            if(selected!=null && !selected.equals(id)){sessions.remove(id);continue;}
+            if(catalogue && entry.getInt("count")>0)continue;
+            JSONArray keys=entry.getJSONArray("keys"),rows=new JSONArray();
+            for(int i=0;i<keys.length();i++){
+                JSONArray page=new JSONArray(readPage(vault,keys.getString(i)));
+                for(int j=0;j<page.length();j++)rows.put(page.getJSONObject(j));
+            }
+            check(rows.length()==entry.getInt("count"));
+            sessions.getJSONObject(id).put("messages",rows);
+        }
+        return data;
+    }
     static String exportText(Object vault,String key) throws Exception {
         synchronized(vault){
             String text=LegacyBackupMigration.rawRead(vault,key);
             if(!api(key)||text==null||text.trim().isEmpty())return text;
             JSONObject root=new JSONObject(text);
-            if(root.optInt("schema")!=2)return text;
-            JSONObject data=checkedIndex(root).getJSONObject("data"),entries=root.getJSONObject("entries");
-            JSONObject sessions=data.getJSONObject("sessions");
-            for(Iterator<String> it=entries.keys();it.hasNext();){
-                String id=it.next();JSONObject entry=entries.getJSONObject(id);
-                JSONArray keys=entry.getJSONArray("keys"),rows=new JSONArray();
-                for(int i=0;i<keys.length();i++){
-                    JSONArray page=new JSONArray(readPage(vault,keys.getString(i)));
-                    for(int j=0;j<page.length();j++)rows.put(page.getJSONObject(j));
-                }
-                check(rows.length()==entry.getInt("count"));
-                sessions.getJSONObject(id).put("messages",rows);
-            }
-            return data.toString();
+            return root.optInt("schema")==2?materialize(vault,root,false,null).toString():text;
         }
     }
     static void importText(Object vault,String key,String text) throws Exception {

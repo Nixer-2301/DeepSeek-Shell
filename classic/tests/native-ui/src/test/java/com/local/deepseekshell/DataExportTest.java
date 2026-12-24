@@ -35,17 +35,33 @@ import static org.junit.Assert.*;
 public class DataExportTest {
     public static final class Vault {
         final Map<String,String> records = new LinkedHashMap<>();
-        public String d(String key) { return records.get(key); }
-        public void f(String key,String value) { records.put(key,value); }
+        int pageReads,pageWrites,mainWrites,officialReads;
+        boolean rejectApiIndex;
+        public void a(String key){records.remove(key);}
+        public String d(String key) {
+            if(key.startsWith("official-retention-"))officialReads++;
+            if(key.startsWith("chat-page-"))pageReads++;
+            return records.get(key);
+        }
+        public void f(String key,String value) {
+            if(rejectApiIndex&&key.startsWith("api-sessions-"))throw new IllegalStateException("write rejected");
+            if(key.startsWith("chat-page-"))pageWrites++;
+            if(Looper.myLooper()==Looper.getMainLooper())mainWrites++;
+            records.put(key,value);
+        }
     }
     public static class Owner extends Activity {
         final Vault vault = new Vault();
         final String dataScope = "fixture-scope";
-        final boolean api = false;
+        boolean api,busy,failRefresh;
+        int refreshes;
         final JSONObject config = new JSONObject();
         Owner() { try { config.put("endpoint","https://api.example.test").put("key","fixture-key").put("model","fixture-model"); } catch(Exception error) { throw new AssertionError(error); } }
-        public void B1(android.webkit.ValueCallback<String> callback) { callback.onReceiveValue("false"); }
-        public void k4(boolean api) { }
+        public void B1(android.webkit.ValueCallback<String> callback) { callback.onReceiveValue(busy?"true":"false"); }
+        public void k4(boolean api) {
+            refreshes++;
+            if(failRefresh)throw new IllegalStateException("renderer failed");
+        }
         public String L1() { return "fixture-connection"; }
     }
     public static class MissingVaultOwner extends Activity { }
@@ -72,9 +88,17 @@ public class DataExportTest {
         owner.vault.records.put("official-retention-"+owner.dataScope,new JSONObject().put("schema",1).put("records",official).toString());
         AboutContent.setDataOwner(owner); return owner;
     }
+    private void awaitIdle(DataManagementActivity activity) {
+        for(int attempt=0;attempt<500;attempt++){
+            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
+            if(!activity.archiveBusy())return;
+            try{Thread.sleep(10);}catch(InterruptedException error){throw new AssertionError(error);}
+        }
+        fail("archive worker did not finish");
+    }
     private ActivityController<DataManagementActivity> activity() {
         ActivityController<DataManagementActivity> controller=Robolectric.buildActivity(DataManagementActivity.class).setup();
-        activities.add(controller.get()); return controller;
+        activities.add(controller.get()); awaitIdle(controller.get()); return controller;
     }
     private ShadowActivity shadow(DataManagementActivity a) { return Shadow.extract(a); }
     private TextView text(android.view.View root,String label) {
@@ -87,21 +111,21 @@ public class DataExportTest {
         android.view.View button=text(root,buttonText);
         while(!button.isClickable()&&button.getParent() instanceof android.view.View)button=(android.view.View)button.getParent();
         if(button.isEnabled())button.performClick();
-        return shadow(a).getNextStartedActivity();
+        awaitIdle(a);return shadow(a).getNextStartedActivity();
     }
     private String deliver(DataManagementActivity a) {
         Uri uri=Uri.parse("content://export-fixture/"+System.nanoTime());
         ByteArrayOutputStream output=new ByteArrayOutputStream();
         ShadowContentResolver resolver=Shadow.extract(a.getContentResolver()); resolver.registerOutputStream(uri,output);
         a.onActivityResult(9217,Activity.RESULT_OK,new Intent().setData(uri));
-        return new String(output.toByteArray(),StandardCharsets.UTF_8);
+        awaitIdle(a);return new String(output.toByteArray(),StandardCharsets.UTF_8);
     }
 
     private DataManagementActivity importActivity(Owner owner) throws Exception {
         AboutContent.setDataOwner(owner);
         Intent launch=new Intent().putExtra(DataManagementActivity.EXTRA_IMPORT_SINGLE,true);
         ActivityController<DataManagementActivity> controller=Robolectric.buildActivity(DataManagementActivity.class,launch).setup();
-        activities.add(controller.get());
+        activities.add(controller.get());awaitIdle(controller.get());
         text(controller.get().getWindow().getDecorView(),"选择档案导入").performClick();
         Intent picker=shadow(controller.get()).getNextStartedActivity();
         assertEquals(Intent.ACTION_OPEN_DOCUMENT,picker.getAction());assertEquals("*/*",picker.getType());
@@ -123,6 +147,7 @@ public class DataExportTest {
         assertNotNull("preview did not open",preview);
         assertTrue("preview is not attached",preview.isShowing());
         text(preview.getWindow().getDecorView(),"确认导入").performClick();
+        awaitIdle(activity);
     }
 
     private JSONObject continuation() throws Exception {
@@ -140,7 +165,7 @@ public class DataExportTest {
     }
 
     private void verifyCopy(Owner owner) throws Exception {
-        JSONObject archive=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope));
+        JSONObject archive=new JSONObject(SessionPages.exportText(owner.vault,"api-sessions-"+owner.dataScope));
         JSONObject sessions=archive.getJSONObject("sessions");
         assertEquals(3,sessions.length());
         for(java.util.Iterator<String> it=sessions.keys();it.hasNext();){
@@ -169,10 +194,10 @@ public class DataExportTest {
         assertFalse(json.contains("account|chat-42"));
         assertEquals(1,new JSONObject(json).getJSONObject("conversations").length());
         text(a.getWindow().getDecorView(),"复制到 API").performClick();
-        Dialog preview=org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        awaitIdle(a);Dialog preview=org.robolectric.shadows.ShadowDialog.getLatestDialog();
         assertTrue(preview.isShowing());
         text(preview.getWindow().getDecorView(),"确认导入").performClick();
-        verifyCopy(owner);
+        awaitIdle(a);verifyCopy(owner);
         assertEquals(original,owner.vault.records.get(key));
     }
 
@@ -184,6 +209,33 @@ public class DataExportTest {
         assertNotNull(choose(a,"API 续聊 · 继续讨论",true));
         deliverImport(a,deliver(a));
         verifyCopy(owner);
+    }
+
+    @Test public void appendFromPreviewDoesNotTouchOldPagesOrWriteOnUiThread() throws Exception {
+        Owner owner=owner();Vault vault=owner.vault;
+        String key="api-sessions-"+owner.dataScope;
+        JSONObject data=new JSONObject(vault.d(key)).put("counter",260);
+        JSONArray history=new JSONArray();
+        for(int i=0;i<260;i++)history.put(new JSONObject().put("message_id",i).put("role","USER").put("content","row "+i));
+        data.getJSONObject("sessions").getJSONObject("api-b").put("messages",history);
+        vault.f(key,data.toString());
+        SessionPages.load(null,vault,key,new JSONObject(),new JSONObject());
+        String old=new JSONObject(vault.d(key)).getJSONObject("entries").getJSONObject("api-b").toString();
+        vault.pageReads=vault.pageWrites=vault.mainWrites=0;
+        JSONObject document=new JSONObject().put("schema",1).put("conversations",new JSONObject()
+            .put("account|chat-42",new JSONObject().put("branch",continuation()).put("messages",new JSONArray())));
+        DataManagementActivity page=importActivity(owner);
+        deliverImport(page,document.toString());
+        String counts="page reads="+vault.pageReads+", writes="+vault.pageWrites+", main writes="+vault.mainWrites;
+        System.out.println(counts);
+        assertEquals(counts,1,vault.pageWrites);
+        assertEquals(counts,1,vault.pageReads); // Only read-back verification of the new page.
+        assertEquals(counts,0,vault.mainWrites);
+        assertEquals("reopened unchanged official archive",1,vault.officialReads);
+        assertEquals(old,new JSONObject(vault.d(key)).getJSONObject("entries").getJSONObject("api-b").toString());
+        assertNotNull(choose(page,"Beta",true));
+        assertEquals(260,new JSONObject(deliver(page)).getJSONObject("conversations").getJSONObject("api-b").getJSONArray("messages").length());
+        assertEquals(4,vault.pageReads);
     }
 
     @Test public void importsContinuationDocumentAsTextOnly() throws Exception {
@@ -201,7 +253,7 @@ public class DataExportTest {
                 .put("current_message_id",12);
         JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("source-id",conversation)).put("official_records",new JSONObject());
         deliverImport(importActivity(owner),file.toString());
-        JSONObject stored=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope)).getJSONObject("sessions");
+        JSONObject stored=new JSONObject(SessionPages.exportText(owner.vault,"api-sessions-"+owner.dataScope)).getJSONObject("sessions");
         assertEquals(3,stored.length());assertTrue(stored.has("api-a"));assertTrue(stored.has("api-b"));
         JSONObject imported=stored.getJSONObject(stored.keys().next());
         for(java.util.Iterator<String> it=stored.keys();it.hasNext();){JSONObject candidate=stored.getJSONObject(it.next());if("Imported".equals(candidate.optString("title")))imported=candidate;}
@@ -223,7 +275,7 @@ public class DataExportTest {
                 new JSONObject().put("message_id",1).put("role","USER").put("content","question")));
         JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("draft",draft).put("valid",row));
         deliverImport(page,file.toString());
-        assertEquals(4,new JSONObject(owner.vault.records.get(key)).getJSONObject("sessions").length());
+        assertEquals(4,new JSONObject(SessionPages.exportText(owner.vault,key)).getJSONObject("sessions").length());
         choose(page,"导出全部会话",true);
         JSONObject exported=new JSONObject(deliver(page)).getJSONObject("conversations");
         assertFalse(exported.has("draft"));assertEquals(3,exported.length());
@@ -236,6 +288,42 @@ public class DataExportTest {
         assertEquals(before,owner.vault.records.get("api-sessions-"+owner.dataScope));
     }
 
+    @Test public void busyOwnerRejectsImportAndFailedRefreshDoesNotRepeatCommit() throws Exception {
+        Owner owner=owner();owner.api=true;owner.busy=true;
+        Map<String,String> before=new LinkedHashMap<>(owner.vault.records);
+        JSONObject sessions=new JSONObject();
+        for(int i=0;i<60;i++){
+            JSONObject msg=new JSONObject().put("message_id",i+1).put("role","USER").put("content","Question "+i);
+            sessions.put("source-"+i,new JSONObject().put("connection","old").put("title","Bulk "+i)
+                .put("messages",new JSONArray().put(msg)));
+        }
+        String payload=new JSONObject().put("schema",1).put("conversations",sessions).toString();
+        DataManagementActivity page=importActivity(owner);
+        deliverImport(page,payload);
+        assertEquals(before,owner.vault.records);assertEquals(0,owner.refreshes);
+        owner.busy=false;owner.failRefresh=true;
+        deliverImport(page,payload);
+        assertEquals(1,owner.refreshes);
+        assertEquals(62,new JSONObject(owner.vault.d("api-sessions-"+owner.dataScope)).getJSONObject("entries").length());
+        android.view.View root=page.getWindow().getDecorView();
+        assertEquals(22,LocalToolsTest.views(root,TextView.class).stream().filter(v->v.getText().toString().startsWith("Bulk ")).count());
+        text(root,"加载更多会话（剩余 40 条）").performClick();
+        assertNotNull(choose(page,"Bulk 25",true));
+        assertTrue(deliver(page).contains("Question 25"));
+    }
+
+    @Test public void mixedWriteFailureRestoresOfficialArchive() throws Exception {
+        Owner owner=owner();Map<String,String> before=new LinkedHashMap<>(owner.vault.records);
+        JSONObject row=new JSONObject().put("connection","old").put("messages",new JSONArray().put(
+            new JSONObject().put("message_id",1).put("role","USER").put("content","new")));
+        JSONObject official=new JSONObject().put("account|new|1",new JSONObject().put("text","new"));
+        owner.vault.rejectApiIndex=true;
+        deliverImport(importActivity(owner),new JSONObject().put("schema",1)
+            .put("conversations",new JSONObject().put("row",row)).put("official_records",official).toString());
+        assertTrue(owner.vault.pageWrites>0);
+        assertEquals(before,owner.vault.records);
+    }
+
     @Test public void importsAllShellApiAndOfficialConversationsTogether() throws Exception {
         Owner owner=owner();
         JSONObject one=new JSONObject().put("title","Imported A").put("connection","old-connection").put("messages",new JSONArray().put(new JSONObject().put("message_id",21).put("parent_id",JSONObject.NULL).put("role","USER").put("status","FINISHED").put("content","first")));
@@ -243,7 +331,7 @@ public class DataExportTest {
         JSONObject official=new JSONObject().put("account|new-chat|message-1",new JSONObject().put("current",new JSONObject().put("text","Official imported")));
         JSONObject file=new JSONObject().put("schema",1).put("conversations",new JSONObject().put("source-a",one).put("source-b",two)).put("official_records",official);
         deliverImport(importActivity(owner),file.toString());
-        JSONObject stored=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope)).getJSONObject("sessions");
+        JSONObject stored=new JSONObject(SessionPages.exportText(owner.vault,"api-sessions-"+owner.dataScope)).getJSONObject("sessions");
         assertEquals(4,stored.length());assertTrue(stored.has("api-a"));assertTrue(stored.has("api-b"));
         int imported=0;for(java.util.Iterator<String> it=stored.keys();it.hasNext();){JSONObject row=stored.getJSONObject(it.next());if(row.optString("title").startsWith("Imported ")){imported++;assertEquals("fixture-connection",row.getString("connection"));}}
         assertEquals(2,imported);
@@ -266,7 +354,7 @@ public class DataExportTest {
         JSONObject assistant=new JSONObject().put("id",2).put("parent_id",1).put("role","ASSISTANT").put("status","FINISHED").put("fragments",new JSONArray().put(new JSONObject().put("type","RESPONSE").put("content","DeepSeek answer")));
         JSONObject deepSeek=new JSONObject().put("id","deepseek-source").put("title","DeepSeek export").put("current_message_id",2).put("messages",new JSONArray().put(user).put(assistant));
         deliverImport(importActivity(owner),new JSONObject().put("chat_sessions",new JSONArray().put(deepSeek)).toString());
-        JSONObject stored=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope)).getJSONObject("sessions");
+        JSONObject stored=new JSONObject(SessionPages.exportText(owner.vault,"api-sessions-"+owner.dataScope)).getJSONObject("sessions");
         assertEquals(3,stored.length());JSONObject imported=null;for(java.util.Iterator<String> it=stored.keys();it.hasNext();){JSONObject row=stored.getJSONObject(it.next());if("DeepSeek export".equals(row.optString("title")))imported=row;}
         assertNotNull(imported);assertEquals("fixture-connection",imported.getString("connection"));assertEquals(2,imported.getJSONArray("messages").length());
     }
@@ -341,7 +429,7 @@ public class DataExportTest {
     }
 
     @Test public void recreationKeepsPendingSnapshotWithoutPuttingChatPayloadInBundle() throws Exception {
-        Owner owner=owner(); String large="large export fixture ".repeat(10000); JSONObject source=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope));
+        Owner owner=owner(); String large="large export fixture ".repeat(10000); JSONObject source=new JSONObject(SessionPages.exportText(owner.vault,"api-sessions-"+owner.dataScope));
         source.getJSONObject("sessions").getJSONObject("api-a").getJSONArray("messages").getJSONObject(1).put("content",large); owner.vault.records.put("api-sessions-"+owner.dataScope,source.toString());
         ActivityController<DataManagementActivity> controller=activity(); DataManagementActivity before=controller.get(); choose(before,"Alpha",true);
         Bundle state=new Bundle(); controller.saveInstanceState(state); for(String key:state.keySet()) { Object value=state.get(key); if(value instanceof String) assertFalse("chat payload must stay out of saved instance state",((String)value).contains("Assistant answer")); }
@@ -363,7 +451,7 @@ public class DataExportTest {
     }
 
     @Test public void actualApiFragmentMessagesKeepTextAndReasoningInTxt() throws Exception {
-        Owner owner=owner(); JSONObject archive=new JSONObject(owner.vault.records.get("api-sessions-"+owner.dataScope));
+        Owner owner=owner(); JSONObject archive=new JSONObject(SessionPages.exportText(owner.vault,"api-sessions-"+owner.dataScope));
         JSONArray messages=new JSONArray().put(new JSONObject().put("role","USER").put("fragments",new JSONArray().put(new JSONObject().put("type","REQUEST").put("content","Real stored question"))))
                 .put(new JSONObject().put("role","ASSISTANT").put("fragments",new JSONArray().put(new JSONObject().put("type","THINK").put("content","Saved reasoning")).put(new JSONObject().put("type","RESPONSE").put("content","Real stored answer"))));
         archive.getJSONObject("sessions").getJSONObject("api-a").put("messages",messages); owner.vault.records.put("api-sessions-"+owner.dataScope,archive.toString());

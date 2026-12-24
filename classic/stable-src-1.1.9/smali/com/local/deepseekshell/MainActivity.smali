@@ -2774,7 +2774,11 @@
 
     .line 307
     .line 308
-    move-object v6, v7
+    # G2 runs on the storage worker. Serialize before enqueueing the UI callback.
+    invoke-static {v7, v4}, Lcom/local/deepseekshell/SessionPages;->encodeResult(Lorg/json/JSONObject;Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v4
+    const/4 v5, 0x0
+    const/4 v6, 0x0
 
     .line 309
     invoke-virtual/range {v0 .. v6}, Lcom/local/deepseekshell/MainActivity;->s4(Lcom/local/deepseekshell/v0;JLjava/lang/String;Ljava/lang/String;Lorg/json/JSONObject;)V
@@ -12690,6 +12694,14 @@
     .line 14
     :cond_0
     :try_start_0
+    # Only an internally pre-encoded G2 reply has neither a JSON object nor a type.
+    # Keep the epoch and lifecycle checks above for both delivery paths.
+    if-nez p3, :encode_reply
+    if-nez p5, :cond_1
+    invoke-interface {p6, p4}, Lcom/local/deepseekshell/v0;->postMessage(Ljava/lang/String;)V
+    goto :goto_0
+
+    :encode_reply
     const-string p0, "id"
 
     .line 15
@@ -27022,183 +27034,11 @@
 .end method
 
 .method public y1(Ljava/lang/String;)Ljava/lang/String;
-    .locals 3
+    .locals 1
 
-    .line 1
-    invoke-virtual {p0}, Landroid/content/Context;->getAssets()Landroid/content/res/AssetManager;
-
-    .line 2
-    .line 3
-    .line 4
-    move-result-object p0
-
-    .line 5
-    invoke-virtual {p0, p1}, Landroid/content/res/AssetManager;->open(Ljava/lang/String;)Ljava/io/InputStream;
-
-    .line 6
-    .line 7
-    .line 8
-    move-result-object p0
-
-    .line 9
-    :try_start_0
-    new-instance p1, Ljava/io/ByteArrayOutputStream;
-
-    .line 10
-    .line 11
-    invoke-direct {p1}, Ljava/io/ByteArrayOutputStream;-><init>()V
-    :try_end_0
-    .catchall {:try_start_0 .. :try_end_0} :catchall_1
-
-    .line 12
-    .line 13
-    .line 14
-    const/16 v0, 0x2000
-
-    .line 15
-    .line 16
-    :try_start_1
-    new-array v0, v0, [B
-
-    .line 17
-    .line 18
-    :goto_0
-    invoke-virtual {p0, v0}, Ljava/io/InputStream;->read([B)I
-
-    .line 19
-    .line 20
-    .line 21
-    move-result v1
-
-    .line 22
-    const/4 v2, -0x1
-
-    .line 23
-    if-eq v1, v2, :cond_0
-
-    .line 24
-    .line 25
-    const/4 v2, 0x0
-
-    .line 26
-    invoke-virtual {p1, v0, v2, v1}, Ljava/io/ByteArrayOutputStream;->write([BII)V
-
-    .line 27
-    .line 28
-    .line 29
-    goto :goto_0
-
-    .line 30
-    :catchall_0
-    move-exception v0
-
-    .line 31
-    goto :goto_1
-
-    .line 32
-    :cond_0
-    new-instance v0, Ljava/lang/String;
-
-    .line 33
-    .line 34
-    invoke-virtual {p1}, Ljava/io/ByteArrayOutputStream;->toByteArray()[B
-
-    .line 35
-    .line 36
-    .line 37
-    move-result-object v1
-
-    .line 38
-    sget-object v2, Ljava/nio/charset/StandardCharsets;->UTF_8:Ljava/nio/charset/Charset;
-
-    .line 39
-    .line 40
-    invoke-direct {v0, v1, v2}, Ljava/lang/String;-><init>([BLjava/nio/charset/Charset;)V
-    :try_end_1
-    .catchall {:try_start_1 .. :try_end_1} :catchall_0
-
-    .line 41
-    .line 42
-    .line 43
-    :try_start_2
-    invoke-virtual {p1}, Ljava/io/ByteArrayOutputStream;->close()V
-    :try_end_2
-    .catchall {:try_start_2 .. :try_end_2} :catchall_1
-
-    .line 44
-    .line 45
-    .line 46
-    invoke-virtual {p0}, Ljava/io/InputStream;->close()V
-
-    .line 47
-    .line 48
-    .line 49
+    invoke-static {p0, p1}, Lcom/local/deepseekshell/BeautyAssets;->bundledScript(Landroid/content/Context;Ljava/lang/String;)Ljava/lang/String;
+    move-result-object v0
     return-object v0
-
-    .line 50
-    :catchall_1
-    move-exception p1
-
-    .line 51
-    goto :goto_3
-
-    .line 52
-    :goto_1
-    :try_start_3
-    invoke-virtual {p1}, Ljava/io/ByteArrayOutputStream;->close()V
-    :try_end_3
-    .catchall {:try_start_3 .. :try_end_3} :catchall_2
-
-    .line 53
-    .line 54
-    .line 55
-    goto :goto_2
-
-    .line 56
-    :catchall_2
-    move-exception p1
-
-    .line 57
-    :try_start_4
-    invoke-virtual {v0, p1}, Ljava/lang/Throwable;->addSuppressed(Ljava/lang/Throwable;)V
-
-    .line 58
-    .line 59
-    .line 60
-    :goto_2
-    throw v0
-    :try_end_4
-    .catchall {:try_start_4 .. :try_end_4} :catchall_1
-
-    .line 61
-    :goto_3
-    if-eqz p0, :cond_1
-
-    .line 62
-    .line 63
-    :try_start_5
-    invoke-virtual {p0}, Ljava/io/InputStream;->close()V
-    :try_end_5
-    .catchall {:try_start_5 .. :try_end_5} :catchall_3
-
-    .line 64
-    .line 65
-    .line 66
-    goto :goto_4
-
-    .line 67
-    :catchall_3
-    move-exception p0
-
-    .line 68
-    invoke-virtual {p1, p0}, Ljava/lang/Throwable;->addSuppressed(Ljava/lang/Throwable;)V
-
-    .line 69
-    .line 70
-    .line 71
-    :cond_1
-    :goto_4
-    throw p1
 .end method
 
 .method public y4()V

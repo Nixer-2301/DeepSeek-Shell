@@ -19,7 +19,23 @@ public final class BeautyAssets {
         if(view instanceof android.view.ViewGroup){android.view.ViewGroup group=(android.view.ViewGroup)view;for(int i=0;i<group.getChildCount();i++){android.view.View found=find(group.getChildAt(i));if(found!=null)return found;}}
         return null;
     }
+    // Only immutable APK text, never a WebView, a context or an account setting.
+    private static final android.util.LruCache<String,String> scripts=new android.util.LruCache<String,String>(600000){
+        @Override protected int sizeOf(String name,String text){return Math.max(1,text.length());}
+    };
+    private static volatile String presentation;
+
+    public static String bundledScript(Context context,String name) throws Exception {
+        String value=scripts.get(name);
+        if(value==null){
+            value=read(context,name,2_000_000);
+            scripts.put(name,value);
+        }
+        return value;
+    }
     public static String script(Context context) {
+        String cached=presentation;
+        if(cached!=null)return cached;
         try {
             String bootstrap = read(context, "beauty-bootstrap.js", 600000);
             String css = read(context, "beauty.css", 160000);
@@ -46,7 +62,9 @@ public final class BeautyAssets {
             css=css.replace("/*SHELL_CLAUDE_THINKING_GIFS*/",thinkingGifs.toString());
             String entry = read(context, "beauty-shell.js", 16000);
             entry += "\n;"+read(context,"beauty-information.js",24000);
-            return assemble(bootstrap, css, entry);
+            String result=assemble(bootstrap,css,entry);
+            if(result.length()<=1_000_000)presentation=result;
+            return result;
         } catch (Exception ignored) {
             // A decorative resource must never prevent normal chat from loading.
             return "";
@@ -60,6 +78,7 @@ public final class BeautyAssets {
     private static String fontRule(Context context,String[] font) throws Exception {
         // Large optional fonts fall back to system fonts within the injection budget.
         try(InputStream input=context.getAssets().open("fonts/"+font[0]);ByteArrayOutputStream output=new ByteArrayOutputStream()){
+            if(input.available()>524288)throw new IllegalArgumentException("Beauty font too large");
             byte[] buffer=new byte[8192];int count;
             while((count=input.read(buffer))!=-1){if(output.size()+count>524288)throw new IllegalArgumentException("Beauty font too large");output.write(buffer,0,count);}
             return "@font-face{font-family:'"+font[1]+"';src:url(data:font/"+(font[3].equals("woff2")?"woff2":"otf")+";base64,"+Base64.encodeToString(output.toByteArray(),Base64.NO_WRAP)+") format('"+font[3]+"');font-style:normal;font-weight:"+font[2]+";font-display:swap;}";

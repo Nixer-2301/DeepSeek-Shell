@@ -129,6 +129,38 @@ public class SessionPagesTest {
         assertEquals(old,LegacyBackupMigration.readText(v,KEY));
         assertEquals(header.toString(),load(v).toString());
     }
+    @Test public void rejectedAppendPreservesIndexAndDoesNotLeakPages() throws Exception {
+        for(boolean paged:new boolean[]{false,true}){
+            Vault v=fixture();if(paged)load(v);
+            Map<String,String> before=new HashMap<>(v.files);
+            JSONObject extra=new JSONObject().put("added",new JSONObject().put("id","added")
+                .put("messages",new JSONArray().put(new JSONObject().put("body","added"))));
+            v.rejectIndex=true;
+            try{SessionPages.append(v,KEY,extra,1);fail();}catch(IOException expected){}
+            assertEquals(before,v.files);v.rejectIndex=false;
+            SessionPages.append(v,KEY,extra,1);
+            assertEquals(260,load(v).getJSONObject("data").getLong("counter"));
+            assertEquals(2,new JSONObject(SessionPages.exportText(v,KEY)).getJSONObject("sessions").length());
+            try{SessionPages.append(v,KEY,extra,2);fail();}catch(IOException expected){}
+        }
+    }
+    @Test public void oversizedSingleReplySkipsWarmupButStillOpens() throws Exception {
+        Vault v=new Vault();
+        JSONObject extra=new JSONObject().put("a",new JSONObject().put("id","a")
+            .put("messages",new JSONArray().put(new JSONObject().put("body","x".repeat(65536)))));
+        SessionPages.append(v,KEY,extra,1);
+        JSONObject entry=load(v).getJSONObject("historyIndex").getJSONObject("entries").getJSONObject("a");
+        JSONObject read=new JSONObject().put("session","a").put("stamp",entry.getString("stamp")).put("start",0).put("preview",true);
+        JSONObject req=new JSONObject().put("history",read),reply=new JSONObject();
+        assertTrue(SessionPages.load(null,v,KEY,req,reply));
+        assertEquals(0,reply.getJSONArray("pages").length());
+        read.remove("preview");
+        assertTrue(SessionPages.load(null,v,KEY,req,reply));
+        JSONObject wire=new JSONObject(SessionPages.encodeResult(reply,"check"));
+        assertEquals("check",wire.getString("id"));assertEquals("result",wire.getString("type"));
+        assertEquals(65536,new JSONArray(wire.getJSONArray("pages").getString(0)).getJSONObject(0).getString("body").length());
+    }
+
     @Test public void unknownArchiveAndOfficialScopeStaySeparate() throws Exception {
         Vault v=fixture();v.f(KEY,"{\"schema\":99}");
         try{load(v);fail();}catch(Exception expected){}

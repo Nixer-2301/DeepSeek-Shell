@@ -53,6 +53,23 @@ function saveFixture(){
  const reply=(request,value={})=>native.onmessage({data:JSON.stringify({id:request.id,type:'result',...value})});
  return {host:window.ShellHost,native,requests,timers,tick,reply};
 }
+async function bundledStartup(){
+ const {host,requests,reply}=saveFixture();
+ const first=host.load();
+ reply(requests[0],{data:{schema:1},bubbleColors:{dark:{}},backgroundEnabled:true,
+   chatFeatures:{memoryEnabled:true,quotaTakeover:false,healthToolsPaused:true}});
+ await new Promise(r=>setImmediate(r));
+ assert.equal(requests.length,1);
+ const config=await first;
+ assert.equal(config.memoryEnabled,true);assert.equal(config.healthToolsPaused,true);assert.equal(config.quotaTakeover,false);
+ const appearance=await host.loadAppearance();
+ assert.equal(appearance.backgroundEnabled,true);assert.equal('data' in appearance,false);
+ assert.equal(requests.length,1);
+ const live=host.featureState();
+ assert.equal(requests.at(-1).action,'chat-features');
+ reply(requests.at(-1),{result:'{"memoryEnabled":false}'});
+ assert.equal((await live).memoryEnabled,false);
+}
 async function lostHistoryReply(){
  const {paged}=require('./long-history.test.js');
  const {a,writes,history}=paged(130,5,0),save=a.host.saveHistory;
@@ -191,7 +208,7 @@ async function geckoDisconnect(){
 }
 
 async function main(){
- await fixture(false);await fixture(true);
+ await fixture(false);await fixture(true);await bundledStartup();
  await lostHistoryReply();await unconfirmedHistoryWrite();await officialSaveNotice();
  await bridgeTimeout();await saveRecovery();await geckoDisconnect();
  console.log('bridge load: login routing, API/official save verification, timeouts and Gecko disconnect passed');

@@ -119,18 +119,30 @@
   window.ShellHost.saveHistory=historyPatch=>send('save',{historyPatch});
   const local=(action,data={})=>send(action,data).then(reply=>reply.result);
   window.ShellHost.memoryEnabled=false;
+  function applyFeatures(state){
+    window.ShellHost.memoryEnabled=state?.memoryEnabled===true;
+    return {memoryEnabled:window.ShellHost.memoryEnabled,healthToolsPaused:state?.healthToolsPaused===true,healthPromptsPaused:state?.healthPromptsPaused===true,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
+  }
   window.ShellHost.featureState=async()=>{
     let state;
     try{state=JSON.parse(await local('chat-features'));}catch{state={};}
-    window.ShellHost.memoryEnabled=state?.memoryEnabled===true;
-    return {memoryEnabled:window.ShellHost.memoryEnabled,healthToolsPaused:state?.healthToolsPaused===true,healthPromptsPaused:state?.healthPromptsPaused===true,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
+    return applyFeatures(state);
   };
   const loadWithFeatures=window.ShellHost.load;
-  let loading;
+  let loading,appearance;
   window.ShellHost.load=()=>{
-    if(!loading)loading=loadWithFeatures().then(async config=>({...config,...await window.ShellHost.featureState()}))
-      .finally(()=>{loading=null;});
+    if(!loading)loading=loadWithFeatures().then(async config=>{
+      const features=config.chatFeatures?applyFeatures(config.chatFeatures):await window.ShellHost.featureState();
+      // appearance.js can execute after the main adapter has already loaded.
+      // Share the two style fields, not a stale archive or a resolved load promise.
+      appearance={backgroundEnabled:config.backgroundEnabled,bubbleColors:config.bubbleColors};
+      return {...config,...features};
+    }).finally(()=>{loading=null;});
     return loading;
+  };
+  window.ShellHost.loadAppearance=async()=>{
+    if(!appearance)await window.ShellHost.load();
+    return appearance;
   };
   window.ShellHost.continuationCheck=(conversation,automatic=false)=>local('continuation-check',{conversation,automatic});
   window.ShellHost.continuationEnd=(conversation,approval)=>local('continuation-end',{conversation,approval});
