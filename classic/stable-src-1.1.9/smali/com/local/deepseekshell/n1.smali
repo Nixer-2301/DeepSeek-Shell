@@ -3,6 +3,8 @@
 .source "r8-map-id-db0c6a3388c2b9350ff2d54becdafde4d0ec3275fefae63584f70296a77d6840"
 
 
+.implements Lcom/local/deepseekshell/ModeSave$Store;
+
 # static fields
 .field private static final c:Ljava/lang/String; = "deepseek-shell-v1"
 
@@ -400,7 +402,7 @@
 
 # virtual methods
 .method public declared-synchronized a(Ljava/lang/String;)V
-    .locals 1
+    .locals 2
 
     .line 1
     monitor-enter p0
@@ -417,6 +419,9 @@
 
     .line 5
     :try_start_1
+    const/4 v1, 0x0
+    invoke-static {p1, v1}, Lcom/local/deepseekshell/ModeSave;->claim(Ljava/lang/String;Ljava/lang/Object;)Z
+
     invoke-direct {p0, p1}, Lcom/local/deepseekshell/n1;->b(Ljava/lang/String;)Landroid/util/AtomicFile;
 
     .line 6
@@ -987,7 +992,14 @@
     throw p1
 .end method
 
-.method public declared-synchronized g(Ljava/lang/String;[B)V
+.method public g(Ljava/lang/String;[B)V
+    .locals 1
+    const/4 v0, 0x0
+    invoke-virtual {p0, p1, p2, v0}, Lcom/local/deepseekshell/n1;->writeIfCurrent(Ljava/lang/String;[BLjava/lang/Object;)V
+    return-void
+.end method
+
+.method public declared-synchronized writeIfCurrent(Ljava/lang/String;[BLjava/lang/Object;)V
     .locals 4
 
     .line 1
@@ -1005,6 +1017,12 @@
 
     .line 5
     :try_start_1
+    invoke-static {p1, p3}, Lcom/local/deepseekshell/ModeSave;->claim(Ljava/lang/String;Ljava/lang/Object;)Z
+    move-result v1
+    if-nez v1, :write_current
+    goto/16 :release_write
+
+    :write_current
     array-length v1, p2
 
     .line 6
@@ -1118,6 +1136,7 @@
     .line 56
     .line 57
     .line 58
+    :release_write
     :try_start_4
     monitor-exit v0
     :try_end_4

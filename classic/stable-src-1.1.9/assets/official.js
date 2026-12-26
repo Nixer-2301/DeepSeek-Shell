@@ -327,8 +327,9 @@
     const key=scope+'|'+id;
     if(preloadedMemory.has(key))return;
     preloadedMemory.add(key);
-    Promise.resolve(registerMemory(key,title)).then(()=>scope+'|'+id===key?window.__shellMemorySnapshot(key):null)
-      .catch(()=>preloadedMemory.delete(key));
+    // Register the active workspace, not an unused copy of its memory file.
+    // The send path always requests the current snapshot, including edits.
+    Promise.resolve(registerMemory(key,title)).catch(()=>preloadedMemory.delete(key));
   }
   async function attachWithdrawn(data,binding,transport){
     if(binding.healthPromptsPaused||!scope||data.parent_message_id===null||!config?.retention)return;

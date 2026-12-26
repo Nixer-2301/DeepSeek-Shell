@@ -2231,30 +2231,9 @@
 
     .line 604
     .line 605
-    const-string v5, "<script src=\"/protocol.js\"></script>"
-
-    .line 606
-    .line 607
-    invoke-virtual {v4, v5, v7}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
-
-    .line 608
-    .line 609
-    .line 610
+    invoke-static {v4}, Lcom/local/deepseekshell/BeautyAssets;->geckoApiHtml(Ljava/lang/String;)Ljava/lang/String;
     move-result-object v4
 
-    .line 611
-    const-string v5, "<script src=\"/adapter.js\"></script>"
-
-    .line 612
-    .line 613
-    invoke-virtual {v4, v5, v7}, Ljava/lang/String;->replace(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Ljava/lang/String;
-
-    .line 614
-    .line 615
-    .line 616
-    move-result-object v4
-
-    .line 617
     goto :goto_a
 
     .line 618

@@ -424,6 +424,14 @@
     });
   }
   async function prepareContext(sessionId,messages,force,signal){
+    // A short unsummarized turn can never be compacted. Its one live memory
+    // snapshot is read after this step, just before constructing the request.
+    const minimumTail=4;
+    if(!force&&!store.data.contextCompactions[sessionId]){
+      let first=0;
+      while(messages[first]?.role==='system')first++;
+      if(messages.length-first<=minimumTail)return messages;
+    }
     const conversation=config.connection+'|'+sessionId;
     const workspace=await window.ShellConversationMemory?.snapshot(conversation);
     const automatic=workspace?.profile?.auto===true;
@@ -434,7 +442,7 @@
     }
     let state=applyContextSummary(sessionId,messages);
     if(!force&&(!threshold||!exceedsJsonBudget(state.messages,Math.floor(threshold)*2)))return state.messages;
-    const minimumTail=4,covered=state.record?.covered||0;let cut=Math.max(covered+1,state.conversation.length-minimumTail);
+    const covered=state.record?.covered||0;let cut=Math.max(covered+1,state.conversation.length-minimumTail);
     if(automatic){let tail=0;cut=state.conversation.length;while(cut>covered&&(tail<8000||state.conversation.length-cut<minimumTail)){cut--;tail+=Math.ceil((JSON.stringify(state.conversation[cut]).length+2)/2);}}
     // Tool call + all tool results are one atomic context group (otherwise 422).
     while(cut>covered&&(state.conversation[cut]?.role==='tool'||state.conversation[cut-1]?.tool_calls?.length))cut--;
@@ -565,8 +573,8 @@
   async function renderHistory(s,metadata,json,signal){
     if(config.memoryEnabled===true&&window.ShellConversationMemory){
       const key=config.connection+'|'+s.id;
-      window.ShellConversationMemory.register(key,s.title||'API 对话','api')
-        .then(()=>window.__shellMemorySnapshot?.(key)).catch(()=>{});
+      // The workspace is activated here, but its contents are only needed at send time.
+      window.ShellConversationMemory.register(key,s.title||'API 对话','api').catch(()=>{});
     }
     const record=store.data.preinjections[s.id],visibleMessages=P.projectInitialization(s.messages,record);
     const fileMap=await historyFiles(visibleMessages,signal);
@@ -750,7 +758,7 @@
       let selectedFiles=data.ref_file_ids?.length?await filesReady(data.ref_file_ids,signal):[];
       flow('api_attachments_ready',{attachmentCount:selectedFiles.length});
       const reasoningEffort=data.thinking_enabled?'medium':'none';
-      await searchReady;
+      if(data.search_enabled===true)await searchReady;
       const webSearch=searchSupported&&data.search_enabled===true;
       const agentWeb=webSearch&&operation!=='continue';
       flow('api_search_policy_ready',{ready:agentWeb});

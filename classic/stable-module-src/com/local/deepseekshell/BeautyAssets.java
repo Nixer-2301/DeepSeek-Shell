@@ -66,12 +66,32 @@ public final class BeautyAssets {
         if(enhanced)code.append(bundledScript(context,"protocol.js")).append('\n')
             .append(bundledScript(context,"skill-runtime.js")).append('\n')
             .append(bundledScript(context,api?"adapter.js":"official.js")).append('\n');
-        for(String name:new String[]{"protocol-guard.js","oneshot-prompt.js","readaloud.js","appearance.js"})
+        for(String name:new String[]{"protocol-guard.js","oneshot-prompt.js","readaloud.js"})
             code.append(bundledScript(context,name)).append('\n');
+        code.append(afterRoot(bundledScript(context,"appearance.js")));
         String decoration=script(context);
         String result=code.append(decoration).toString();
         if(!decoration.isEmpty())documents.put(key,result);
         return result;
+    }
+
+    // document_start can run before <html>. Keep request routing synchronous,
+    // but let DOM-only code capture a real root instead of a permanent null.
+    private static String afterRoot(String code) {
+        return "\n;((install)=>{if(document.documentElement){install();return;}" +
+                "const observer=new MutationObserver(()=>{if(!document.documentElement)return;" +
+                "observer.disconnect();install();});observer.observe(document,{childList:true});" +
+                "})(()=>{\n" + code + "\n});\n";
+    }
+
+    // Only the loopback renderer goes through this path. Gecko has installed
+    // these exact local scripts before navigation; WebView keeps its HTML tags.
+    public static String geckoApiHtml(String html) {
+        for (String name : new String[]{"protocol.js","bridge.js","skill-runtime.js",
+                "oneshot-prompt.js","adapter.js","protocol-guard.js","appearance.js"}) {
+            html = html.replace("<script src=\"/" + name + "\"></script>", "");
+        }
+        return html;
     }
 
     public static String bundledScript(Context context,String name) throws IOException {
@@ -103,7 +123,7 @@ public final class BeautyAssets {
             css=css.replace("/*SHELL_CLAUDE_THINKING_GIFS*/",thinkingGifs.toString());
             String entry = read(context, "beauty-shell.js", 16000);
             entry += "\n;"+read(context,"beauty-information.js",24000);
-            String result=assemble(bootstrap,css,entry);
+            String result=afterRoot(assemble(bootstrap,css,entry));
             if(result.length()<=1_000_000)presentation=result;
             return result;
         } catch (Exception ignored) {

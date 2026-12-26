@@ -38,7 +38,7 @@ public final class ModeTiming {
         if (t == null || t.rebuild < 0) return;
         t.target = new WeakReference<>(view);
         t.loading = SystemClock.uptimeMillis();
-        Log.d(TAG, "saveMs=" + (t.rebuild-t.start) + " teardownMs=" + (t.released-t.rebuild)
+        Log.d(TAG, "saveEnqueueMs=" + (t.rebuild-t.start) + " teardownMs=" + (t.released-t.rebuild)
                 + " setupMs=" + (t.loading-t.released));
     }
 

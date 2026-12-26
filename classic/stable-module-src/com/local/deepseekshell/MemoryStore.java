@@ -26,8 +26,9 @@ final class MemoryStore {
     static final String WORKSPACES="workspaces_v1";
     static synchronized JSONObject workspaces(Context c) throws Exception {return new JSONObject(prefs(c).getString(WORKSPACES,"{}"));}
     static synchronized void workspaceWrite(Context c,JSONObject all) throws Exception {
-        if(all.toString().getBytes(StandardCharsets.UTF_8).length>2*1024*1024)throw new IllegalArgumentException("对话摘要空间已满，请先精简旧摘要");
-        if(!prefs(c).edit().putString(WORKSPACES,all.toString()).commit())throw new IllegalStateException("对话记忆设置未保存");
+        String text=all.toString();
+        if(text.getBytes(StandardCharsets.UTF_8).length>2*1024*1024)throw new IllegalArgumentException("对话摘要空间已满，请先精简旧摘要");
+        if(!prefs(c).edit().putString(WORKSPACES,text).commit())throw new IllegalStateException("对话记忆设置未保存");
     }
 
     static synchronized JSONArray list(Context context) {
@@ -180,7 +181,13 @@ final class MemoryStore {
 
     /** Local retrieval: no network or extra model request; filter scope before ranking. */
     static synchronized JSONArray candidates(Context context,String conversation) throws Exception {
-        if(conversation==null)conversation="";JSONObject profile=workspaces(context).optJSONObject(conversation);boolean global=profile==null||profile.optBoolean("include_global",false);
+        if(conversation==null)conversation="";
+        return candidates(context,conversation,workspaces(context).optJSONObject(conversation));
+    }
+    // snapshot() already read this profile under the same lock. Do not parse
+    // the entire workspace directory a second time for the scope filter.
+    static synchronized JSONArray candidates(Context context,String conversation,JSONObject profile) throws Exception {
+        boolean global=profile==null||profile.optBoolean("include_global",false);
         JSONArray out=new JSONArray(),items=checked(context);for(int i=0;i<items.length();i++){JSONObject item=items.optJSONObject(i);if(item!=null&&visible(item,conversation)&&(global||"conversation".equals(item.optString("scope","global"))))out.put(new JSONObject(item.toString()));}return out;
     }
     static long revision(Context context){return prefs(context).getLong(REVISION,0);}

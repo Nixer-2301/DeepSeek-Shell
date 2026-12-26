@@ -74,9 +74,20 @@ public class ModeAssetsTest {
         String gecko=BeautyAssets.scriptGecko(context,true,1);
         assertSame(gecko,BeautyAssets.scriptGecko(context,true,1));
         assertTrue(gecko.contains(bridge) && gecko.contains(adapter) && !gecko.contains(website));
-        assertFalse(BeautyAssets.scriptGecko(context,true,0).contains(adapter));
+        // Test the normal round trip before switching to the partial-consent bundle.
         assertTrue(BeautyAssets.scriptGecko(context,false,1).endsWith(official));
         assertTrue(gecko.length()<1048576);
+        String html=Files.readString(assets.resolve("api.html"));
+        String local=BeautyAssets.geckoApiHtml(html);
+        assertFalse(local.contains("<script src=\"/"));
+        assertTrue(local.contains("<script defer src=\"https://fe-static.deepseek.com/"));
+        assertTrue(local.contains("data-shell-opening inert"));
+        for(String name:new String[]{"protocol.js","bridge.js","skill-runtime.js","oneshot-prompt.js",
+                "adapter.js","protocol-guard.js","appearance.js"}) {
+            assertTrue(name,gecko.contains(Files.readString(assets.resolve(name))));
+        }
+        assertTrue("switching back should hit the Gecko API cache",gecko==BeautyAssets.scriptGecko(context,true,1));
+        assertFalse(BeautyAssets.scriptGecko(context,true,0).contains(adapter));
         int before=bridge.length()+official.length()+script.length()+2*fonts.length();
         int api=bridge.length()+script.length(), web=bridge.length()+official.length();
         System.out.println("document-start chars: dual+fonts~"+before+", api="+api+", official="+web);

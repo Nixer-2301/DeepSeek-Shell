@@ -74,8 +74,16 @@ $toggle = [regex]::Match($main, '(?s)\.method public E4\(\)V.*?\.end method')
 Assert-True $toggle.Success "Mode toggle method was not found"
 $toggleText = $toggle.Value
 Assert-True ($toggleText.Contains('const-string v2, "official"') -and $toggleText.Contains('const-string v2, "api"')) "Mode toggle does not switch both modes"
-Assert-True ($toggleText.Contains('->v4(Lorg/json/JSONObject;)V')) "Mode toggle does not persist the new mode"
-Assert-True ($toggleText.Contains('->k4(Z)V')) "Mode toggle does not rebuild after switching"
+$enqueue = $toggleText.IndexOf('ModeSave;->enqueue(')
+Assert-True ($enqueue -ge 0 -and $toggleText.IndexOf('->k4(Z)V') -gt $enqueue -and $toggleText.Contains('->disk:') -and $toggleText.Contains('->dataScope:')) "Mode toggle must enqueue the scoped save before rebuilding"
+Assert-True (-not $toggleText.Contains('->v4(')) "Quick mode toggle must not wait for the archive lock"
+$vaultSource = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\n1.smali")
+Assert-True ($vaultSource.Contains('.implements Lcom/local/deepseekshell/ModeSave$Store;') -and $vaultSource.Contains('->writeIfCurrent(Ljava/lang/String;[BLjava/lang/Object;)V')) "Vault must route ordinary settings writes through mode save arbitration"
+foreach ($mutation in @('writeIfCurrent','a')) {
+    $body = [regex]::Match($vaultSource, "(?s)\.method public declared-synchronized $mutation\(.*?\.end method").Value
+    $claim = $body.IndexOf('ModeSave;->claim(')
+    Assert-True ($body.Contains('monitor-enter v0') -and $claim -gt $body.IndexOf('monitor-enter v0') -and $claim -lt $body.IndexOf('monitor-exit v0')) "Vault $mutation must invalidate stale mode writes under the file lock"
+}
 
 $threshold = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\OfflineContextThresholdWatcher.smali")
 Assert-True (-not $threshold.Contains('->v4(Lorg/json/JSONObject;)V')) "Context threshold bypasses the confirmation action"

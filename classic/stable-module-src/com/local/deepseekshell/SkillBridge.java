@@ -7,8 +7,15 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 public final class SkillBridge {
+    // Registration, compaction and snapshots must stay ordered, but must not
+    // run on the WebView message thread or wait behind network recall.
+    private static final ThreadPoolExecutor workspaces = new ThreadPoolExecutor(
+            0, 1, 30, TimeUnit.SECONDS, new ArrayBlockingQueue<>(8));
     private final Activity activity;
     private String prompt;
 
@@ -71,7 +78,19 @@ public final class SkillBridge {
                 case "memory-snapshot": result = memory.snapshot(); break;
                 case "memory-add": result = memory.add(request.optString("value")); break;
                 case "memory-tool-add": result = memory.addScoped(request.optString("json")); break;
-                case "memory-workspace": result = memory.workspace(request.optString("json")); break;
+                case "memory-workspace": {
+                    String json = request.optString("json");
+                    if (json.length() > 250000) throw new IllegalArgumentException("对话记忆请求过大");
+                    long page = (long) LegacyBackupMigration.field(activity, "epoch");
+                    long account = (long) LegacyBackupMigration.field(activity, "accountEpoch");
+                    String id = request.optString("id");
+                    try {
+                        workspaces.execute(() -> workspaceReply(activity, callback, id, json, page, account));
+                    } catch (java.util.concurrent.RejectedExecutionException busy) {
+                        throw new IllegalStateException("对话记忆正忙，请稍后重试");
+                    }
+                    return true;
+                }
                 case "memory-search": result = memory.search(request.optString("json")); break;
                 case "memory-read": result = memory.read(request.optString("json")); break;
                 case "persona-state": result = PersonaStore.state(activity).toString(); break;
@@ -91,6 +110,38 @@ public final class SkillBridge {
         }
         postReply(callback, reply.toString());
         return true;
+    }
+
+    private static boolean current(Activity owner, long page, long account) {
+        try {
+            return (long) LegacyBackupMigration.field(owner, "epoch") == page &&
+                    (long) LegacyBackupMigration.field(owner, "accountEpoch") == account &&
+                    (boolean) LegacyBackupMigration.field(owner, "accountReady");
+        } catch (Exception closed) { return false; }
+    }
+
+    private static void workspaceReply(Activity owner, Object callback, String id, String json,
+                                       long page, long account) {
+        String encoded;
+        try {
+            JSONObject reply = new JSONObject().put("id", id);
+            synchronized (MemoryStore.class) {
+                // Recheck after waiting for earlier operations, not just at enqueue.
+                if (!current(owner, page, account)) return;
+                if (!ChatFeatures.enabled(owner, ChatFeatures.MEMORY))
+                    reply.put("type", "error").put("message", "对话记忆已关闭");
+                else reply.put("type", "end").put("result", new MemoryBridge(owner).workspace(json));
+            }
+            encoded = reply.toString();
+        } catch (Exception error) {
+            encoded = "{\"id\":" + JSONObject.quote(id)
+                    + ",\"type\":\"error\",\"message\":\"对话记忆处理失败，请重试\"}";
+        }
+        final String message = encoded;
+        owner.runOnUiThread(() -> {
+            if (!owner.isFinishing() && !owner.isDestroyed() && current(owner, page, account))
+                postReply(callback, message);
+        });
     }
 
     private static void postReply(Object callback, String message) {

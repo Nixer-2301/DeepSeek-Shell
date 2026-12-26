@@ -20,12 +20,39 @@ function fixture({auto=false,bad=false,commitError=false}={}){
  return Object.assign(a,{requests,operations,profile,profiles,changed(){revision++;},get compactions(){return compactions;}});
 }
 async function main(){
+ const fresh=fixture();
+ fresh.host.seedFiles=(...args)=>fresh.window.__shellSeedFiles(...args);
+ let releaseSearch;
+ fresh.host.searchCapabilities=()=>new Promise(resolve=>{releaseSearch=resolve;});
+ let timer;
+ try{
+  await Promise.race([fresh.send('first turn',null),new Promise((_,reject)=>{
+   timer=setTimeout(()=>reject(Error('ordinary send waited for search capability')),1500);
+  })]);
+ }finally{clearTimeout(timer);releaseSearch?.({available:false});}
+ assert.equal(typeof releaseSearch,'function');
+ assert.deepEqual(fresh.operations.map(r=>r.operation),['register','snapshot']);
+ assert(fresh.requests[0].messages.some(m=>m.content.includes('LOCAL api|'+fresh.s.id)));
+ fresh.operations.length=0;
+ await fresh.window.fetch('/api/v0/chat/history_messages?chat_session_id='+fresh.s.id);
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(fresh.operations.map(r=>r.operation),['register'],'opening history must not build a discarded memory attachment');
+
  const disabled=fixture();disabled.config.memoryEnabled=false;disabled.host.memoryEnabled=false;disabled.config.promptEnabled=true;
  await disabled.send('记忆关闭的普通消息');
  assert.equal(disabled.operations.length,0);
  assert.equal(disabled.requests.length,1);
  assert(!disabled.requests[0].messages.some(m=>m.content.includes('当前对话的记忆资料')));
  assert.equal(disabled.window.__shellArmContextCompact(),false);
+ const browsing=environment(true),opened=[];
+ browsing.window.ShellConversationMemory={register:async()=>opened.push('register')};
+ browsing.window.__shellMemorySnapshot=async()=>{opened.push('snapshot');return {revision:0,content:'fixture'};};
+ await new Promise(r=>setImmediate(r));
+ for(const url of ['/api/v0/users/current','/api/v0/chat/history_messages?chat_session_id=fixture']){
+  await (await browsing.window.fetch(url)).text();
+ }
+ await new Promise(r=>setImmediate(r));
+ assert.deepEqual(opened,['register'],'official history should only register its workspace');
  const officialDisabled=environment(true);
  officialDisabled.config.promptEnabled=true;officialDisabled.config.memoryEnabled=false;
  officialDisabled.window.ShellConversationMemory={register:()=>assert.fail('disabled website memory')};

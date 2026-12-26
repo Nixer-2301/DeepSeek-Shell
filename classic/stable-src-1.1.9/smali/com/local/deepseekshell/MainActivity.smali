@@ -15333,7 +15333,7 @@
 .end method
 
 .method public E4()V
-    .locals 3
+    .locals 5
 
     iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->config:Lorg/json/JSONObject;
 
@@ -15376,9 +15376,12 @@
 
     :goto_apply
     invoke-static {p0}, Lcom/local/deepseekshell/ModeTiming;->saving(Landroid/content/Context;)V
-    iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->config:Lorg/json/JSONObject;
 
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->v4(Lorg/json/JSONObject;)V
+    iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->disk:Ljava/util/concurrent/ExecutorService;
+    iget-object v1, p0, Lcom/local/deepseekshell/MainActivity;->vault:Lcom/local/deepseekshell/n1;
+    iget-object v3, p0, Lcom/local/deepseekshell/MainActivity;->dataScope:Ljava/lang/String;
+    iget-object v4, p0, Lcom/local/deepseekshell/MainActivity;->config:Lorg/json/JSONObject;
+    invoke-static {p0, v0, v1, v3, v4}, Lcom/local/deepseekshell/ModeSave;->enqueue(Landroid/app/Activity;Ljava/util/concurrent/Executor;Lcom/local/deepseekshell/ModeSave$Store;Ljava/lang/String;Lorg/json/JSONObject;)V
 
     invoke-virtual {p0, v2}, Lcom/local/deepseekshell/MainActivity;->k4(Z)V
 
