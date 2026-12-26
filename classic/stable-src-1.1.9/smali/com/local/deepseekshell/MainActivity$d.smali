@@ -37,6 +37,13 @@
 
 
 # virtual methods
+.method public onPageCommitVisible(Landroid/webkit/WebView;Ljava/lang/String;)V
+    .locals 0
+
+    invoke-static {p1}, Lcom/local/deepseekshell/ModeTiming;->visible(Landroid/view/View;)V
+    return-void
+.end method
+
 .method public onPageStarted(Landroid/webkit/WebView;Ljava/lang/String;Landroid/graphics/Bitmap;)V
     .locals 2
 

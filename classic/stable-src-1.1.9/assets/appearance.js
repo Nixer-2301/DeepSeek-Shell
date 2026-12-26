@@ -43,6 +43,11 @@
   html:is([data-shell-wallpaper],[data-shell-custom-assistant]) [data-shell-assistant],html:is([data-shell-wallpaper],[data-shell-custom-thought-body]) [data-shell-thought-body]{border-radius:14px;padding:12px;box-sizing:border-box}
   html[data-shell-custom-thinking-control] [data-shell-thinking-control]{display:inline-flex!important;width:fit-content!important;max-width:100%;border-radius:24px!important;padding:8px 12px!important;box-sizing:border-box}
   html[data-shell-custom-thinking-control] [data-shell-thinking-control]::before,html[data-shell-custom-thinking-control] [data-shell-thinking-control]::after,html[data-shell-custom-thinking-control] [data-shell-thinking-control] .c99b79f8{background:none!important;box-shadow:none!important}
+  @supports (content-visibility:auto) and (contain-intrinsic-block-size:auto 1px){
+    [data-virtual-list-item-key][data-shell-far]:not(:focus-within){
+      content-visibility:auto;contain-intrinsic-block-size:auto var(--shell-row-height)
+    }
+  }
   .ds-textarea,[data-shell-editor-compact]{max-height:144px!important;max-height:min(144px,30dvh)!important;overflow:hidden!important}
   [data-shell-composer-compact]{max-height:216px!important;max-height:min(216px,40dvh)!important;overflow-y:auto!important;overscroll-behavior:contain}
   .ds-textarea textarea,[data-shell-editor-compact] textarea,[data-shell-composer-compact] textarea{max-height:128px!important;max-height:min(128px,28dvh)!important;overflow-y:auto!important;overscroll-behavior:contain;line-height:1.5!important}
@@ -122,17 +127,89 @@
   function paintMessages(){
     messageFrame=0;pruneMessages();
     const themed=enabled||Object.keys(colors[lastDark?'dark':'light']||{}).length>0;
+    for(const row of trackedRows.keys())if(!row.isConnected)unwatchRow(row);
     for(const el of pendingMessages)if(el.isConnected){
+      watchRow(el);
       if(el.matches('.fbb737a4'))syncFoldedUser(el);
       if(themed)decorateContent(el);
     }
     pendingMessages.clear();
+  }
+  // The renderer owns scroll offsets. Only skip a distant message after its
+  // real content box has been measured; never estimate the size of a new row.
+  const rowSelector='[data-virtual-list-item-key]',trackedRows=new Map();
+  const canSkip=typeof ResizeObserver==='function'&&typeof IntersectionObserver==='function'&&
+    window.CSS?.supports('content-visibility','auto')&&CSS.supports('contain-intrinsic-block-size','auto 1px');
+  function reveal(row){
+    if(!row.hasAttribute('data-shell-far'))return;
+    row.removeAttribute('data-shell-far');row.style.removeProperty('--shell-row-height');
+  }
+  function syncRow(row,state){
+    if(!state.far||state.height<=0||row.contains(document.activeElement))return reveal(row);
+    if(row.hasAttribute('data-shell-far'))return;
+    row.style.setProperty('--shell-row-height',state.height+'px');
+    row.setAttribute('data-shell-far','');
+  }
+  const distances=canSkip&&new IntersectionObserver(entries=>{
+    for(const {target:row,isIntersecting} of entries){
+      const state=trackedRows.get(row);if(!state)continue;
+      state.far=!isIntersecting;syncRow(row,state);
+    }
+  },{rootMargin:'640px 0px'});
+  function isolatedBox(row){
+    // Containment stops margin collapse. Only use it where the renderer
+    // already separates child margins, or the scroll range would change.
+    const style=getComputedStyle(row);
+    return /^(flex|grid|flow-root)$/.test(style.display)||style.position==='absolute'||
+      /^(hidden|auto|scroll)$/.test(style.overflowY);
+  }
+  const sizes=canSkip&&new ResizeObserver(entries=>{
+    const ready=[];
+    for(const {target:row,contentRect:box} of entries){
+      const state=trackedRows.get(row);if(!state)continue;
+      if(!row.hasAttribute('data-shell-far')&&!isolatedBox(row)){unwatchRow(row);continue;}
+      ready.push([row,state,box]);
+    }
+    for(const [row,state,box] of ready){
+      if(state.width!==box.width&&row.hasAttribute('data-shell-far')){
+        reveal(row);state.height=0;state.width=box.width;continue;
+      }
+      state.width=box.width;state.height=box.height;syncRow(row,state);
+    }
+  });
+  const dynamicContent='textarea,input,[contenteditable=true],img,video,iframe,details';
+  function watchRow(el){
+    if(!canSkip||!el.matches('.fbb737a4,.ds-assistant-message-main-content'))return;
+    const row=el.closest(rowSelector);
+    if(!row||trackedRows.has(row)||row.closest(blocked)||row.querySelector(dynamicContent))return;
+    trackedRows.set(row,{height:0,far:false});sizes.observe(row);distances.observe(row);
+  }
+  function unwatchRow(row){
+    if(!trackedRows.delete(row))return;
+    distances.unobserve(row);sizes.unobserve(row);reveal(row);
   }
   // Recycling a virtual row does not change page geometry or the color scheme.
   function messageMutations(records){
     let removed=false;
     for(const record of records){
       const target=record.target.nodeType===1?record.target:record.target.parentElement;
+      if(canSkip&&record.type==='attributes'&&record.attributeName==='data-virtual-list-item-key'){
+        unwatchRow(target);
+        target.querySelectorAll(messageSelector).forEach(node=>pendingMessages.add(node));
+        continue;
+      }
+      if(canSkip&&(record.type==='childList'||record.type==='characterData')){
+        const row=target?.closest(rowSelector);
+        if(row&&trackedRows.has(row)){
+          if(record.type==='childList'&&Array.from(record.addedNodes).some(node=>node.nodeType===1&&
+              (node.matches(dynamicContent)||node.querySelector(dynamicContent)))){
+            unwatchRow(row);
+          }else if(row.hasAttribute('data-shell-far')){
+            // Re-measure rewritten or streaming rows before skipping again.
+            reveal(row);trackedRows.get(row).height=0;
+          }
+        }
+      }
       const user=target?.closest('.fbb737a4');
       if(user)pendingMessages.add(user);
       if(record.type!=='childList')continue;
@@ -143,13 +220,36 @@
       }
       for(const el of record.removedNodes)if(el.nodeType===1){
         if(el.matches(layoutSelector)||el.querySelector(layoutSelector))schedule();
-        if(!removed&&(el.matches(messageSelector)||el.querySelector(messageSelector)))removed=true;
+        if(!removed&&(el.matches(messageSelector+','+rowSelector)||el.querySelector(messageSelector+','+rowSelector)))removed=true;
       }
     }
     if(!messageFrame&&(removed||pendingMessages.size))messageFrame=requestAnimationFrame(paintMessages);
   }
+  let themeDirty=true,refreshMessages=true;
+  function themeChanged(){themeDirty=true;schedule();}
+  function* layoutDivs(){
+    const container=document.getElementById('root');
+    if(!container)return;
+    // Reject the whole message subtree before traversing its descendants.
+    // A selector followed by closest() still visits every Markdown node.
+    const skip=blocked+','+rowSelector;
+    const walker=document.createTreeWalker(container,NodeFilter.SHOW_ELEMENT,{
+      acceptNode(el){
+        if(el.matches(skip))return NodeFilter.FILTER_REJECT;
+        return el.tagName==='DIV'?NodeFilter.FILTER_ACCEPT:NodeFilter.FILTER_SKIP;
+      }
+    });
+    for(let n=0;n<900&&walker.nextNode();n++)yield walker.currentNode;
+  }
   function update(){
-    timer=null;if(!document.body)return;pruneMessages();document.querySelectorAll('.fbb737a4').forEach(syncFoldedUser);const dark=theme();root.toggleAttribute('data-shell-dark',dark);root.toggleAttribute('data-shell-wallpaper',enabled);
+    timer=null;if(!document.body)return;
+    pruneMessages();
+    const dark=themeDirty||lastDark===null?theme():lastDark;
+    const allMessages=refreshMessages||lastDark!==dark;
+    themeDirty=refreshMessages=false;
+    if(allMessages)document.querySelectorAll('.fbb737a4').forEach(syncFoldedUser);
+    root.toggleAttribute('data-shell-dark',dark);
+    root.toggleAttribute('data-shell-wallpaper',enabled);
     if(lastDark!==dark){lastDark=dark;window.ShellNative?.postMessage(JSON.stringify({id:'appearance-theme',action:'appearance-theme',dark}));}
     const customCss=palette(dark),allCss=css+customCss;if(style&&style.textContent!==allCss)style.textContent=allCss;compactInputs();
     if(!enabled&&!Object.keys(colors[dark?'dark':'light']||{}).length){clear();return;}
@@ -164,7 +264,7 @@
       ancestors(input.parentElement);mark(composer,'composer');
       for(const el of composer.querySelectorAll('div'))if(!el.matches('[role=button]')&&!el.closest('button,[role=button]')&&surface(el))mark(el,'background');
     }
-    document.querySelectorAll(messageSelector).forEach(decorateContent);
+    if(allMessages)document.querySelectorAll(messageSelector).forEach(decorateContent);
     for(const el of document.querySelectorAll('header,[role=banner]')){
       if(el.closest(blocked))continue;
       mark(el,'header');ancestors(el.parentElement);
@@ -172,7 +272,7 @@
     }
     // Hashed official header/footer: bounded geometry scan batched read-then-write to avoid layout thrashing.
     const headersFound=[],footersFound=[];
-    let visited=0;for(const el of document.querySelectorAll('#root div')){if(el.closest(blocked+', [data-virtual-list-item-key]'))continue;if(++visited>900)break;const r=el.getBoundingClientRect();if(r.width<innerWidth*.6||r.height>130||r.height<12)continue;
+    for(const el of layoutDivs()){const r=el.getBoundingClientRect();if(r.width<innerWidth*.6||r.height>130||r.height<12)continue;
       if(r.top>=0&&r.top<8&&!el.querySelector('textarea')&&(el.querySelectorAll('button,[role=button]').length>=2||['fixed','sticky','absolute'].includes(getComputedStyle(el).position)))headersFound.push(el);
       if(el.childElementCount<3&&/^(内容由 AI 生成|AI-generated|AI can make mistakes)/i.test(el.textContent.trim())){footersFound.push(el);if(el.parentElement&&el.parentElement.getBoundingClientRect().height<100)footersFound.push(el.parentElement);}
     }
@@ -184,9 +284,26 @@
     for(const el of document.querySelectorAll('[data-shell-footer]'))if(!el.querySelector('[data-shell-footer]'))mark(el,'footer-leaf');
   }
   function schedule(){if(timer==null)timer=setTimeout(update,100);}
-  window.__shellAppearance=value=>{configured=true;enabled=!!value.backgroundEnabled;colors=clean(value.bubbleColors);style ||=document.createElement('style');if(!style.textContent)style.textContent=css;if(!style.isConnected)(document.head||root).append(style);if(timer!=null)clearTimeout(timer);update();};
+  window.__shellAppearance=value=>{themeDirty=refreshMessages=true;configured=true;enabled=!!value.backgroundEnabled;colors=clean(value.bubbleColors);style ||=document.createElement('style');if(!style.textContent)style.textContent=css;if(!style.isConnected)(document.head||root).append(style);if(timer!=null)clearTimeout(timer);update();};
   (ShellHost.loadAppearance?.()??ShellHost.load()).then(value=>{if(!configured)window.__shellAppearance(value);}).catch(()=>{});
-  const start=()=>{new MutationObserver(messageMutations).observe(document.body,{childList:true,characterData:true,attributes:true,attributeFilter:['aria-expanded','aria-label','title'],subtree:true});for(const el of [root,document.body])new MutationObserver(schedule).observe(el,{attributes:true,attributeFilter:['class','data-ds-dark-theme','data-theme','style']});window.addEventListener('resize',schedule);window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',schedule);schedule();};
+  const start=()=>{
+    if(canSkip){
+      const reset=()=>{
+        for(const row of trackedRows.keys())unwatchRow(row);
+        document.querySelectorAll('.fbb737a4,.ds-assistant-message-main-content').forEach(watchRow);
+      };
+      reset();
+      new MutationObserver(reset).observe(root,{attributes:true,attributeFilter:['data-shell-beauty']});
+    }
+    new MutationObserver(messageMutations).observe(document.body,{childList:true,characterData:true,
+      attributes:true,attributeFilter:['aria-expanded','aria-label','title','data-virtual-list-item-key'],subtree:true});
+    for(const el of [root,document.body])new MutationObserver(themeChanged).observe(el,
+      {attributes:true,attributeFilter:['class','data-ds-dark-theme','data-theme','style']});
+    window.addEventListener('resize',schedule);
+    window.matchMedia?.('(prefers-color-scheme: dark)').addEventListener?.('change',themeChanged);
+    refreshMessages=true;
+    themeChanged();
+  };
   if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});
 })();
 
@@ -235,7 +352,13 @@
   if(!window.ShellHost||window.__shellReasoningView)return;
   window.__shellReasoningView=true;
   const states=new WeakMap(),observed=new Map();let queued=false;
-  const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(entries=>{for(const entry of entries){const root=entry.target.closest('._74c0879'),state=root&&states.get(root);if(state?.header===entry.target)state.height=null;schedule(root);}}):null;
+  const resizeObserver=typeof ResizeObserver==='function'?new ResizeObserver(entries=>{
+    for(const {target} of entries){
+      const root=target.closest('._74c0879'),state=root&&states.get(root);
+      if(state?.mode!=='preview'||state.header!==target)continue;
+      state.height=null;schedule(root);
+    }
+  }):null;
   const css=`
   [data-shell-reasoning-state]{--shell-reasoning-neutral:#62666e;min-width:0;max-width:100%;box-sizing:border-box}
   html [data-shell-reasoning-state],html [data-shell-reasoning-state] > ._245c867,html [data-shell-reasoning-state] > ._245c867 .c99b79f8,html [data-shell-reasoning-state] .ds-think-content{background:transparent!important;background-image:none!important;border:0!important;border-radius:0!important;box-shadow:none!important}
@@ -243,7 +366,7 @@
   html [data-shell-reasoning-state] .ds-think-content{font-size:13px!important;padding:4px 0 8px!important;padding-inline-start:22px!important}
   html [data-shell-reasoning-state] .ds-think-content .ds-markdown{font-size:13px!important;line-height:1.65}
   html [data-shell-reasoning-state] .ds-think-content::before,html [data-shell-reasoning-state] .ds-think-content::after{border:0!important;background:none!important;box-shadow:none!important}
-  html[data-shell-dark] [data-shell-reasoning-state],html[data-ds-dark-theme] [data-shell-reasoning-state],html:has(body[data-ds-dark-theme]) [data-shell-reasoning-state]{--shell-reasoning-neutral:#b0b3ba}
+  html[data-shell-dark] [data-shell-reasoning-state],html[data-ds-dark-theme] [data-shell-reasoning-state],html body[data-ds-dark-theme] [data-shell-reasoning-state]{--shell-reasoning-neutral:#b0b3ba}
   [data-shell-reasoning-state] > ._245c867{position:relative;top:auto;cursor:pointer;min-height:40px;box-sizing:border-box}
   html [data-shell-reasoning-state] > ._245c867{color:var(--shell-reasoning-neutral)!important;-webkit-text-fill-color:currentColor}
   [data-shell-reasoning-state] > ._245c867 > :not([data-shell-reasoning-label]){display:none!important}
@@ -263,15 +386,19 @@
   `;
   function selectionInside(root){const s=window.getSelection();return s&&!s.isCollapsed&&(root.contains(s.anchorNode)||root.contains(s.focusNode));}
   function observeSize(s){
-    if(!resizeObserver)return;
-    const targets=[s.header];
-    const previous=observed.get(s.root)||[];
-    for(const el of previous)if(!targets.includes(el))resizeObserver.unobserve(el);
-    for(const el of targets)if(!previous.includes(el))resizeObserver.observe(el);
-    observed.set(s.root,targets);
+    // Only a live, compact preview depends on header height. Completed and
+    // expanded blocks shouldn't each get a resize callback on keyboard open.
+    const previous=observed.get(s.root);
+    const next=s.mode==='preview'?s.header:null;
+    if(previous===next||(!previous&&!next))return;
+    if(previous)resizeObserver?.unobserve(previous);
+    if(next){observed.set(s.root,next);resizeObserver?.observe(next);}
+    else observed.delete(s.root);
+    s.height=null;
   }
   function paint(s){
     const {root,header,label}=s;
+    observeSize(s);
     if(!label.isConnected)header.append(label);
     if(root.getAttribute('data-shell-reasoning-state')!==s.mode)root.setAttribute('data-shell-reasoning-state',s.mode);
     root.toggleAttribute('data-shell-reasoning-active',s.active);
@@ -294,7 +421,7 @@
     if(s.mode==='preview'&&s.follow&&!selectionInside(root))root.scrollTop=Number.MAX_SAFE_INTEGER;
   }
   let scanAll=true;const dirtyRoots=new Set();
-  function forgetRoot(root){const targets=observed.get(root)||[];for(const el of targets)resizeObserver?.unobserve(el);observed.delete(root);states.delete(root);}
+  function forgetRoot(root){const header=observed.get(root);if(header)resizeObserver?.unobserve(header);observed.delete(root);states.delete(root);}
   function collectRoots(node,into){
     if(node.nodeType!==1)return;
     if(node.matches('._74c0879'))into.add(node);
@@ -341,7 +468,6 @@
       const duration=text.match(/(\d+(?:\.\d+)?)\s*(?:秒|seconds?\b|s\b)/i);
       if(duration)s.seconds=Number(duration[1]);
       else if(!active&&s.started!=null&&s.seconds==null)s.seconds=Math.max(0,Math.round((performance.now()-s.started)/1000));
-      observeSize(s);
       paint(s);
     }
   }
@@ -361,7 +487,26 @@
     const style=document.createElement('style');style.id='shell-reasoning-view-style';style.textContent=css;(document.head||document.documentElement).append(style);
     new MutationObserver(onMutations).observe(document.body,{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['class']});
     new MutationObserver(schedule).observe(document.documentElement,{attributes:true,attributeFilter:['data-shell-beauty']});
-    window.addEventListener('resize',()=>{for(const root of observed.keys()){const state=states.get(root);if(state)state.height=null;}schedule();});document.addEventListener('selectionchange',schedule);
+    window.addEventListener('resize',()=>{
+      for(const root of observed.keys()){
+        const state=states.get(root);
+        if(state){state.height=null;schedule(root);}
+      }
+    });
+    // Resume auto-follow only for previews that actually lost a selection.
+    // Input caret changes must not scan all historical reasoning blocks.
+    let selected=new Set();
+    document.addEventListener('selectionchange',()=>{
+      const selection=window.getSelection();
+      if(!selected.size&&(!selection||selection.isCollapsed))return;
+      const next=new Set();
+      if(selection&&!selection.isCollapsed)for(const node of [selection.anchorNode,selection.focusNode]){
+        const owner=(node?.nodeType===1?node:node?.parentElement)?.closest?.('._74c0879');
+        if(owner)next.add(owner);
+      }
+      for(const owner of selected)if(!next.has(owner)&&owner.isConnected)schedule(owner);
+      selected=next;
+    });
     schedule();
   }
   if(document.body)start();else document.addEventListener('DOMContentLoaded',start,{once:true});

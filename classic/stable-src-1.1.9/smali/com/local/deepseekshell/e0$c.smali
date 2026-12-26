@@ -99,6 +99,7 @@
     const/4 p1, 0x1
 
     .line 4
+    invoke-static {p0}, Lcom/local/deepseekshell/ModeTiming;->visible(Landroid/view/View;)V
     invoke-static {p0, p1}, Lcom/local/deepseekshell/e0;->z(Lcom/local/deepseekshell/e0;Z)V
 
     .line 5

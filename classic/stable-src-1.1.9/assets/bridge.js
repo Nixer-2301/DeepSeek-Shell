@@ -160,8 +160,18 @@
     return applyFeatures(state);
   };
   const loadWithFeatures=window.ShellHost.load;
-  let loading,appearance;
+  let loading,appearance,initialApiLoad;
+  // api.html can overlap the native index read with parsing its local scripts.
+  // One consumer, one document. Don't keep a completed archive for later loads.
+  window.ShellHost.prepareApiLoad=()=>{
+    if(window.location?.origin!=='https://appassets.androidplatform.net'||window!==window.top||
+       window.__shellAdapter||document.readyState!=='loading'||initialApiLoad)return;
+    initialApiLoad=window.ShellHost.load();
+    initialApiLoad.catch(()=>{}); // The adapter handles the original rejection.
+    document.addEventListener('DOMContentLoaded',()=>{initialApiLoad=null;},{once:true});
+  };
   window.ShellHost.load=()=>{
+    if(initialApiLoad){const first=initialApiLoad;initialApiLoad=null;return first;}
     if(!loading)loading=loadWithFeatures().then(async config=>{
       const features=config.chatFeatures?applyFeatures(config.chatFeatures):await window.ShellHost.featureState();
       // appearance.js can execute after the main adapter has already loaded.
@@ -288,6 +298,7 @@
   window.ShellHost.localToolCatalog=async()=>JSON.parse(await local('local-tool-catalog')||'{}');
   window.ShellHost.personaState=async()=>JSON.parse(await local('persona-state')||'{}');
   window.ShellHost.informationState=async()=>JSON.parse(await local('information-state')||'{}');
+  window.ShellHost.beautyFonts=()=>local('beauty-fonts');
   window.ShellHost.getBeautyMode=async()=>JSON.parse(await local('beauty-mode')||'{}');
   window.ShellHost.setBeautyMode=async state=>JSON.parse(await local('beauty-mode-set',{mode:state.mode,bubbleColors:state.bubbleColors})||'{}');
   window.ShellHost.speechTts=async data=>JSON.parse(await local('speech-tts',data)||'{}');

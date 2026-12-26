@@ -30,6 +30,22 @@ public final class SkillBridge {
         if (DeepSeekWebSearch.handleMessage(activity, request, callback)) return true;
         if (MemoryRecallBridge.handleMessage(activity, request, callback)) return true;
         String action = request.optString("action", "");
+        if (action.equals("beauty-fonts")) {
+            // A fixed, bundled stylesheet only. Read and encode it off the UI
+            // thread; deliver to the requesting document, never the current tab.
+            final String id = request.optString("id");
+            final android.content.Context context = activity.getApplicationContext();
+            android.os.AsyncTask.SERIAL_EXECUTOR.execute(() -> {
+                try {
+                    String response = new JSONObject().put("id", id).put("type", "end")
+                            .put("result", BeautyAssets.fonts(context)).toString();
+                    activity.runOnUiThread(() -> {
+                        if (!activity.isFinishing() && !activity.isDestroyed()) postReply(callback, response);
+                    });
+                } catch (Exception ignored) { /* The theme can use system fonts. */ }
+            });
+            return true;
+        }
         if (!action.equals("skill-prompt") && !action.equals("skill-list") &&
                 !action.equals("chat-features") &&
                 !action.equals("skill-read") && !action.equals("memory-snapshot") &&
@@ -73,12 +89,16 @@ public final class SkillBridge {
                 reply.put("message", error.getMessage() == null ? "本机数据读取失败" : error.getMessage());
             } catch (Exception ignored) {}
         }
+        postReply(callback, reply.toString());
+        return true;
+    }
+
+    private static void postReply(Object callback, String message) {
         try {
             Method post = callback.getClass().getMethod("postMessage", String.class);
             post.setAccessible(true);
-            post.invoke(callback, reply.toString());
+            post.invoke(callback, message);
         } catch (Exception ignored) {}
-        return true;
     }
 
     private static JSONObject beautyState(Activity activity) throws Exception {

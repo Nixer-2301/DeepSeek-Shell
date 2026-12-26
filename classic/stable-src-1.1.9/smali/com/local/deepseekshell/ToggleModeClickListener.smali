@@ -24,11 +24,11 @@
 
     iget-object p1, p0, Lcom/local/deepseekshell/ToggleModeClickListener;->activity:Lcom/local/deepseekshell/MainActivity;
 
-    invoke-virtual {p1}, Lcom/local/deepseekshell/MainActivity;->E4()V
-
     iget-object p0, p0, Lcom/local/deepseekshell/ToggleModeClickListener;->dialog:Landroid/app/AlertDialog;
 
     invoke-virtual {p0}, Landroid/app/Dialog;->dismiss()V
+
+    invoke-virtual {p1}, Lcom/local/deepseekshell/MainActivity;->E4()V
 
     return-void
 .end method

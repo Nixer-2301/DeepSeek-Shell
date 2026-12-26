@@ -10,8 +10,9 @@
   // Search is a separate native JSON request, never a chat protocol switch.
   let searchSupported=false,searchView=new Map(),searchSession=null,searchConsentGranted=false,refreshSearchRows=null;
   const searchReady=Promise.resolve().then(()=>host.searchCapabilities?.()).then(value=>{searchSupported=value?.available===true;return searchSupported;}).catch(()=>false);
-  function syncSearchControl(){
-    for(const button of document.querySelectorAll('button,[role="button"],.ds-toggle-button')){
+  function syncSearchControl(buttons=document.querySelectorAll('button,[role="button"],.ds-toggle-button')){
+    for(const button of buttons){
+      if(button.isConnected===false)continue;
       if(!/^(智能搜索|联网搜索|网络搜索)$/.test((button.textContent||'').trim()))continue;
       if(!button.hasAttribute('role'))button.setAttribute('role','button');
       button.toggleAttribute('data-shell-search-unavailable',!searchSupported);
@@ -71,7 +72,7 @@
       Promise.resolve(host.searchConsent?.()).then(value=>{if(value?.accepted!==true)return;searchConsentGranted=true;const current=button.isConnected?button:[...document.querySelectorAll('button,[role="button"],.ds-toggle-button')].find(el=>/^(智能搜索|联网搜索|网络搜索)$/.test((el.textContent||'').trim()));if(current){bypass.add(current);current.click();}}).catch(()=>note('无法确认网页搜索授权，请重试'));
     },true);
     const rowSelector='[data-virtual-list-item-key]',controls='button,[role="button"],.ds-toggle-button';
-    const dirtyRows=new Set();
+    const dirtyRows=new Set(),dirtyButtons=new Set();
     let allRows=false,buttons=false;
     const schedule=()=>{
       if(queued)return;
@@ -79,6 +80,8 @@
       requestAnimationFrame(()=>{
         queued=false;
         if(buttons)syncSearchControl();
+        else if(dirtyButtons.size)syncSearchControl(dirtyButtons);
+        dirtyButtons.clear();
         if(allRows||dirtyRows.size)bindSearchSources(allRows?document.querySelectorAll(rowSelector):dirtyRows);
         dirtyRows.clear();allRows=buttons=false;
       });
@@ -91,14 +94,18 @@
           if(change.type==='attributes'||searchView.size&&Array.from(change.addedNodes).some(el=>el.nodeType===1&&!el.hasAttribute('data-shell-search-actions')))dirtyRows.add(row);
           continue;
         }
-        if(change.target.closest?.(controls))buttons=true;
+        const owner=change.target.closest?.(controls);
+        if(owner)dirtyButtons.add(owner);
         for(const el of change.addedNodes)if(el.nodeType===1){
           if(el.matches(rowSelector)){if(searchView.size||el.querySelector('[data-shell-search-actions]'))dirtyRows.add(el);continue;}
           if(searchView.size&&el.querySelector(rowSelector))allRows=true;
-          if(el.matches(controls)||el.querySelector(controls))buttons=true;
+          if(!buttons){
+            if(el.matches(controls))dirtyButtons.add(el);
+            for(const button of el.querySelectorAll(controls))dirtyButtons.add(button);
+          }
         }
       }
-      if(buttons||allRows||dirtyRows.size)schedule();
+      if(buttons||dirtyButtons.size||allRows||dirtyRows.size)schedule();
     }).observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['data-virtual-list-item-key']});
     const controlsChanged=()=>{buttons=true;schedule();};
     controlsChanged();searchReady.then(controlsChanged);
@@ -295,10 +302,15 @@
   // The renderer can mount its composer before the initial vault migration
   // completes. Do not start its short network watchdog while still booting.
   ready.then(()=>{
-    const root=document.getElementById?.('root');
-    if(!root?.hasAttribute?.('data-shell-opening'))return;
-    root.removeAttribute('data-shell-opening');
-    root.removeAttribute('inert');
+    // Gecko can finish the native read at document_start, before #root exists.
+    const reveal=()=>{
+      const root=document.getElementById?.('root');
+      if(!root?.hasAttribute?.('data-shell-opening'))return;
+      root.removeAttribute('data-shell-opening');
+      root.removeAttribute('inert');
+    };
+    if(!document.body&&document.readyState==='loading')document.addEventListener('DOMContentLoaded',reveal,{once:true});
+    else reveal();
   });
   const save=()=>{
     if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));

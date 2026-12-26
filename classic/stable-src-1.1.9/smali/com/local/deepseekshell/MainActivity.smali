@@ -15375,6 +15375,7 @@
     const/4 v2, 0x1
 
     :goto_apply
+    invoke-static {p0}, Lcom/local/deepseekshell/ModeTiming;->saving(Landroid/content/Context;)V
     iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->config:Lorg/json/JSONObject;
 
     invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->v4(Lorg/json/JSONObject;)V
@@ -21318,7 +21319,6 @@
     .end annotation
 
     .line 1
-    const-string v0, "\n"
 
     .line 2
     .line 3
@@ -21334,6 +21334,7 @@
 
     .line 8
     :cond_0
+    invoke-static {p0}, Lcom/local/deepseekshell/ModeTiming;->rebuilding(Landroid/content/Context;)V
     invoke-virtual {p0}, Lcom/local/deepseekshell/MainActivity;->E1()V
 
     .line 9
@@ -21411,6 +21412,7 @@
     .line 41
     :cond_2
     invoke-virtual {p0}, Lcom/local/deepseekshell/MainActivity;->G1()V
+    invoke-static {p0}, Lcom/local/deepseekshell/ModeTiming;->released(Landroid/content/Context;)V
 
     .line 42
     .line 43
@@ -21895,243 +21897,26 @@
     .line 285
     iget-object p1, p0, Lcom/local/deepseekshell/MainActivity;->web:Landroid/webkit/WebView;
 
-    .line 286
-    .line 287
-    new-instance v4, Ljava/lang/StringBuilder;
+    # Each switch creates a new WebView. Only install the current origin's
+    # document; api.html loads its own adapter and appearance scripts.
+    iget-boolean v0, p0, Lcom/local/deepseekshell/MainActivity;->api:Z
+    if-nez v0, :api_presentation
 
-    .line 288
-    .line 289
-    invoke-direct {v4}, Ljava/lang/StringBuilder;-><init>()V
-
-    .line 290
-    .line 291
-    .line 292
     iget v6, p0, Lcom/local/deepseekshell/MainActivity;->coreConsentDecision:I
-
-    .line 293
-    .line 294
-    if-ne v6, v2, :cond_8
-
-    .line 295
-    .line 296
-    new-instance v6, Ljava/lang/StringBuilder;
-
-    .line 297
-    .line 298
-    invoke-direct {v6}, Ljava/lang/StringBuilder;-><init>()V
-
-    .line 299
-    .line 300
-    .line 301
-    const-string v7, "protocol.js"
-
-    .line 302
-    .line 303
-    invoke-virtual {p0, v7}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 304
-    .line 305
-    .line 306
-    move-result-object v7
-
-    .line 307
-    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 308
-    .line 309
-    .line 310
-    invoke-virtual {v6, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v7, "skill-runtime.js"
-
-    invoke-virtual {p0, v7}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v7
-
-    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v6, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 311
-    .line 312
-    .line 313
-    const-string v7, "official.js"
-
-    .line 314
-    .line 315
-    invoke-virtual {p0, v7}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 316
-    .line 317
-    .line 318
-    move-result-object v7
-
-    .line 319
-    invoke-virtual {v6, v7}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 320
-    .line 321
-    .line 322
-    invoke-virtual {v6, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 323
-    .line 324
-    .line 325
-    invoke-virtual {v6}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    .line 326
-    .line 327
-    .line 328
+    invoke-static {p0, v6}, Lcom/local/deepseekshell/BeautyAssets;->scriptWeb(Landroid/content/Context;I)Ljava/lang/String;
     move-result-object v0
-
-    .line 329
-    goto :goto_4
-
-    .line 330
-    :cond_8
-    const-string v0, ""
-
-    .line 331
-    .line 332
-    :goto_4
-    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v0, "protocol-guard.js"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v0, "oneshot-prompt.js"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v0, "readaloud.js"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 333
-    .line 334
-    .line 335
-    const-string v0, "appearance.js"
-
-    .line 336
-    .line 337
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 338
-    .line 339
-    .line 340
-    move-result-object v0
-
-    .line 341
-    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 342
-    invoke-static {p0}, Lcom/local/deepseekshell/BeautyAssets;->script(Landroid/content/Context;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v4, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 343
-    .line 344
-    invoke-virtual {v4}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    .line 345
-    .line 346
-    .line 347
-    move-result-object v0
-
-    .line 348
-    filled-new-array {v5}, [Ljava/lang/Object;
-
-    .line 349
-    .line 350
-    .line 351
-    move-result-object v4
-
-    .line 352
-    new-instance v5, Ljava/util/HashSet;
-
-    .line 353
-    .line 354
-    invoke-direct {v5, v2}, Ljava/util/HashSet;-><init>(I)V
-
-    .line 355
-    .line 356
-    .line 357
-    aget-object v1, v4, v1
-
-    .line 358
-    .line 359
-    invoke-static {v1}, Ljava/util/Objects;->requireNonNull(Ljava/lang/Object;)Ljava/lang/Object;
-
-    .line 360
-    .line 361
-    .line 362
-    invoke-virtual {v5, v1}, Ljava/util/HashSet;->add(Ljava/lang/Object;)Z
-
-    .line 363
-    .line 364
-    .line 365
-    move-result v2
-
-    .line 366
-    if-eqz v2, :cond_9
-
-    .line 367
-    .line 368
-    invoke-static {v5}, Ljava/util/Collections;->unmodifiableSet(Ljava/util/Set;)Ljava/util/Set;
-
-    .line 369
-    .line 370
-    .line 371
+    invoke-static {v5}, Ljava/util/Collections;->singleton(Ljava/lang/Object;)Ljava/util/Set;
     move-result-object v3
+    goto :install_presentation
 
-    .line 372
-    goto :goto_5
-
-    .line 373
-    :cond_9
-    invoke-static {v1, v10}, Lqt0;->i(Ljava/lang/Object;Ljava/lang/String;)Ljava/lang/String;
-
-    .line 374
-    .line 375
-    .line 376
-    move-result-object v1
-
-    .line 377
-    invoke-static {v1}, Lw9;->i(Ljava/lang/String;)V
-
-    .line 378
-    .line 379
-    .line 380
-    :goto_5
-    invoke-static {p1, v0, v3}, Lz31;->a(Landroid/webkit/WebView;Ljava/lang/String;Ljava/util/Set;)V
-
-    # API HTML loads its adapter separately. Install presentation on its local
-    # origin without also installing official-site request hooks there.
+    :api_presentation
     const-string v0, "https://appassets.androidplatform.net"
-
     invoke-static {v0}, Ljava/util/Collections;->singleton(Ljava/lang/Object;)Ljava/util/Set;
-
     move-result-object v3
-
     invoke-static {p0}, Lcom/local/deepseekshell/BeautyAssets;->script(Landroid/content/Context;)Ljava/lang/String;
-
     move-result-object v0
 
+    :install_presentation
     invoke-static {p1, v0, v3}, Lz31;->a(Landroid/webkit/WebView;Ljava/lang/String;Ljava/util/Set;)V
     :try_end_0
     .catch Ljava/io/IOException; {:try_start_0 .. :try_end_0} :catch_0
@@ -22200,6 +21985,7 @@
     .line 413
     .line 414
     :goto_6
+    invoke-static {p1}, Lcom/local/deepseekshell/ModeTiming;->loading(Landroid/view/View;)V
     invoke-virtual {p1, p0}, Landroid/webkit/WebView;->loadUrl(Ljava/lang/String;)V
 
     .line 415
@@ -22236,9 +22022,6 @@
 
 .method public l4(Z)V
     .locals 10
-
-    .line 1
-    const-string v0, "\n"
 
     .line 2
     .line 3
@@ -22308,219 +22091,8 @@
     .line 30
     new-array v6, v8, [Lcom/local/deepseekshell/e0;
 
-    .line 31
-    .line 32
-    new-instance v1, Ljava/lang/StringBuilder;
-
-    .line 33
-    .line 34
-    invoke-direct {v1}, Ljava/lang/StringBuilder;-><init>()V
-
-    .line 35
-    .line 36
-    .line 37
-    const-string v2, "gecko-extension/page.js"
-
-    .line 38
-    .line 39
-    invoke-virtual {p0, v2}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 40
-    .line 41
-    .line 42
-    move-result-object v2
-
-    .line 43
-    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 44
-    .line 45
-    .line 46
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 47
-    .line 48
-    .line 49
-    const-string v2, "bridge.js"
-
-    .line 50
-    .line 51
-    invoke-virtual {p0, v2}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 52
-    .line 53
-    .line 54
-    move-result-object v2
-
-    .line 55
-    invoke-virtual {v1, v2}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 56
-    .line 57
-    .line 58
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 59
-    .line 60
-    .line 61
     iget v2, p0, Lcom/local/deepseekshell/MainActivity;->coreConsentDecision:I
-
-    .line 62
-    .line 63
-    if-ne v2, v8, :cond_2
-
-    .line 64
-    .line 65
-    new-instance v2, Ljava/lang/StringBuilder;
-
-    .line 66
-    .line 67
-    invoke-direct {v2}, Ljava/lang/StringBuilder;-><init>()V
-
-    .line 68
-    .line 69
-    .line 70
-    const-string v9, "protocol.js"
-
-    .line 71
-    .line 72
-    invoke-virtual {p0, v9}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 73
-    .line 74
-    .line 75
-    move-result-object v9
-
-    .line 76
-    invoke-virtual {v2, v9}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 77
-    .line 78
-    .line 79
-    invoke-virtual {v2, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v9, "skill-runtime.js"
-
-    invoke-virtual {p0, v9}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v9
-
-    invoke-virtual {v2, v9}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    invoke-virtual {v2, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 80
-    .line 81
-    .line 82
-    if-eqz p1, :cond_1
-
-    .line 83
-    .line 84
-    const-string v9, "adapter.js"
-
-    .line 85
-    .line 86
-    goto :goto_2
-
-    .line 87
-    :cond_1
-    const-string v9, "official.js"
-
-    .line 88
-    .line 89
-    :goto_2
-    invoke-virtual {p0, v9}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 90
-    .line 91
-    .line 92
-    move-result-object v9
-
-    .line 93
-    invoke-virtual {v2, v9}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 94
-    .line 95
-    .line 96
-    invoke-virtual {v2, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 97
-    .line 98
-    .line 99
-    invoke-virtual {v2}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    .line 100
-    .line 101
-    .line 102
-    move-result-object v0
-
-    .line 103
-    goto :goto_3
-
-    .line 104
-    :cond_2
-    const-string v0, ""
-
-    .line 105
-    .line 106
-    :goto_3
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v0, "protocol-guard.js"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v0, "oneshot-prompt.js"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    const-string v0, "readaloud.js"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 107
-    .line 108
-    .line 109
-    const-string v0, "appearance.js"
-
-    .line 110
-    .line 111
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->y1(Ljava/lang/String;)Ljava/lang/String;
-
-    .line 112
-    .line 113
-    .line 114
-    move-result-object v0
-
-    .line 115
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 116
-    invoke-static {p0}, Lcom/local/deepseekshell/BeautyAssets;->script(Landroid/content/Context;)Ljava/lang/String;
-
-    move-result-object v0
-
-    invoke-virtual {v1, v0}, Ljava/lang/StringBuilder;->append(Ljava/lang/String;)Ljava/lang/StringBuilder;
-
-    .line 117
-    .line 118
-    invoke-virtual {v1}, Ljava/lang/StringBuilder;->toString()Ljava/lang/String;
-
-    .line 119
-    .line 120
-    .line 121
+    invoke-static {p0, p1, v2}, Lcom/local/deepseekshell/BeautyAssets;->scriptGecko(Landroid/content/Context;ZI)Ljava/lang/String;
     move-result-object v0
 
     .line 122
@@ -22579,6 +22151,7 @@
     .line 142
     .line 143
     iput-object v1, v2, Lcom/local/deepseekshell/MainActivity;->embedded:Lcom/local/deepseekshell/e0;
+    invoke-static {v1}, Lcom/local/deepseekshell/ModeTiming;->loading(Landroid/view/View;)V
 
     .line 144
     .line 145
@@ -23877,6 +23450,8 @@
     .line 2
     .line 3
     invoke-super {p0, p1}, Landroid/app/Activity;->onCreate(Landroid/os/Bundle;)V
+
+    invoke-static {p0}, Lcom/local/deepseekshell/BeautyAssets;->warmCommon(Landroid/content/Context;)V
 
     .line 4
     .line 5
@@ -25962,6 +25537,13 @@
     .line 260
     .line 261
     .line 262
+    # v0 is reused for the listener. v2/v3 are dead after the dialog is built.
+    invoke-virtual {p0}, Lcom/local/deepseekshell/MainActivity;->i4()Z
+    move-result v0
+    iget-boolean v2, p0, Lcom/local/deepseekshell/MainActivity;->api:Z
+    iget v3, p0, Lcom/local/deepseekshell/MainActivity;->coreConsentDecision:I
+    invoke-static {p0, v0, v2, v3}, Lcom/local/deepseekshell/BeautyAssets;->warmSwitch(Landroid/content/Context;ZZI)V
+
     new-instance v0, Lcom/local/deepseekshell/ToggleModeClickListener;
 
     invoke-direct {v0, p0, v13}, Lcom/local/deepseekshell/ToggleModeClickListener;-><init>(Lcom/local/deepseekshell/MainActivity;Landroid/app/AlertDialog;)V

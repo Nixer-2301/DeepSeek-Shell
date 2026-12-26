@@ -12,7 +12,7 @@
   }
   async function refresh(){
     if(busy||stopped||document.hidden||typeof window.ShellHost?.informationState!=='function')return;busy=true;
-    try{const state=await window.ShellHost.informationState(),avatar=officialAvatar(),signature=JSON.stringify(state)+avatar;
+    try{const state=await window.ShellHost.informationState(),avatar=state.userAvatar?'':officialAvatar(),signature=JSON.stringify(state)+avatar;
       const runtime=window.__dscCompanionRuntime;if(!runtime)return;runtime.beautyAvatarUrls||={};const profiles=api.getState().beautyProfiles||{},configuredModes=modes.filter(mode=>profiles[mode]);
       const userAvatar=state.userAvatar||avatar||fallback('user'),assistantAvatar=state.assistantAvatar||fallback('assistant');
       if(signature===last&&configuredModes.every(mode=>runtime.beautyAvatarUrls[mode+':user']===userAvatar&&runtime.beautyAvatarUrls[mode+':assistant']===assistantAvatar))return;
@@ -21,5 +21,8 @@
       }last=signature;
     }catch{}finally{busy=false;}
   }
-  window.__shellRefreshInformation=refresh;window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);const timer=setInterval(refresh,2000);window.addEventListener('pagehide',()=>{stopped=true;clearInterval(timer);},{once:true});refresh();
+  // Identity changes are rare and settings/focus events already trigger a
+  // refresh. Keep a low-frequency safety refresh instead of crossing the
+  // native bridge every two seconds while the user is simply chatting.
+  window.__shellRefreshInformation=refresh;window.addEventListener('focus',refresh);document.addEventListener('visibilitychange',refresh);const timer=setInterval(refresh,30000);window.addEventListener('pagehide',()=>{stopped=true;clearInterval(timer);},{once:true});refresh();
 })();

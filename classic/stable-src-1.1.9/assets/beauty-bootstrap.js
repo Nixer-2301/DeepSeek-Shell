@@ -67,11 +67,12 @@
         if(!button.title)button.title=button.textContent.trim();
       }
     }
+    function scheduleComposer(){schedule('composer');}
     function focusComposer(event){
-      if(event.target===composer?.input){editing=true;schedule();}
+      if(event.target===composer?.input){editing=true;scheduleComposer();}
     }
     function blurComposer(){
-      requestAnimationFrame(()=>{if(composer&&!composer.box.contains(document.activeElement)){editing=false;schedule();}});
+      requestAnimationFrame(()=>{if(composer&&!composer.box.contains(document.activeElement)){editing=false;scheduleComposer();}});
     }
     function resizeComposer(){
       const viewport=window.visualViewport;if(viewport&&Math.abs(viewport.scale-1)>.05)return;
@@ -79,7 +80,7 @@
       if(viewportWidth!==innerWidth){viewportWidth=innerWidth;viewportHeight=height;keyboardOpen=false;}
       else if(viewportHeight-height>100){keyboardOpen=true;if(document.activeElement===composer?.input)editing=true;}
       else if(keyboardOpen){keyboardOpen=false;editing=false;}
-      viewportHeight=Math.max(viewportHeight,height);schedule();
+      viewportHeight=Math.max(viewportHeight,height);if(mode==='claude')scheduleComposer();
     }
     const svg=body=>'url("data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="black" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">'+body+'</svg>')+'")';
     const actionIcons=[
@@ -100,8 +101,13 @@
         yield* el.querySelectorAll(selector);
       }
     }
+    const composerSelector='[data-shell-composer-compact]';
     function obsolete(el,seen,scopes){
-      return !el.isConnected||(!seen.has(el)&&(!scopes||scopes.has(el.closest(virtualRow))));
+      if(!el.isConnected)return true;
+      if(seen.has(el))return false;
+      if(!scopes)return true;
+      const owner=el.closest(virtualRow+','+composerSelector);
+      return scopes.has(owner)||(!owner&&el.getAttribute('data-shell-beauty-icon')==='send');
     }
     function decorateActions(scopes){
       const seenIcons=new Set(),seenToolbars=new Set();
@@ -123,18 +129,24 @@
     function animateChatgptText(bubble){
       if(chatgptCharStates.has(bubble)&&!dirtyBubbles.delete(bubble))return;
       if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches)return;
+      // Keep optional effects bounded, including highly fragmented Markdown.
+      if(chatgptCharStates.get(bubble)===null)return;
       for(const span of activeChatgptChars)if(!span.isConnected)activeChatgptChars.delete(span);
       for(const span of bubble.querySelectorAll('[data-shell-chatgpt-char]'))if(splitCharacters(span.textContent).length!==1)span.replaceWith(...span.childNodes);
       const walker=document.createTreeWalker(bubble,NodeFilter.SHOW_TEXT,{acceptNode(node){
         return node.parentElement?.closest('pre,code,svg,math,button')?NodeFilter.FILTER_REJECT:NodeFilter.FILTER_ACCEPT;
       }}),nodes=[];let current='';
-      while(walker.nextNode()){const node=walker.currentNode;nodes.push(node);current+=node.nodeValue||'';}
+      while(walker.nextNode()){
+        const node=walker.currentNode;
+        if(nodes.length===128||current.length+node.length>4096){chatgptCharStates.set(bubble,null);return;}
+        nodes.push(node);current+=node.nodeValue||'';
+      }
       const previous=chatgptCharStates.get(bubble);
       if(previous===current)return;
       chatgptCharStates.set(bubble,current);
       // Animate short append-only deltas. History mounts, recycled rows and
       // Markdown rewrites must not create thousands of temporary inline spans.
-      if(previous===undefined||current.length-previous.length>256||!current.startsWith(previous))return;
+      if(previous==null||current.length-previous.length>256||!current.startsWith(previous))return;
       let offset=0,stagger=0;
       for(const node of nodes){
         const text=node.nodeValue||'',start=offset;offset+=text.length;
@@ -193,9 +205,32 @@
     const validColor=s=>/^#[0-9a-f]{6}$/i.test(s||'');
     function persist(){try{localStorage.setItem(KEY,JSON.stringify({...saved,messageBeautyVersion:3,beautyMode:mode,linkedMode:!!mode&&mode!=='ios_sms',iosSmsMode:mode==='ios_sms',beautyProfiles:profiles,bubbleColors:colors}));}catch{}}
     function avatar(role){return runtime.beautyAvatarUrls[mode+':'+role]||'data:image/svg+xml,'+encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="24" fill="#e9edf5"/><g fill="none" stroke="#6e7e95" stroke-width="5" stroke-linecap="round"><circle cx="48" cy="34" r="13"/><path d="M24 75c0-30 48-30 48 0"/></g></svg>');}
+    let fontStyle,fontRequest;
+    function ensureFonts(){
+      if(mode!=='claude'||fontRequest||fontStyle||typeof window.ShellHost?.beautyFonts!=='function')return;
+      fontRequest=Promise.resolve().then(()=>window.ShellHost.beautyFonts()).then(css=>{
+        if(!active||mode!=='claude'||typeof css!=='string'||!css)return;
+        fontStyle=document.createElement('style');
+        fontStyle.textContent=css;
+        (document.head||root).append(fontStyle);
+      }).catch(()=>{}).finally(()=>{fontRequest=null;});
+    }
+    // A data URL may be larger than all the visible messages combined.
+    // Share one CSS value per role rather than parsing it for each row.
+    const appliedAvatar={};
+    function syncAvatars(){
+      const visible=mode&&mode!=='claude'&&mode!=='chatgpt';
+      for(const role of ['user','assistant']){
+        const url=visible?avatar(role):'';
+        if(appliedAvatar[role]===url)continue;
+        const key='--shell-beauty-avatar-'+role;
+        if(/^(data:image\/(?:jpeg|png|webp|svg\+xml)[;,]|https:\/\/)/i.test(url))root.style.setProperty(key,'url('+JSON.stringify(url)+')');
+        else root.style.removeProperty(key);
+        appliedAvatar[role]=url;
+      }
+    }
     function forget(row,record){
       for(const a of ['data-shell-beauty-row','data-shell-beauty-name'])row.removeAttribute(a);
-      for(const v of ['--shell-beauty-avatar'])row.style.removeProperty(v);
       record.bubble.removeAttribute('data-shell-beauty-bubble');marked.delete(row);
     }
     function decorate(){
@@ -203,7 +238,7 @@
       const scopes=fullRefresh?null:new Set(dirtyRows);
       fullRefresh=false;dirtyRows.clear();
       if(!scopes){
-        syncObserver();
+        syncObserver();syncAvatars();ensureFonts();
         if(mode){if(root.getAttribute('data-shell-beauty')!==mode)root.setAttribute('data-shell-beauty',mode);}else root.removeAttribute('data-shell-beauty');
         for(const role of ['user','assistant']){const k='--shell-beauty-'+role;if(validColor(colors[role]))root.style.setProperty(k,colors[role]);else root.style.removeProperty(k);}
       }
@@ -211,7 +246,7 @@
       composerDirty=false;
       if(scopes&&!scopes.size)return;
       if(mode==='claude')decorateClaudeThinking(scopes);else if(claudeThinkingStates.size)clearClaudeThinking();
-      const seen=new Set(),avatars={};
+      const seen=new Set();
       if(mode)for(const bubble of elements(scopes,bubbles)){
         if(bubble.closest('form,[role="dialog"],aside,nav,[data-shell-beauty-panel],.ds-think-content,[contenteditable="true"]'))continue;
         const role=bubble.matches('.fbb737a4')?'user':'assistant';
@@ -226,14 +261,13 @@
         if(mode==='chatgpt'&&role==='assistant')animateChatgptText(bubble);
         const name=profiles[mode]?.[role==='user'?'userName':'assistantName']||(role==='user'?'我':'DeepSeek');
         if(row.getAttribute('data-shell-beauty-name')!==name)row.setAttribute('data-shell-beauty-name',name);
-        const url=avatars[role]??=avatar(role);if(/^(data:image\/(?:jpeg|png|webp|svg\+xml)[;,]|https:\/\/)/i.test(url))row.style.setProperty('--shell-beauty-avatar','url('+JSON.stringify(url)+')');
       }
       for(const [row,record] of marked)if(obsolete(row,seen,scopes))forget(row,record);
       decorateActions(scopes);
       for(const span of activeChatgptChars)if(!span.isConnected)activeChatgptChars.delete(span);
     }
     function enqueue(){if(!frame&&active)frame=requestAnimationFrame(decorate);}
-    function schedule(){fullRefresh=true;enqueue();}
+    function schedule(scope){if(scope==='composer')composerDirty=true;else fullRefresh=true;enqueue();}
     function viewportScroll(){
       if(mode==='claude'&&composer&&(keyboardOpen||editing)){composerDirty=true;enqueue();}
     }
@@ -267,7 +301,7 @@
     const api={version:'shell-messages-3',getState:()=>({beautyMode:mode,beautyProfiles:profiles,bubbleColors:colors}),setBeautyMode:setMode,
       openSettings:open,closeSettings:close,setBeautyProfile:(m,p)=>{if(modes.includes(m)){profiles[m]={...profiles[m],...p};schedule();}},
       setConfig:value=>{if(Object.prototype.hasOwnProperty.call(value,'beautyMode'))setMode(value.beautyMode);},
-      uninstall(){active=false;observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();clearComposer();clearChatgptChars();clearClaudeThinking();if(reducedMotionQuery?.removeEventListener)reducedMotionQuery.removeEventListener('change',onReducedMotionChange);else reducedMotionQuery?.removeListener?.(onReducedMotionChange);document.removeEventListener('focusin',focusComposer);document.removeEventListener('focusout',blurComposer);document.removeEventListener('pointerdown',focusComposer);window.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('scroll',viewportScroll);window.removeEventListener('popstate',schedule);for(const [row,record] of marked)forget(row,record);mode='';decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
+      uninstall(){active=false;fontStyle?.remove();observer?.disconnect();if(frame)cancelAnimationFrame(frame);close();clearComposer();clearChatgptChars();clearClaudeThinking();if(reducedMotionQuery?.removeEventListener)reducedMotionQuery.removeEventListener('change',onReducedMotionChange);else reducedMotionQuery?.removeListener?.(onReducedMotionChange);document.removeEventListener('focusin',focusComposer);document.removeEventListener('focusout',blurComposer);document.removeEventListener('pointerdown',focusComposer);window.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('resize',resizeComposer);window.visualViewport?.removeEventListener('scroll',viewportScroll);window.removeEventListener('popstate',schedule);for(const [row,record] of marked)forget(row,record);mode='';syncAvatars();decorateActions();root.removeAttribute('data-shell-beauty');for(const r of ['user','assistant'])root.style.removeProperty('--shell-beauty-'+r);style.remove();}
     };
     window.__shellMessageBeautyApi=api;
     let observingMode=null;
@@ -280,7 +314,8 @@
       const next=mode==='chatgpt'?'chatgpt':'other';
       if(observingMode===next)return;
       observer.disconnect();
-      observer.observe(document.body,mode==='chatgpt'?{childList:true,characterData:true,subtree:true,attributes:true,attributeFilter:['data-shell-reasoning-active']}:{childList:true,subtree:true,attributes:true,attributeFilter:['data-shell-reasoning-active']});
+      observer.observe(document.body,{childList:true,characterData:mode==='chatgpt',subtree:true,
+        attributes:true,attributeFilter:['data-shell-reasoning-active','data-shell-composer-compact','data-virtual-list-item-key']});
       observingMode=next;
     }
     function start(){
@@ -289,26 +324,43 @@
           const parent=change.target.nodeType===3?change.target.parentElement:change.target;
           if(!parent)continue;
           if(mode==='chatgpt'){
+            if(change.attributeName==='data-virtual-list-item-key'){
+              for(const node of parent.querySelectorAll('.ds-assistant-message-main-content'))chatgptCharStates.delete(node);
+            }
             const bubble=parent.closest('.ds-assistant-message-main-content');
             if(bubble)dirtyBubbles.add(bubble);
             else if(change.type==='characterData')continue;
           }
           if(fullRefresh)continue;
+          if(change.attributeName==='data-shell-composer-compact'){
+            if(mode==='claude'||mode==='chatgpt'){composerDirty=true;dirtyRows.add(parent);}
+            continue;
+          }
           const row=parent.closest(virtualRow);
           if(row){dirtyRows.add(row);continue;}
-          // A list splice has the list as its target, not the affected row.
-          // Fall back to a full pass only for layout changes outside the list.
+          // Rebind the send/stop button without invalidating the chat list.
+          const box=parent.closest(composerSelector);
+          if(box&&!parent.closest(bubbles)){
+            if(mode==='claude')composerDirty=true;
+            if(mode==='claude'||mode==='chatgpt')dirtyRows.add(box);
+            continue;
+          }
           if(change.type==='childList'&&!parent.closest(bubbles)){
-            let onlyRows=true;
             for(const nodes of [change.addedNodes,change.removedNodes])for(const node of nodes){
               if(node.nodeType!==1)continue;
-              if(node.matches(virtualRow))dirtyRows.add(node);else onlyRows=false;
+              if(node.matches(virtualRow)){dirtyRows.add(node);continue;}
+              if(node.matches(composerSelector+',textarea')||node.querySelector('textarea')){
+                composerDirty=true;
+                if(mode==='claude'||mode==='chatgpt')fullRefresh=true;
+              }
+              if(node.matches(bubbles+',.ds-button--primary,[data-shell-reasoning-label]')||
+                 node.querySelector(virtualRow+','+bubbles+',.ds-button--primary,[data-shell-reasoning-label]'))fullRefresh=true;
             }
-            if(onlyRows)continue;
+            continue;
           }
           fullRefresh=true;
         }
-        if(fullRefresh||dirtyRows.size)enqueue();
+        if(fullRefresh||composerDirty||dirtyRows.size)enqueue();
       });
       syncObserver();schedule();
     }
