@@ -177,11 +177,12 @@
           const stamp=entry.stamp;
           const job={stamp};
           this.warm.set(id,job);
-          job.pages=Promise.resolve().then(()=>host.readHistory({session:id,stamp,start:0,preview:true}))
-            .then(batch=>Array.isArray(batch)&&batch.length===1&&typeof batch[0]==='string'&&batch[0].length<=65536?batch:null)
-            .catch(()=>null);
-          const batch=await job.pages;
-          if(!batch||entry.stamp!==stamp||store.data.sessions[id]!==s)this.warm.delete(id);
+          const batch=await Promise.resolve().then(()=>host.readHistory({session:id,stamp,start:0,preview:true})).catch(()=>null);
+          // Opening the chat takes priority over an unfinished speculative read.
+          if(this.warm.get(id)===job){
+            if(entry.stamp===stamp&&store.data.sessions[id]===s&&Array.isArray(batch)&&batch.length===1&&typeof batch[0]==='string'&&batch[0].length<=65536)job.pages=batch;
+            else this.warm.delete(id);
+          }
         }
         if(candidates.length)window.requestIdleCallback(next);
         else this.warming=false;
@@ -194,7 +195,7 @@
       for(let start=0;rows.length<entry.count;){
         const warm=start===0&&this.warm.get(s.id);
         this.warm.delete(s.id);
-        const cached=warm&&warm.stamp===entry.stamp?await warm.pages:null;
+        const cached=warm&&warm.stamp===entry.stamp?warm.pages:null;
         const batch=cached??await host.readHistory({session:s.id,stamp:entry.stamp,start});
         if(!Array.isArray(batch)||!batch.length)throw Error(saveBlocked);
         let sliceStart=performance.now();
@@ -230,7 +231,9 @@
         removed.push(id);this.deleting.add(id);
       }
       for(const [id,indices] of this.turns)if(sessions[id])for(const i of indices)this.mark(sessions[id],i);
-      for(const s of Object.values(sessions))if(!this.entries.has(s.id))this.mark(s);
+      // The renderer preallocates a spare session. Never persist empty drafts
+      // as a side effect of a checkpoint in a different conversation.
+      for(const s of Object.values(sessions))if(!this.entries.has(s.id)&&s.messages.length)this.mark(s);
       for(const [id,pending] of this.dirty){
         if(!sessions[id])continue;
         const {messages,...meta}=sessions[id],entry=this.entries.get(id)||{count:0};
@@ -288,6 +291,14 @@
     preinjection=new P.Preinjection(store.data.preinjections,save,null);
     if(window.ShellNative?.connected===false)note(error.message);
     else host.notice?.('暂时读不到本机聊天，原数据未被覆盖。请点悬浮球里的「刷新页面」。','warning');
+  });
+  // The renderer can mount its composer before the initial vault migration
+  // completes. Do not start its short network watchdog while still booting.
+  ready.then(()=>{
+    const root=document.getElementById?.('root');
+    if(!root?.hasAttribute?.('data-shell-opening'))return;
+    root.removeAttribute('data-shell-opening');
+    root.removeAttribute('inert');
   });
   const save=()=>{
     if(persistenceError)return Promise.reject(new Error('本机数据处于保护状态，未覆盖原存档'));
@@ -486,11 +497,25 @@
   };
   navigator.sendBeacon=()=>false;
   window.WebSocket=class {constructor(){throw Error('API 模式禁止页面建立外部 WebSocket');}};
+  // The Android attachment-info bridge accepts at most 100 IDs per call.
+  const fileBatchSize=100;
+  async function attachmentBatches(ids,signal){
+    const result=[];
+    for(let start=0;start<ids.length;start+=fileBatchSize){
+      if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+      const batch=await host.attachmentInfo(ids.slice(start,start+fileBatchSize));
+      if(!Array.isArray(batch))throw Error('附件引用不完整，未发送');
+      result.push(...batch);
+    }
+    return result;
+  }
   async function filesReady(ids,signal){
     if(!host.attachmentInfo)throw Error('附件通道不可用，未发送');const deadline=Date.now()+180000;
+    const requested=new Set(ids);
     while(true){
-      if(signal?.aborted)throw new DOMException('Aborted','AbortError');const files=await host.attachmentInfo(ids);
-      if(files.length!==ids.length||files.some(file=>!ids.includes(file.id)))throw Error('附件引用不完整，未发送');
+      const files=await attachmentBatches(ids,signal);
+      if(files.length!==ids.length||new Set(files.map(file=>file?.id)).size!==ids.length||
+        files.some(file=>!file||file.missing||!requested.has(file.id)))throw Error('附件引用不完整，未发送');
       const failed=files.find(file=>!['SUCCESS','PARSING','PENDING'].includes(file.status));if(failed)throw Error(failed.error_message||'附件解析失败，请在本机附件中重试');
       if(files.every(file=>file.status==='SUCCESS'))return files;
       if(Date.now()>deadline)throw Error('附件解析时间较长，请稍后重试；本轮未发送');
@@ -498,17 +523,42 @@
     }
   }
 
-  async function renderHistory(s,metadata,json){
+  // Attachment metadata is optional for display only. One budget covers all
+  // batches, and a late bridge reply cannot change the already rendered view.
+  async function historyFiles(rows,signal){
+    const files=new Map(),ids=new Set();
+    if(!host.attachmentInfo)return files;
+    for(const row of rows)if(Array.isArray(row.ref_file_ids))for(const id of row.ref_file_ids)if(typeof id==='string')ids.add(id);
+    if(!ids.size)return files;
+    const list=[...ids];
+    let timer;
+    const deadline=new Promise(resolve=>{timer=setTimeout(()=>resolve(null),500);});
+    try{
+      for(let start=0;start<list.length&&!signal?.aborted;start+=fileBatchSize){
+        const batch=await Promise.race([host.attachmentInfo(list.slice(start,start+fileBatchSize)),deadline]);
+        if(!Array.isArray(batch))break;
+        for(const file of batch)if(file&&!file.missing&&ids.has(file.id))files.set(file.id,file);
+      }
+    }catch{flow('api_history_files_unavailable',{attachmentCount:list.length});}
+    finally{clearTimeout(timer);}
+    return files;
+  }
+  function unavailableFile(id,info){
+    const old=Array.isArray(info)?info.find(file=>file?.id===id):null;
+    // Never project stale paths, file contents or credentials into a placeholder.
+    return {id,file_name:typeof old?.file_name==='string'&&old.file_name||'附件不可用',
+      file_size:Number.isFinite(old?.file_size)?old.file_size:0,status:'FAILED',retryable:false,signed_path:null};
+  }
+
+  async function renderHistory(s,metadata,json,signal){
     if(config.memoryEnabled===true&&window.ShellConversationMemory){
       const key=config.connection+'|'+s.id;
       window.ShellConversationMemory.register(key,s.title||'API 对话','api')
         .then(()=>window.__shellMemorySnapshot?.(key)).catch(()=>{});
     }
-    const uniqueIds=new Set(),fileMap=new Map();
-    for(const m of s.messages)if(m.ref_file_ids?.length)for(const id of m.ref_file_ids)uniqueIds.add(id);
-    const ids=[...uniqueIds];
-    if(ids.length&&host.attachmentInfo){for(let start=0;start<ids.length;start+=100)for(const file of await host.attachmentInfo(ids.slice(start,start+100)))fileMap.set(file.id,file);}
     const record=store.data.preinjections[s.id],visibleMessages=P.projectInitialization(s.messages,record);
+    const fileMap=await historyFiles(visibleMessages,signal);
+    if(signal?.aborted)throw new DOMException('Aborted','AbortError');
     if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!visibleMessages.length);else clearPending();
     window.ShellToolsAgent?.setView(s.id,visibleMessages,config.connection+'|'+s.id);
     setSearchView(visibleMessages,s.id);
@@ -523,7 +573,10 @@
       // Older API saves predate this renderer flag. Infer it on projection,
       // without rewriting the user's stored messages or model request body.
       if(m.role==='ASSISTANT'&&m.fragments?.some(f=>f.type==='THINK'&&f.content))m.thinking_enabled=true;
-      if(m.ref_file_ids?.length){m.fragments=m.fragments.slice();m.fragments.unshift({type:'FILE',id:-2,files:m.ref_file_ids.map(id=>{const current=fileMap.get(id),previous=attachment_info?.find(file=>file.id===id);return current&&!current.missing?current:{...previous,id,file_name:previous?.file_name||'附件不可用',status:'FAILED',retryable:false,signed_path:null};})});}
+      if(Array.isArray(m.ref_file_ids)&&m.ref_file_ids.length){
+        const files=m.ref_file_ids.map(id=>fileMap.get(id)||unavailableFile(id,attachment_info));
+        m.fragments=[{type:'FILE',id:-2,files},...m.fragments];
+      }
       if(config.retention&&revisions?.length){
         const retention=new P.Retention();retention.revisions=revisions;
         retention.current={text:m.fragments.filter(f=>['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)).map(f=>f.content).join(''),reasoning:m.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('')};
@@ -580,13 +633,21 @@
     }
     if(path==='/api/v0/file/fetch_files'){
       const values=[...url.searchParams.getAll('file_ids'),...url.searchParams.getAll('file_ids[]')];const ids=values.flatMap(s=>s.split(',')).filter(Boolean);
-      if(!host.attachmentInfo)throw Error('附件状态通道不可用');return json({files:await host.attachmentInfo(ids)});
+      if(!host.attachmentInfo)throw Error('附件状态通道不可用');return json({files:await attachmentBatches(ids,signal)});
     }
     if(path==='/api/v0/file/fork_file_task'){
       if(!host.attachmentInfo)throw Error('附件状态通道不可用');return json((await host.attachmentInfo([data.file_id]))[0]);
     }
     const session=()=>store.get(data.chat_session_id||url.searchParams.get('chat_session_id'),config.connection);
-    if(path==='/api/v0/chat_session/create') {if(persistenceError)throw Error(saveBlocked);const s=store.create(config.connection,config.prompt);window.ShellToolsAgent?.setView(s.id,[],config.connection+'|'+s.id);await save();return json({chat_session:store.metadata(s),ttl_seconds:3600});}
+    if(path==='/api/v0/chat_session/create'){
+      if(persistenceError)throw Error(saveBlocked);
+      // The pinned renderer times out creation after 5 s and also calls it
+      // speculatively. A blank draft needs neither a disk write nor a view
+      // change. The first real turn still commits before host.stream().
+      const s=store.create(config.connection,config.prompt);
+      if(!historyCache)await save(); // Legacy hosts still require a full snapshot.
+      return json({chat_session:store.metadata(s),ttl_seconds:3600});
+    }
     const metadata=(s,projected)=>{
       const meta=store.metadata(s),record=store.data.preinjections[s.id];
       if(record){
@@ -607,7 +668,10 @@
     }
     if(path==='/api/v0/chat/history_messages'){
       const s=session();
-      const render=()=>renderHistory(s,metadata,json);
+      const render=()=>{
+        if(signal?.aborted)throw new DOMException('Aborted','AbortError');
+        return renderHistory(s,metadata,json,signal);
+      };
       return historyCache?historyCache.withHistory(s,render):render();
     }
     if(path==='/api/v0/chat_session/update' || path==='/api/v0/chat_session/update_title') {const s=session();historyCache?.mark(s);if(typeof data.title==='string'){s.title=data.title.slice(0,200);if(store.data.preinjections[s.id])store.data.preinjections[s.id].userTitle=s.title;}if(typeof data.pinned==='boolean')s.pinned=data.pinned;s.updated_at=Date.now()/1000;await save();return json({chat_session:metadata(s),title:s.title,chat_session_updated_at:s.updated_at});}
@@ -962,9 +1026,31 @@
         .then(()=>{try{controller.close();}catch{}},e=>{try{controller.error(e);}catch{}});
       return new Response(stream,{headers:{'Content-Type':'text/event-stream'}});
     }
-    const r=await request(method,url.href,body,()=>{},signal);
-    return new Response(r.body,{status:r.status,headers:{'Content-Type':r.type}});
+    try{
+      const r=await request(method,url.href,body,()=>{},signal);
+      return new Response(r.body,{status:r.status,headers:{'Content-Type':r.type}});
+    }catch(error){
+      if(!signal?.aborted&&/^\/api\/v0\/chat\/history_messages\/?$/.test(url.pathname))note(historyProblem(error));
+      throw error;
+    }
   };
+
+  function historyProblem(error){
+    if(error?.message==='会话不属于当前连接')return '当前连接下找不到这段对话，请检查选择的 API 连接。';
+    if(error?.message?.startsWith('读取本机聊天记录超时'))return error.message;
+    if(window.ShellNative?.connected===false)return '页面与 App 的连接已断开，请点悬浮球里的「刷新页面」。';
+    return '本机聊天记录未能完整读取，原记录未更改。请点「重试加载」。';
+  }
+  function preparationProblem(error){
+    const message=error?.message;
+    if(error?.name==='AbortError')return '已停止准备，本条消息未发送。';
+    if(window.ShellNative?.connected===false)return '页面与 App 的连接已断开。请先复制消息，再点悬浮球里的「刷新页面」。';
+    if(persistenceError||message===saveUnconfirmed)return '本条消息未发送。'+saveBlocked;
+    if(message?.startsWith('读取本机聊天记录超时'))return historyProblem(error);
+    // Do not surface raw JavaScript exceptions, URLs or serialized payloads.
+    if(typeof message==='string'&&/^(?:App 响应超时：)?[\u3400-\u9fff，。、：；「」]+$/.test(message)&&message.length<120)return message;
+    return '未能完成发送前检查，本条消息未发送。请稍后重试。';
+  }
 
   class LocalXHR extends EventTarget {
     constructor(){super();this.upload=new EventTarget();this.readyState=0;this.status=0;this.responseText='';this.response=null;this.responseType='';this.timeout=0;this.withCredentials=false;this.headers={};this._epoch=0;}
@@ -981,10 +1067,42 @@
       const start=type=>{if(this.readyState<2){this.status=200;this.statusText='OK';this.contentType=type;this.responseURL=new URL(this.url,location.href).href;this.readyState=2;this.fire('readystatechange');}};
       this.fire('loadstart');
       if(this.timeout)timer=setTimeout(()=>{if(still()&&!completed){this.abortController.abort();this._epoch++;this.readyState=4;this.status=0;this.fire('timeout');this.fire('loadend');}},this.timeout);
-      request(this.method,this.url,body,part=>{if(!still())return;start('text/event-stream');this.responseText+=part;this.response=this.responseText;this.readyState=3;this.fire('readystatechange');this.fire('progress');},this.abortController.signal).then(r=>{
-        if(!still())return;completed=true;clearTimeout(timer);start(r.type);this.responseText+=r.body;
-        this.response=this.responseType==='json'?JSON.parse(this.responseText):this.responseText;this.readyState=4;this.fire('readystatechange');this.fire('load');this.fire('loadend');
-      },error=>{if(!still())return;completed=true;clearTimeout(timer);if(new URL(this.url,location.href).origin===location.origin)note(error.message);this.status=0;this.readyState=4;this.fire('readystatechange');this.fire('error');this.fire('loadend');});
+      const progress=part=>{
+        if(!still())return;
+        start('text/event-stream');this.responseText+=part;this.response=this.responseText;
+        this.readyState=3;this.fire('readystatechange');this.fire('progress');
+      };
+      const complete=r=>{
+        if(!still())return;
+        completed=true;clearTimeout(timer);start(r.type);this.responseText+=r.body;
+        this.response=this.responseType==='json'?JSON.parse(this.responseText):this.responseText;
+        this.readyState=4;this.fire('readystatechange');this.fire('load');this.fire('loadend');
+      };
+      request(this.method,this.url,body,progress,this.abortController.signal).then(complete,error=>{
+        if(!still())return;
+        completed=true;clearTimeout(timer);
+        const url=new URL(this.url,location.href),path=url.pathname.replace(/\/+$/,'');
+        if(url.origin===location.origin&&this.readyState===1){
+          // Before "ready" there is no model stream to fail. The pinned
+          // renderer maps an XHR error (and even an empty SSE close) to a
+          // network warning. A hint is its explicit pre-send failure protocol.
+          if(/^\/api\/v0\/chat\/(completion|regenerate|continue|edit_message)$/.test(path)){
+            const content=preparationProblem(error);
+            progress(P.frame('hint',{type:'error',content,clear_response:false})+
+              P.frame('close',{click_behavior:persistenceError?'none':'retry'}));
+            return complete({type:'text/event-stream',body:''});
+          }
+          if(path==='/api/v0/chat/history_messages'||path==='/api/v0/chat_session/create'){
+            const message=path.endsWith('/create')?saveBlocked:historyProblem(error);
+            note(message);
+            this.status=409;this.statusText='Conflict';this.contentType='application/json';
+            this.responseURL=url.href;this.readyState=2;this.fire('readystatechange');
+            return complete({type:'application/json',body:JSON.stringify({code:409,msg:message,data:null})});
+          }
+        }
+        if(url.origin===location.origin)note(error.message);
+        this.status=0;this.readyState=4;this.fire('readystatechange');this.fire('error');this.fire('loadend');
+      });
     }
     abort(){if(this.abortController&&!this.abortController.signal.aborted&&this.readyState!==4){this.abortController.abort();this._epoch++;this.readyState=0;this.status=0;this.fire('abort');this.fire('loadend');}else this._epoch++;}
   }

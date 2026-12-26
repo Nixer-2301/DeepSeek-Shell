@@ -1298,6 +1298,11 @@
 
     .line 112
     .line 113
+    # Load the scoped index once, not once per ID on the shared disk queue.
+    if-eqz v6, :cond_2
+    iget-object v11, p0, Lcom/local/deepseekshell/MainActivity;->attachments:Lcom/local/deepseekshell/g;
+    invoke-virtual {v11, v0}, Lcom/local/deepseekshell/g;->attachmentSnapshot(Ljava/lang/String;)Lorg/json/JSONObject;
+    move-result-object v0
     move v6, v9
 
     .line 114
@@ -1325,11 +1330,7 @@
 
     .line 124
     :try_start_2
-    iget-object v11, p0, Lcom/local/deepseekshell/MainActivity;->attachments:Lcom/local/deepseekshell/g;
-
-    .line 125
-    .line 126
-    invoke-virtual {v11, v0, v10}, Lcom/local/deepseekshell/g;->h(Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONObject;
+    invoke-static {v0, v10}, Lcom/local/deepseekshell/g;->attachmentFromSnapshot(Lorg/json/JSONObject;Ljava/lang/String;)Lorg/json/JSONObject;
 
     .line 127
     .line 128

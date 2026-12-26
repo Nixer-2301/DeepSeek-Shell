@@ -163,6 +163,34 @@ async function saveRecovery(){
  }
 }
 
+async function historyReadRecovery(){
+ const history={session:'fixture',start:2,stamp:'version'};
+ for(const outcome of ['late','retry','missing','disconnect']){
+  const {host,native,requests,timers,tick,reply}=saveFixture();
+  const read=host.readHistory(history);
+  tick(4000);
+  assert.deepEqual(requests.map(r=>r.action),['load','load']);
+  for(const r of requests)assert.deepEqual(r.history,history);
+  assert.notEqual(requests[0].id,requests[1].id);
+  if(outcome==='disconnect'){
+   native.ondisconnect(Error('disconnected'));await assert.rejects(read,/disconnected/);
+  }else if(outcome==='missing'){
+   tick(26000);await assert.rejects(read,/读取本机聊天记录超时/);
+  }else{
+   const first=outcome==='late'?0:1;
+   reply(requests[first],{pages:['expected']});
+   reply(requests[1-first],{pages:['discard']});
+   assert.deepEqual(Array.from(await read),['expected']);
+  }
+  assert.equal(timers.size,0);
+ }
+ const {host,requests,tick,timers}=saveFixture();
+ const preview=host.readHistory({...history,start:0,preview:true});
+ tick(4000);await assert.rejects(preview,/超时/);
+ assert.equal(requests.length,1);assert.equal(timers.size,0);
+ assert.throws(()=>host.stream('fixture',[{content:'z'.repeat(16_000_000)}],()=>{}),/请求过大/);
+ assert.equal(requests.length,1);
+}
 async function geckoDisconnect(){
  const origin='http://127.0.0.1:1234',listeners=[],requests=[],timers=new Map();
  let sequence=0,disconnect;
@@ -210,7 +238,7 @@ async function geckoDisconnect(){
 async function main(){
  await fixture(false);await fixture(true);await bundledStartup();
  await lostHistoryReply();await unconfirmedHistoryWrite();await officialSaveNotice();
- await bridgeTimeout();await saveRecovery();await geckoDisconnect();
+ await bridgeTimeout();await saveRecovery();await historyReadRecovery();await geckoDisconnect();
  console.log('bridge load: login routing, API/official save verification, timeouts and Gecko disconnect passed');
 }
 main().catch(e=>{console.error(e);process.exitCode=1;});

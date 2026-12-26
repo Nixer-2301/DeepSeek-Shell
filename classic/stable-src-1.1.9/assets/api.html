@@ -8,23 +8,25 @@
   <meta name="referrer" content="no-referrer">
   <title>DeepSeek Shell Free · API</title>
   <style>
-    #root:empty::before, html[data-shell-reading]::after {
+    #root[data-shell-opening] > * { visibility:hidden; }
+    #root[data-shell-opening]::before, #root:empty::before, html[data-shell-reading]::after {
       content:""; position:fixed; pointer-events:none; z-index:2147483600;
       left:0; top:env(safe-area-inset-top,0); width:36%; height:3px; border-radius:2px;
       background:linear-gradient(90deg,transparent,#4d6bfe,#42bfce,transparent);
       animation:shell-read 1.15s ease-in-out infinite;
     }
-    #root:empty::after {
+    #root[data-shell-opening]::after, #root:empty::after {
       content:"正在打开 API 对话…"; position:fixed; top:46%; left:0; right:0;
       text-align:center; color:#77849b; font:14px system-ui,sans-serif;
     }
+    #root[data-shell-opening]::after { content:"正在读取本机聊天记录…"; }
     @keyframes shell-read {from{transform:translateX(-100%)}to{transform:translateX(285%)}}
     @media(prefers-reduced-motion:reduce){
-      #root:empty::before, html[data-shell-reading]::after {animation:none;width:100%}
+      #root[data-shell-opening]::before, #root:empty::before, html[data-shell-reading]::after {animation:none;width:100%}
     }
   </style>
 </head>
-<body><div id="root"></div>
+<body><div id="root" data-shell-opening inert></div>
   <script src="/protocol.js"></script>
   <script src="/bridge.js"></script>
   <script src="/skill-runtime.js"></script>

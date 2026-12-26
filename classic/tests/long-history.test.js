@@ -123,7 +123,103 @@ async function idleWarmup(){
   await removed.post('delete',{chat_session_ids:[removed.id]});
   await idle();assert.equal(removed.reads.length,0);
 }
+function xhr(a,path,data){
+  return new Promise((resolve,reject)=>{
+    const req=new a.window.XMLHttpRequest();
+    req.open(data?'POST':'GET','/api/v0/'+path);
+    req.onload=()=>resolve(req);
+    req.onerror=()=>reject(Error('local failure was reported as a network error'));
+    req.send(data?JSON.stringify(data):undefined);
+  });
+}
+async function draftBeforeWrite(){
+  const {a,post,writes}=paged(2,12,0);
+  const save=a.host.saveHistory;
+  let release,started;
+  const pending=new Promise(resolve=>{started=resolve;});
+  const gate=new Promise(resolve=>{release=resolve;});
+  a.host.saveHistory=async patch=>{started(patch);await gate;return save(patch);};
+  const create=async()=> (await (await post('create',{})).json()).data.biz_data.chat_session.id;
+  const draft=create();
+  await new Promise(r=>setImmediate(r));
+  let timer;
+  const id=await Promise.race([draft,new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('blank chat waited for disk')),1000);})]).finally(()=>clearTimeout(timer));
+  assert.equal(writes.length,0);
+  const turn=xhr(a,'chat/completion',{chat_session_id:id,prompt:'first',ref_file_ids:[]});
+  const patch=await pending;
+  assert.equal(patch.changes.length,1);assert.equal(patch.changes[0].meta.id,id);
+  assert.equal(patch.changes[0].pages[0].rows.length,2);
+  const spare=await create();assert.notEqual(spare,id);
+  assert.equal(a.calls.length,0,'first real turn must wait for its commit');
+  release();const reply=await turn;
+  assert.match(reply.responseText,/fixture answer/);
+  assert.equal(a.calls.length,1);
+  assert.equal(writes.length,2);
+  assert(writes.every(p=>p.changes.every(c=>c.meta.id===id)),'do not save spare sessions');
+  const failed=paged(2,12,0);
+  failed.a.host.saveHistory=async()=>{throw Error('private fixture detail');};
+  const blocked=await xhr(failed.a,'chat/completion',{chat_session_id:failed.id,prompt:'blocked',parent_message_id:2,ref_file_ids:[]});
+  assert.match(blocked.responseText,/event: hint/);
+  assert.match(blocked.responseText,/未发送.*保存/);
+  assert.doesNotMatch(blocked.responseText,/private fixture|网络|event: ready/);
+  assert.equal(failed.a.calls.length,0);
+  assert.equal(failed.a.window.__shellAdapter.status().active,0);
+}
+async function attachmentOutage(){
+  for(const failure of ['reject','missing','pending']){
+    const {a,id,pages,history,writes}=paged(2,12,0);
+    const rows=JSON.parse(pages.get(id)[0]),file='11111111-1111-1111-1111-111111111111';
+    rows[0].ref_file_ids=[file];
+    rows[0].attachment_info=[{id:file,file_name:'old.txt',file_size:42,signed_path:'fixture-path',content:'fixture-private'}];
+    const original=JSON.stringify(rows);pages.get(id)[0]=original;
+    a.host.attachmentInfo=async()=>{
+      if(failure==='reject')throw Error('App 响应超时');
+      if(failure==='pending')return new Promise(()=>{});
+      return [null];
+    };
+    let timer;
+    const result=await Promise.race([history(),new Promise((_,reject)=>{timer=setTimeout(()=>reject(Error('attachment blocked text')),1500);})]).finally(()=>clearTimeout(timer));
+    assert.equal(result.length,2);assert.equal(P.messageText(result[0]),P.messageText(rows[0]));
+    const placeholder=result[0].fragments[0].files[0];
+    assert.equal(placeholder.file_name,'old.txt');assert.equal(placeholder.status,'FAILED');
+    assert.doesNotMatch(JSON.stringify(result),/fixture-private|fixture-path/);
+    assert.equal(pages.get(id)[0],original);assert.equal(writes.length,0);assert.equal(a.notices.length,0);
+    a.host.attachmentInfo=async()=>[null];
+    const blocked=await xhr(a,'chat/completion',{chat_session_id:id,prompt:'attached',parent_message_id:2,ref_file_ids:[file]});
+    assert.match(blocked.responseText,/附件引用不完整/);assert.equal(a.calls.length,0);assert.equal(writes.length,0);
+  }
+}
+async function attachmentBatches(){
+  const {a,id}=paged(2,12,0),sizes=[];
+  const ids=Array.from({length:101},(_,i)=>i.toString(16).padStart(36,'0'));
+  a.host.attachmentInfo=async keys=>{
+    sizes.push(keys.length);
+    return keys.map(key=>({id:key,file_name:'fixture.txt',status:'SUCCESS'}));
+  };
+  const sent=await xhr(a,'chat/completion',{chat_session_id:id,prompt:'many files',parent_message_id:2,ref_file_ids:ids});
+  assert.match(sent.responseText,/fixture answer/);
+  assert.deepEqual(sizes,[100,1]);
+  assert.deepEqual(a.calls[0].messages.at(-1).shell_attachments,ids);
+}
+async function pendingPreview(){
+  const {a,history,reads}=paged(2,12,0);
+  let idle,release;
+  a.window.requestIdleCallback=fn=>{idle=fn;};
+  const read=a.host.readHistory;
+  a.host.readHistory=q=>q.preview?new Promise(resolve=>{release=resolve;}):read(q);
+  await a.window.fetch('/api/v0/chat_session/fetch_page');
+  const warming=idle();await new Promise(r=>setImmediate(r));
+  const opened=history();await new Promise(r=>setImmediate(r));
+  assert.equal(reads.length,1,'a foreground read must not wait for preview');
+  release(['[]']);await warming;
+  assert.equal((await opened).length,2);assert.equal(reads.length,1);
+  const bad=paged(2,12,0);bad.a.host.readHistory=async()=>['[]'];
+  const reply=await xhr(bad.a,'chat/history_messages?chat_session_id='+bad.id);
+  assert.equal(reply.status,409);assert.match(reply.responseText,/本机聊天记录/);
+  assert.equal(bad.writes.length,0);
+}
 async function main(){
+  await draftBeforeWrite();await attachmentOutage();await attachmentBatches();await pendingPreview();
   await idleWarmup();
   boundedBranch();await largeArchive();await concurrentHistory();
   const n=12000,{a,id,reads,writes,pages,history,post}=paged(n,100);

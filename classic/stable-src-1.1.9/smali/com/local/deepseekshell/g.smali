@@ -5517,6 +5517,39 @@
     return-object v2
 .end method
 
+# A fresh, scope-bound index for one attachment-info request only. k() reads
+# the encrypted vault and parses a new JSON object; never cache across calls.
+.method declared-synchronized attachmentSnapshot(Ljava/lang/String;)Lorg/json/JSONObject;
+    .locals 0
+    monitor-enter p0
+    :try_start
+    invoke-direct {p0, p1}, Lcom/local/deepseekshell/g;->k(Ljava/lang/String;)Lorg/json/JSONObject;
+    move-result-object p1
+    monitor-exit p0
+    :try_end
+    .catchall {:try_start .. :try_end} :unlock
+    return-object p1
+    :unlock
+    move-exception p1
+    monitor-exit p0
+    throw p1
+.end method
+
+# Match h()'s ID check and missing-file contract. The caller owns the
+# detached snapshot and only serializes entries selected by the request.
+.method static attachmentFromSnapshot(Lorg/json/JSONObject;Ljava/lang/String;)Lorg/json/JSONObject;
+    .locals 0
+    invoke-static {p1}, Lcom/local/deepseekshell/g;->i(Ljava/lang/String;)V
+    invoke-virtual {p0, p1}, Lorg/json/JSONObject;->optJSONObject(Ljava/lang/String;)Lorg/json/JSONObject;
+    move-result-object p0
+    if-eqz p0, :missing
+    return-object p0
+    :missing
+    new-instance p0, Ljava/io/IOException;
+    invoke-direct {p0}, Ljava/io/IOException;-><init>()V
+    throw p0
+.end method
+
 .method public declared-synchronized h(Ljava/lang/String;Ljava/lang/String;)Lorg/json/JSONObject;
     .locals 0
 

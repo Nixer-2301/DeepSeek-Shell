@@ -106,7 +106,16 @@ $protocolGuard = Get-Content -Raw (Join-Path $source "assets\protocol-guard.js")
 $localServerRoute = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\i1.smali")
 $localAssetRoute = Get-Content -Raw (Join-Path $source "smali\com\local\deepseekshell\MainActivity`$d.smali")
 Assert-True ($protocolGuard.Contains('window.ShellToolsAgent') -and $protocolGuard.Contains('replaceChildren')) "Protocol guard must hide unhandled tags without executing tools"
-Assert-True ($main.Contains('protocol-guard.js') -and $localServerRoute.Contains('protocol-guard.js') -and $localAssetRoute.Contains('protocol-guard.js')) "Protocol guard is not injected in both WebView paths and allowed by both local asset routes"
+# The legacy renderer inlines both scripts in MainActivity. With document
+# caching, verify both entry points and the shared asset loader instead.
+$guardInjected = ([regex]::Matches($main, '"protocol-guard\.js"').Count -ge 2)
+if ($main.Contains('BeautyAssets;->scriptWeb(') -or $main.Contains('BeautyAssets;->scriptGecko(')) {
+    $documents = Get-Content -Raw (Join-Path $module 'com\local\deepseekshell\BeautyAssets.java')
+    $guardInjected = $main.Contains('BeautyAssets;->scriptWeb(') -and $main.Contains('BeautyAssets;->scriptGecko(') -and
+        $documents.Contains('return document(context,false,false,') -and $documents.Contains('return document(context,true,api,') -and
+        $documents.Contains('"protocol-guard.js"') -and $documents.Contains('code.append(bundledScript(context,name))')
+}
+Assert-True ($guardInjected -and $localServerRoute.Contains('protocol-guard.js') -and $localAssetRoute.Contains('protocol-guard.js')) "Protocol guard is not injected in both WebView paths and allowed by both local asset routes"
 Assert-True ((Get-Content -Raw (Join-Path $source "assets\api.html")).Contains('<script src="/protocol-guard.js"></script>')) "API page is missing the protocol fallback script"
 Assert-True ((Get-Content -Raw (Join-Path $PSScriptRoot "..\build-stable.ps1")).Contains('assets/protocol-guard.js')) "APK verification does not require the protocol fallback asset"
 Assert-True ($adapter.Contains('__shellSkillHandle')) "API responses are not connected to SKILL dispatch"

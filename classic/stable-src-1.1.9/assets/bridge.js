@@ -34,7 +34,24 @@
   }
   const documentNonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),b=>b.toString(16).padStart(2,'0')).join('');
   const nextId=()=>'bridge-'+documentNonce+'-'+(++sequence);
-  const timeoutError=action=>Error(action==='save'?'未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。':'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。');
+  const operationLabels={
+    'attachment-info':'读取本机附件信息','attachment-import':'导入附件','attachment-retry':'重新解析附件',
+    'chat-features':'读取聊天设置','prompt-turn-state':'读取本轮提示词设置','local-tool-catalog':'读取本机工具设置',
+    'prompt-resolve':'加载提示词',authorize:'确认发送权限'
+  };
+  function timeoutError(action){
+    if(action==='save')return Error('未确认聊天是否已保存。先复制当前内容，再点悬浮球里的「刷新页面」并核对聊天记录。');
+    if(action==='history')return Error('读取本机聊天记录超时，原记录未更改。请点「重试加载」。');
+    if(action==='load')return Error('读取本机存档超时，原数据未覆盖。请点悬浮球里的「刷新页面」。');
+    const label=operationLabels[action];
+    return Error(label?'App 响应超时：'+label+'未完成。请稍后重试。':'App 响应超时。请先核对操作结果再决定是否重试。若仍无响应，点悬浮球里的「刷新页面」。');
+  }
+  // Android silently drops requests larger than this. In particular, streams
+  // have no request timer, so reject an oversized payload before posting it.
+  function post(wire){
+    if(wire.length>16_000_000)throw Error('本机请求过大，未提交。请缩短消息或减少附件。');
+    ShellNative.postMessage(wire);
+  }
   function finish(p,value,error){
     pending.delete(p.id);
     if(p.probe)pending.delete(p.probe);
@@ -43,7 +60,18 @@
   }
   function expire(p){
     if(!pending.has(p.id))return;
-    if(!p.action.startsWith('tool-diagnostic'))flow('bridge_timeout',{phase:p.action});
+    // A lost page reply must not hold the session's shared loading promise
+    // for two minutes. Race one identical, revision-pinned read. Never retry
+    // a write, attachment operation, model request or speculative preview.
+    if(p.history&&!p.probe){
+      p.probe=nextId();
+      pending.set(p.probe,p);
+      p.timer=setTimeout(()=>expire(p),26000);
+      try{post(JSON.stringify({id:p.probe,action:'load',history:p.history}));}
+      catch{ /* The original read is still pending. */ }
+      return;
+    }
+    if(!p.action.startsWith('tool-diagnostic'))flow('bridge_timeout',{phase:p.history?'history':p.action});
     if(p.action==='save'&&!p.probe){
       // The original write may still be on the disk queue. Race its reply
       // against one scoped, read-only check, never a second write.
@@ -55,26 +83,29 @@
         return;
       }catch{ /* The port may have closed before the check was posted. */ }
     }
-    finish(p,null,timeoutError(p.action));
+    finish(p,null,timeoutError(p.history?'history':p.action));
   }
   function send(action,data,callback,archiveJson){const id=nextId();const request={...data,id,action};
     const trace=!action.startsWith('tool-diagnostic');
     if(trace)flow('bridge_start',{phase:action,contextCount:Array.isArray(data?.messages)?data.messages.length:0});
-    if(callback){pending.set(id,{callback,action,started:flowNow(),chunks:0});try{ShellNative.postMessage(JSON.stringify(request));}catch(error){pending.delete(id);if(trace)flow('bridge_error',{phase:action,errorType:error.name});throw error;}return id;}
+    if(callback){pending.set(id,{callback,action,started:flowNow(),chunks:0});try{post(JSON.stringify(request));}catch(error){pending.delete(id);if(trace)flow('bridge_error',{phase:action,errorType:error.name});throw error;}return id;}
     return new Promise((resolve,reject)=>{
       const p={id,resolve,reject,action,started:flowNow()};
-      p.timer=setTimeout(()=>expire(p),['load','web-search-consent','continuation-consent','speech-tts'].includes(action)?120000:15000);
+      const history=action==='load'&&data.history;
+      if(history&&!history.preview)p.history={...history};
+      const timeout=history?4000:['load','web-search-consent','continuation-consent','speech-tts'].includes(action)?120000:15000;
+      p.timer=setTimeout(()=>expire(p),timeout);
       pending.set(id,p);
       try{
         const wire=archiveJson===undefined?JSON.stringify(request):JSON.stringify({id,action}).slice(0,-1)+',"data":'+archiveJson+'}';
-        ShellNative.postMessage(wire);
+        post(wire);
       }catch(error){if(trace)flow('bridge_error',{phase:action,errorType:error.name});finish(p,null,error);}
     });
   }
   ShellNative.onmessage=e=>{let value;try{value=JSON.parse(e.data);}catch{return;}if(value.id==='dss-native-diagnostic'&&value.type==='diagnostic'){flow(value.event,value.data||{});return;}const p=pending.get(value.id);if(!p)return;
     if(p.action&&!p.action.startsWith('tool-diagnostic')){if(value.type==='data')p.chunks++;if(value.type!=='data'||p.chunks===1||p.chunks%50===0)flow('bridge_reply',{phase:p.action,durationMs:Math.round(flowNow()-p.started),chunkCount:p.chunks||0,httpStatus:Number.isInteger(value.httpStatus)?value.httpStatus:undefined,completed:['end','error','cancel'].includes(value.type),errorType:value.type==='error'?'NativeError':'None'});}
     if(p.callback){p.callback(value);if(['end','error','cancel'].includes(value.type))pending.delete(value.id);}
-    else if(value.id===p.probe){
+    else if(p.action==='save'&&value.id===p.probe){
       if(value.type!=='result'||value.saveReceipt!==p.id)finish(p,null,timeoutError('save'));
       else finish(p,{...value,id:p.id});
     }else finish(p,value,value.type==='error'?Error(value.message):null);
@@ -91,8 +122,8 @@
       }else request.reject(error);
     }
   };
-  // A WebView reload can replace the native reply port during startup. Only
-  // this read-only operation may race one replacement read; never retry writes.
+  // A WebView reload can replace the native reply port during startup.
+  // Startup and version-pinned history reads may race one replacement read.
   function loadConfig(){return new Promise((resolve,reject)=>{
     let settled=false,failures=0;
     const success=value=>{if(settled)return;settled=true;clearTimeout(retry);resolve(value);};
