@@ -1,0 +1,9 @@
+// Exercise the migration-only Activity on the existing Robolectric test classpath.
+gradle.projectsEvaluated {
+    allprojects { p ->
+        if (p.plugins.hasPlugin('java')) {
+            p.sourceSets.test.java.srcDir('../../../migration-src')
+            p.sourceSets.test.java.srcDir('../../../migration-tests')
+        }
+    }
+}

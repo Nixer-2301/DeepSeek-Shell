@@ -7,8 +7,10 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.*;
 import android.provider.Settings;
+import android.util.AtomicFile;
 import android.widget.Toast;
 import java.io.*;
+import java.nio.charset.StandardCharsets;
 import java.lang.reflect.*;
 import java.util.*;
 import org.json.*;
@@ -152,6 +154,62 @@ public final class LegacyBackupMigration {
       for(int i=0;i<existing.length();i++)ids.add(existing.getJSONObject(i).optString("id"));
       for(int i=0;i<skills.length();i++){JSONObject item=skills.getJSONObject(i);if(ids.contains(item.getString("id")))continue;SkillStore.save(context,item.getString("id"),item.optString("name","SKILL"),item.getString("content"),item.optString("source","import"));ids.add(item.getString("id"));count++;}
     }
+    count+=restorePreferences(context,backup.data.optJSONObject("preferences"));
+    count+=restoreContinuations(context,backup.data.optJSONObject("continuations"));
+    count+=StickerLibraryStore.importArchive(context,backup.data.optJSONArray("stickers"),backup.stickerFiles);
     return count;
+  }
+  private static int restorePreferences(Context context,JSONObject archive) throws Exception {
+    if(archive==null)return 0;
+    int count=0;
+    for(Iterator<String> files=archive.keys();files.hasNext();){
+      String name=files.next();JSONObject values=archive.getJSONObject(name);
+      SharedPreferences target=context.getSharedPreferences(name,Context.MODE_PRIVATE);
+      Map<String,?> current=target.getAll();SharedPreferences.Editor edit=target.edit();int added=0;
+      for(Iterator<String> keys=values.keys();keys.hasNext();){
+        String key=keys.next();if(current.containsKey(key)||LegacyBackupArchive.apiKeyField(key))continue;
+        JSONObject item=values.getJSONObject(key);String type=item.getString("type");Object value=item.get("value");
+        if("string".equals(type))edit.putString(key,(String)value);
+        else if("boolean".equals(type))edit.putBoolean(key,(Boolean)value);
+        else if("int".equals(type))edit.putInt(key,((Number)value).intValue());
+        else if("long".equals(type))edit.putLong(key,((Number)value).longValue());
+        else if("float".equals(type))edit.putFloat(key,((Number)value).floatValue());
+        else if("string-set".equals(type)){
+          JSONArray array=(JSONArray)value;HashSet<String> set=new HashSet<>();
+          for(int i=0;i<array.length();i++)set.add(array.getString(i));
+          edit.putStringSet(key,set);
+        }else throw new IOException("备份设置类型无效");
+        added++;
+      }
+      if(added>0){if(!edit.commit())throw new IOException("应用设置未能恢复："+name);count+=added;}
+    }
+    return count;
+  }
+  private static int restoreContinuations(Context context,JSONObject incoming) throws Exception {
+    if(incoming==null||incoming.optJSONObject("conversations")==null)return 0;
+    JSONObject source=incoming.getJSONObject("conversations");
+    if(source.length()==0)return 0;
+    if(!access(context))throw new IOException("导入 API 续聊需要 Documents 访问权限");
+    File documents=Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS);
+    if(!documents.isDirectory()&&!documents.mkdirs())throw new IOException("无法创建 Documents 目录");
+    File path=new File(documents,"DeepSeek-Shell-API-continuations.json");AtomicFile file=new AtomicFile(path);
+    JSONObject data;
+    try{data=new JSONObject(new String(file.readFully(),StandardCharsets.UTF_8));}
+    catch(FileNotFoundException missing){
+      if(path.exists()||new File(path.getPath()+".bak").exists())throw missing;
+      data=new JSONObject().put("schema",1).put("conversations",new JSONObject());
+    }
+    if(data.optInt("schema")!=1||data.optJSONObject("conversations")==null)throw new IOException("本机 API 续聊归档格式无效");
+    JSONObject current=data.getJSONObject("conversations");int added=0;
+    for(Iterator<String> keys=source.keys();keys.hasNext();){
+      String key=keys.next();if(!current.has(key)){current.put(key,source.get(key));added++;}
+    }
+    if(added==0)return 0;
+    byte[] encoded=data.toString().getBytes(StandardCharsets.UTF_8);
+    if(encoded.length>LegacyBackupArchive.MAX_ENTRY)throw new IOException("API 续聊归档超过大小上限");
+    java.io.FileOutputStream output=null;
+    try{output=file.startWrite();output.write(encoded);file.finishWrite(output);output=null;}
+    finally{if(output!=null)file.failWrite(output);}
+    return added;
   }
 }

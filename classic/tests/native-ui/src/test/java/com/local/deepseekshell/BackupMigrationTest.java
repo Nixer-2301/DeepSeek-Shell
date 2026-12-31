@@ -34,7 +34,9 @@ public class BackupMigrationTest {
   }
   static void put(ZipOutputStream z,String name,String value)throws Exception{z.putNextEntry(new ZipEntry(name));z.write(value.getBytes(StandardCharsets.UTF_8));z.closeEntry();}
   static JSONObject data()throws Exception{return new JSONObject().put("schema",1).put("skills",new JSONArray().put(new JSONObject().put("id",SKILL).put("name","Fixture skill").put("content","# safe fixture")))
-    .put("memories",new JSONArray().put(new JSONObject().put("id",MEMORY).put("text","Fixture memory").put("source","ai").put("createdAt",1234)));}
+    .put("memories",new JSONArray().put(new JSONObject().put("id",MEMORY).put("text","Fixture memory").put("source","ai").put("createdAt",1234)))
+    .put("preferences",new JSONObject().put("shell_migration_fixture",new JSONObject().put("theme",new JSONObject().put("type","string").put("value","dark"))))
+    .put("continuations",new JSONObject().put("schema",1).put("conversations",new JSONObject())).put("stickers",new JSONArray());}
   static Map<String,String> records() throws Exception {
     Map<String,String> r=new LinkedHashMap<>();
     r.put("api-sessions-"+OLD,"{\"schema\":1,\"counter\":9,\"sessions\":{\"imported\":{\"id\":\"imported\",\"messages\":[]}}}");
@@ -52,6 +54,7 @@ public class BackupMigrationTest {
       JSONObject api=new JSONObject(vault.d("api-sessions-"+CURRENT));assertEquals(2,api.getJSONObject("sessions").length());assertTrue(api.getJSONObject("sessions").has("keep"));assertEquals(9,api.getInt("counter"));
       JSONObject config=new JSONObject(vault.d("config-"+CURRENT));assertEquals("restored prompt",config.getString("prompt"));assertEquals("official",config.getString("mode"));assertEquals("existing-fixture",config.getString("key"));
       assertTrue(new JSONObject(vault.d("official-retention-"+CURRENT)).getJSONObject("records").has("old-official"));
+      assertEquals("dark",c.getSharedPreferences("shell_migration_fixture",0).getString("theme",""));
       assertEquals(1,MemoryStore.list(c).length());assertEquals("ai",MemoryStore.list(c).getJSONObject(0).getString("source"));assertEquals(3,SkillStore.list(c).length());
       assertEquals(0,LegacyBackupMigration.restore(c,vault,CURRENT,new JSONObject().put("prompt",""),b));
       trace("H4","post-fix-zip-restore","\"runId\":\"post-fix\",\"extractedBeforeImport\":true,\"importedRecords\":"+count+",\"existingPreserved\":true,\"repeatImportAddsNothing\":true,\"memoryAndSkillsRestored\":true");

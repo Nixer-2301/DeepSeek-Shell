@@ -12,6 +12,7 @@ final class LegacyBackupArchive implements AutoCloseable {
   static final long MAX_ENTRY=64L*1024*1024, MAX_TOTAL=128L*1024*1024;
   final File directory;
   final LinkedHashMap<String,File> records=new LinkedHashMap<>();
+  final LinkedHashMap<String,File> stickerFiles=new LinkedHashMap<>();
   JSONObject data;
   private LegacyBackupArchive(File directory){this.directory=directory;}
 
@@ -29,6 +30,10 @@ final class LegacyBackupArchive implements AutoCloseable {
         ||key.matches("(attachments|background|ball-image)-([a-f0-9]{40}|[a-f0-9]{64})")
         ||key.matches("attachment-(content|source)-[a-f0-9-]{36}");
   }
+  static boolean apiKeyField(String key){
+    String normalized=key.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]","");
+    return normalized.equals("key")||normalized.contains("apikey");
+  }
   static LegacyBackupArchive extract(InputStream stream,File cache) throws Exception {
     LegacyBackupArchive result=new LegacyBackupArchive(Files.createTempDirectory(cache.toPath(),"shell-restore-").toFile());
     try {
@@ -41,13 +46,17 @@ final class LegacyBackupArchive implements AutoCloseable {
             throw new IOException("备份路径或项目数量无效");
           if(entry.isDirectory()){if(!name.equals("vault/"))throw new IOException("备份目录无效");continue;}
           boolean meta=name.equals("data.json")||name.equals("manifest.json");
+          boolean sticker=name.matches("stickers/[a-f0-9-]{36}\\.img");
           String key="";
           if(!meta){
-            if(!name.startsWith("vault/")||!(name.endsWith(".json")||name.endsWith(".bin")))throw new IOException("不是支持的 Shell ZIP");
-            key=name.substring(6,name.lastIndexOf('.'));
-            if(!recordKey(key))throw new IOException("备份包含不支持的记录");
-            boolean binary=key.startsWith("background-")||key.startsWith("ball-image-")||key.startsWith("attachment-source-");
-            if(binary!=name.endsWith(".bin"))throw new IOException("备份记录类型不匹配");
+            if(sticker)key=name.substring("stickers/".length(),name.length()-".img".length());
+            else{
+              if(!name.startsWith("vault/")||!(name.endsWith(".json")||name.endsWith(".bin")))throw new IOException("不是支持的 Shell ZIP");
+              key=name.substring(6,name.lastIndexOf('.'));
+              if(!recordKey(key))throw new IOException("备份包含不支持的记录");
+              boolean binary=key.startsWith("background-")||key.startsWith("ball-image-")||key.startsWith("attachment-source-");
+              if(binary!=name.endsWith(".bin"))throw new IOException("备份记录类型不匹配");
+            }
           }
           File target=new File(result.directory,name);
           if(!target.getCanonicalPath().startsWith(result.directory.getCanonicalPath()+File.separator))throw new IOException("备份路径越界");
@@ -55,17 +64,31 @@ final class LegacyBackupArchive implements AutoCloseable {
           long bytes=0;
           try(FileOutputStream out=new FileOutputStream(target)){int n;while((n=zip.read(buffer))!=-1){bytes+=n;total+=n;if(bytes>MAX_ENTRY||total>MAX_TOTAL)throw new IOException("备份解压大小超过安全限制");out.write(buffer,0,n);}}
           zip.closeEntry();
-          if(!meta)result.records.put(key,target);
+          if(sticker)result.stickerFiles.put(key,target);
+          else if(!meta)result.records.put(key,target);
         }
       }
       JSONObject manifest=json(new File(result.directory,"manifest.json"));
       result.data=json(new File(result.directory,"data.json"));
       if(manifest.optInt("schema")!=1||manifest.optJSONArray("records")==null||result.data.optInt("schema")!=1
           ||result.data.optJSONArray("skills")==null||result.data.optJSONArray("memories")==null)throw new IOException("备份格式版本无效");
+      if(result.data.has("preferences")&&!(result.data.opt("preferences") instanceof JSONObject))throw new IOException("备份设置格式无效");
+      if(result.data.has("continuations")&&!(result.data.opt("continuations") instanceof JSONObject))throw new IOException("备份续聊格式无效");
+      if(result.data.has("stickers")&&!(result.data.opt("stickers") instanceof JSONArray))throw new IOException("备份表情包格式无效");
       JSONArray declared=manifest.getJSONArray("records");
       if(declared.length()!=result.records.size())throw new IOException("备份清单不完整");
       HashSet<String> declaredKeys=new HashSet<>();
       for(int i=0;i<declared.length();i++){String key=declared.getString(i);if(!declaredKeys.add(key)||!result.records.containsKey(key))throw new IOException("备份缺少记录");}
+      JSONArray declaredStickers=manifest.optJSONArray("stickers"),stickerItems=result.data.optJSONArray("stickers");
+      if(manifest.has("stickers")&&declaredStickers==null)throw new IOException("备份表情包清单格式无效");
+      if(declaredStickers==null)declaredStickers=new JSONArray();
+      if(stickerItems==null)stickerItems=new JSONArray();
+      if(declaredStickers.length()!=result.stickerFiles.size())throw new IOException("备份表情包清单不完整");
+      HashSet<String> stickerIds=new HashSet<>();
+      for(int i=0;i<declaredStickers.length();i++){
+        String id=declaredStickers.getString(i);
+        if(!id.matches("[a-f0-9-]{36}")||!stickerIds.add(id)||!result.stickerFiles.containsKey(id))throw new IOException("备份表情包文件缺失");
+      }
       for(Map.Entry<String,File> entry:result.records.entrySet()){
         if(entry.getValue().getName().endsWith(".json")){
           Object value=new JSONTokener(text(entry.getValue())).nextValue();
@@ -82,6 +105,9 @@ final class LegacyBackupArchive implements AutoCloseable {
         }
       }
       validateItems(result.data);
+      validatePreferences(result.data.optJSONObject("preferences"));
+      validateContinuations(result.data.optJSONObject("continuations"));
+      validateStickers(stickerItems,result.stickerFiles);
       return result;
     } catch(Exception error){result.close();throw error;}
   }
@@ -98,8 +124,64 @@ final class LegacyBackupArchive implements AutoCloseable {
       if(kind==1&&total>65536)throw new IOException("备份记忆总量超限");
     }
   }
+  private static void validatePreferences(JSONObject preferences) throws Exception {
+    if(preferences==null)return;
+    if(preferences.length()>512)throw new IOException("备份设置项过多");
+    for(Iterator<String> files=preferences.keys();files.hasNext();){
+      String name=files.next();
+      if(!name.matches("[A-Za-z0-9_-]{1,120}")||name.equals("shell_legacy_zip_restore_v1"))throw new IOException("备份设置名称无效");
+      JSONObject values=preferences.getJSONObject(name);
+      if(values.length()>4096)throw new IOException("单组设置项过多");
+      for(Iterator<String> keys=values.keys();keys.hasNext();){
+        String key=keys.next();JSONObject item=values.getJSONObject(key);String type=item.optString("type");
+        if(key.isEmpty()||key.length()>512||apiKeyField(key))throw new IOException("备份包含 API Key 或无效设置");
+        Object value=item.opt("value");
+        boolean valid=(type.equals("string")&&value instanceof String)
+            ||(type.equals("boolean")&&value instanceof Boolean)
+            ||(type.equals("int")&&value instanceof Number&&((Number)value).doubleValue()==((Number)value).intValue())
+            ||(type.equals("long")&&value instanceof Number&&((Number)value).doubleValue()==((Number)value).longValue())
+            ||(type.equals("float")&&value instanceof Number&&!Double.isNaN(((Number)value).doubleValue())&&!Double.isInfinite(((Number)value).doubleValue()))
+            ||(type.equals("string-set")&&value instanceof JSONArray&&((JSONArray)value).length()<=1024);
+        if(!valid)throw new IOException("备份设置值无效");
+        if(type.equals("string-set")){JSONArray set=(JSONArray)value;for(int i=0;i<set.length();i++)if(!(set.get(i) instanceof String))throw new IOException("备份设置集合无效");}
+      }
+    }
+  }
+  private static void validateContinuations(JSONObject archive) throws Exception {
+    if(archive==null)return;
+    if(archive.optInt("schema")!=1||archive.optJSONObject("conversations")==null)throw new IOException("续聊归档版本无效");
+    JSONObject conversations=archive.getJSONObject("conversations");
+    if(conversations.length()>10000)throw new IOException("续聊数量超过限制");
+    for(Iterator<String> keys=conversations.keys();keys.hasNext();){
+      String key=keys.next();int separator=key.indexOf('|');
+      if(separator<1||separator>160||key.length()-separator-1>160||key.indexOf('|',separator+1)>=0
+          ||!key.substring(0,separator).matches("[^|]{1,160}"))throw new IOException("续聊编号无效");
+      JSONObject record=conversations.getJSONObject(key),branch=record.optJSONObject("branch");
+      if(record.optJSONArray("messages")==null||branch==null||branch.has("approval")||branch.has("approvalKey"))throw new IOException("续聊记录格式无效");
+    }
+  }
+  private static void validateStickers(JSONArray items,Map<String,File> files) throws Exception {
+    if(items==null)items=new JSONArray();
+    if(items.length()!=files.size()||items.length()>150)throw new IOException("备份表情包清单无效");
+    HashSet<String> ids=new HashSet<>();long total=0;
+    for(int i=0;i<items.length();i++){
+      JSONObject item=items.getJSONObject(i);String id=item.getString("id"),mime=item.optString("mime");
+      File file=files.get(id);long bytes=item.optLong("bytes");
+      if(!id.matches("[a-f0-9-]{36}")||!ids.add(id)||file==null||bytes<1||bytes>2L*1024*1024||file.length()!=bytes
+          ||!(mime.equals("image/png")||mime.equals("image/jpeg")||mime.equals("image/webp")||mime.equals("image/gif")))
+        throw new IOException("备份表情包内容无效");
+      total+=bytes;if(total>32L*1024*1024)throw new IOException("备份表情包总量超限");
+      if(item.optString("name").length()>80)throw new IOException("备份表情包名称过长");
+    }
+  }
   boolean hasContent() throws Exception {
     if(data.getJSONArray("skills").length()>0||data.getJSONArray("memories").length()>0)return true;
+    if(data.optJSONArray("stickers")!=null&&data.getJSONArray("stickers").length()>0)return true;
+    JSONObject preferences=data.optJSONObject("preferences");
+    if(preferences!=null&&preferences.length()>0)return true;
+    JSONObject continuations=data.optJSONObject("continuations");
+    if(continuations!=null&&continuations.optJSONObject("conversations")!=null
+        &&continuations.getJSONObject("conversations").length()>0)return true;
     for(Map.Entry<String,File> entry:records.entrySet()){
       String key=entry.getKey();
       if(key.startsWith("api-sessions")){JSONObject rows=json(entry.getValue()).optJSONObject("sessions");if(rows!=null&&rows.length()>0)return true;}
@@ -121,11 +203,24 @@ final class LegacyBackupArchive implements AutoCloseable {
   }
   static JSONObject mergeConfig(JSONObject current,JSONObject incoming,JSONObject defaults) throws Exception {
     JSONObject out=new JSONObject(current.toString());
-    for(Iterator<String> it=incoming.keys();it.hasNext();){String key=it.next(),normalized=key.toLowerCase(Locale.ROOT).replace("_","").replace("-","");
-      if(normalized.equals("mode")||normalized.equals("key")||normalized.equals("endpoint")||normalized.equals("headers")||normalized.matches(".*(token|password|secret|credential|cookie|auth|private|apikey).*"))continue;
-      if(!current.has(key)||String.valueOf(current.opt(key)).equals(String.valueOf(defaults.opt(key))))out.put(key,incoming.get(key));
+    for(Iterator<String> it=incoming.keys();it.hasNext();){String key=it.next();
+      if(apiKeyField(key))continue;
+      if(!current.has(key)||String.valueOf(current.opt(key)).equals(String.valueOf(defaults.opt(key))))out.put(key,stripApiKeys(incoming.get(key)));
     }
     return out;
+  }
+  private static Object stripApiKeys(Object value) throws Exception {
+    if(value instanceof JSONObject){
+      JSONObject source=(JSONObject)value,result=new JSONObject();
+      for(Iterator<String> keys=source.keys();keys.hasNext();){String key=keys.next();if(!apiKeyField(key))result.put(key,stripApiKeys(source.get(key)));}
+      return result;
+    }
+    if(value instanceof JSONArray){
+      JSONArray source=(JSONArray)value,result=new JSONArray();
+      for(int i=0;i<source.length();i++)result.put(stripApiKeys(source.get(i)));
+      return result;
+    }
+    return value;
   }
   static String text(File file) throws Exception {return new String(bytes(file),StandardCharsets.UTF_8);}
   static byte[] bytes(File file) throws Exception {if(file.length()>MAX_ENTRY)throw new IOException("备份项目过大");return Files.readAllBytes(file.toPath());}
