@@ -86,6 +86,26 @@ public class LocalToolsTest {
     static Switch toggle(LocalToolsActivity a,String label){for(Switch v:views(a.getWindow().getDecorView(),Switch.class))if(label.contentEquals(v.getContentDescription()))return v;throw new AssertionError(label);}
     static void configureListener(LocalToolsActivity a){for(TextView v:views(a.getWindow().getDecorView(),TextView.class))if("配置 通知与媒体".equals(String.valueOf(v.getContentDescription()))){v.performClick();return;}throw new AssertionError();}
     static org.robolectric.shadows.ShadowActivity shadowActivity(Activity a){return org.robolectric.shadow.api.Shadow.extract(a);}
+    @Test public void restoredToolChoicesAreOptInAndDoNotEnableNewToolsInTheSameModule() throws Exception {
+        Context c=RuntimeEnvironment.getApplication();
+        JSONObject on=new JSONObject().put("type","boolean").put("value",true);
+        LocalToolModules.stageRestore(c,new JSONObject().put("enabled.calculate",on).put("enabled.sms_send",on));
+        LocalToolsActivity a=Robolectric.buildActivity(LocalToolsActivity.class).create().get();
+        View root=a.getWindow().getDecorView();
+        TextView review=views(root,TextView.class).stream().filter(v->"查看备份中的工具开关".contentEquals(v.getText())).findFirst().get();
+        assertEquals(View.VISIBLE,review.getVisibility());review.performClick();
+        AlertDialog dialog=org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        List<CheckBox> choices=views(dialog.getWindow().getDecorView(),CheckBox.class);
+        assertEquals(2,choices.size());
+        for(CheckBox box:choices){assertFalse(box.isChecked());if("计算与脚本".contentEquals(box.getText()))box.performClick();}
+        assertEquals(1,choices.stream().filter(CheckBox::isChecked).count());
+        assertFalse(LocalToolCatalog.enabled(a,"calculate"));
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).performClick();
+        org.robolectric.shadows.ShadowLooper.idleMainLooper();
+        assertTrue(LocalToolCatalog.enabled(a,"calculate"));assertFalse(LocalToolCatalog.enabled(a,"eval_javascript"));
+        assertFalse(LocalToolCatalog.enabled(a,"sms_send"));assertNull(shadowActivity(a).getLastRequestedPermission());
+        assertEquals(View.GONE,review.getVisibility());a.finish();
+    }
     static void grantListener(Activity a){android.app.NotificationManager manager=(android.app.NotificationManager)a.getSystemService(Context.NOTIFICATION_SERVICE);org.robolectric.shadows.ShadowNotificationManager shadow=org.robolectric.shadow.api.Shadow.extract(manager);shadow.setNotificationListenerAccessGranted(new ComponentName(a,LocalToolNotifications.class),true);}
     @Test public void modulesPartitionEveryToolExactlyOnceAndOnlyEnableTheirMembers() throws Exception {
         Context c=RuntimeEnvironment.getApplication();Set<String> names=new HashSet<>();assertEquals(14,LocalToolModules.ALL.size());

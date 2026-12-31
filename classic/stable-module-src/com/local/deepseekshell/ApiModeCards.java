@@ -56,6 +56,18 @@ public final class ApiModeCards {
             } catch (Exception ignored) {}
         });
         parent.addView(group, new LinearLayout.LayoutParams(-1, -2));
+        android.widget.Switch structured = new android.widget.Switch(activity);
+        structured.setText("结构化回复（JSON Schema）");
+        structured.setTextSize(15);
+        structured.setTextColor(TEXT);
+        structured.setMinHeight(dp(activity, 48));
+        structured.setChecked(ChatFeatures.enabled(activity, ChatFeatures.STRUCTURED));
+        structured.setOnCheckedChangeListener((button, checked) ->
+            ChatFeatures.prefs(activity).edit().putBoolean(ChatFeatures.STRUCTURED, checked).apply());
+        parent.addView(structured, MarketUi.spaced(activity, -2, 10));
+        parent.addView(MarketUi.text(activity,
+            "仅用于独立 API 对话。支持分条回复与并行工具。格式错误时最多补请求一次，可能增加费用。",
+            13, MarketUi.MUTED), MarketUi.spaced(activity, -2, 2));
         parent.addView(MarketUi.text(activity,
             "OpenAI：Chat Completions 或 Responses\nClaude：Anthropic Messages\nGemini：Chat Completions（OpenAI 兼容地址）\n千问：Chat Completions 或 Responses（按模型支持情况）\nMiniMax：Chat Completions 或 Anthropic Messages",
             13,MarketUi.MUTED),MarketUi.spaced(activity,-2,8));

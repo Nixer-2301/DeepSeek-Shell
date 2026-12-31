@@ -43,7 +43,7 @@ async function main(){
  assert.equal(disabled.operations.length,0);
  assert.equal(disabled.requests.length,1);
  assert(!disabled.requests[0].messages.some(m=>m.content.includes('当前对话的记忆资料')));
- assert.equal(disabled.window.__shellArmContextCompact(),false);
+ assert.equal(disabled.window.__shellArmContextCompact(),true);
  const browsing=environment(true),opened=[];
  browsing.window.ShellConversationMemory={register:async()=>opened.push('register')};
  browsing.window.__shellMemorySnapshot=async()=>{opened.push('snapshot');return {revision:0,content:'fixture'};};
@@ -67,12 +67,45 @@ async function main(){
  assert(!a.requests.some(x=>x.id.startsWith('compact-')),'no consent means no organizer model call');
  const tool=P.ToolProtocol.parse('<tool_use>\n{"tool":"memory_summary","arguments":{}}\n</tool_use>');assert.equal(tool.calls[0].function.name,'memory_summary');const r=a.window.ShellToolsAgent.record(a.s.id,999,'',tool.calls);await a.window.ShellToolsAgent.execute(r,'api|'+a.s.id,null,async()=>{});assert.equal(r.results[0].ok,true);assert.equal(r.results[0].result.relations[0].from,'甲');
  for(const options of [{auto:true},{auto:true,bad:true},{auto:true,commitError:true}]){
-  const b=fixture(options);for(let i=0;i<5;i++)await b.send('第'+i+'节 '+('写作设定正文。'.repeat(1900)),b.saved.sessions[b.s.id].current_message_id);
+  const b=fixture(options);const count=options.bad||options.commitError?14:32;
+  for(let i=0;i<count;i++)await b.send('第'+i+'节 '+('设定'.repeat(800)),b.saved.sessions[b.s.id].current_message_id);
+  assert(!b.requests.some(x=>x.id.startsWith('compact-')));
+  assert(b.window.__shellArmContextCompact());
+  await b.send('本次提问',b.saved.sessions[b.s.id].current_message_id);
   assert(b.requests.some(x=>x.id.startsWith('compact-')),'consented long conversation invokes organizer');const record=b.saved.contextCompactions[b.s.id];
   if(options.bad||options.commitError){assert(!record,'failed parse/commit never advances compaction boundary');assert(b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages.some(x=>x.content.includes('第0节')),'old source survives organizer failure');}
-  else {assert(record&&record.workspaceManaged);assert.equal(record.summary,'作品摘要：甲负责乙');const results=b.saved.sessions[b.s.id].messages.flatMap(x=>x.shell_tools?.results||[]);assert(results.some(x=>x.name==='memory_organize'&&x.ok));const messages=b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages;assert(messages.some(x=>x.role==='system'&&x.content.includes('Earlier conversation summary')));assert(messages.some(x=>x.role==='system'&&x.content.includes('当前对话的记忆资料')&&x.content.includes('作品摘要')));}
+  else {
+   assert.equal(record.start,5);assert.equal(record.covered,45);
+   const input=b.requests.find(x=>x.id.startsWith('compact-')).messages[1].content;
+   assert.equal(JSON.parse(input).length,40);assert(!input.includes('第2节 '));assert(!input.includes('第23节 '));
+   assert(input.includes('第3节 ')&&input.includes('第22节 '));
+   const wire=b.requests.at(-1).messages;
+   assert(wire.some(m=>m.content.includes('第2节 '))&&wire.some(m=>m.content.includes('第23节 ')));
+   assert(!wire.some(m=>m.content.includes('第3节 ')));
+   assert(record&&record.workspaceManaged);assert.equal(record.summary,'作品摘要：甲负责乙');const results=b.saved.sessions[b.s.id].messages.flatMap(x=>x.shell_tools?.results||[]);assert(results.some(x=>x.name==='memory_organize'&&x.ok));const messages=b.requests.filter(x=>x.id.startsWith('api-')).at(-1).messages;assert(messages.some(x=>x.role==='system'&&x.content.includes('Earlier conversation summary')));assert(messages.some(x=>x.role==='system'&&x.content.includes('当前对话的记忆资料')&&x.content.includes('作品摘要')));}
  }
- const cancelled=fixture();for(let i=0;i<4;i++)await cancelled.send('旧原文 '+('正文'.repeat(6000)),cancelled.saved.sessions[cancelled.s.id].current_message_id);cancelled.profile.auto=true;
+ const popup=fixture(),dom=popup.context.document,nodes=new Map(),get=dom.getElementById;
+ dom.getElementById=id=>nodes.get(id)||get(id);
+ dom.createElement=()=>({style:{},dataset:{},setAttribute(){},append(...children){this.children=children;},remove(){nodes.delete(this.id);}});
+ dom.body={append(el){nodes.set(el.id,el);}};
+ popup.host.stream=(id,messages,cb)=>queueMicrotask(()=>cb({type:'error',message:'context_length_exceeded'}));
+ await popup.send('overflow');
+ const offer=nodes.get('shell-compact-offer');
+ assert(offer);assert.equal(offer.children[0].textContent,'压缩');
+ offer.children[1].onclick();assert(!nodes.has('shell-compact-offer'));
+ assert.equal(popup.compactions,0);
+ const huge=fixture();
+ for(let i=0;i<5;i++)await huge.send('large'+i+(i>=3?'文'.repeat(105000):''),huge.saved.sessions[huge.s.id].current_message_id);
+ assert.equal(huge.requests.filter(x=>x.id.startsWith('compact-')).length,0);
+ huge.window.__shellArmContextCompact();
+ await huge.send('active question',huge.saved.sessions[huge.s.id].current_message_id);
+ assert(huge.requests.filter(x=>x.id.startsWith('compact-')).length>1);
+ const compacted=huge.saved.contextCompactions[huge.s.id];
+ assert.equal(compacted.start,5);assert.equal(compacted.covered,10);
+ assert(huge.requests.at(-1).messages.some(m=>m.content==='active question'));
+ assert(huge.requests.at(-1).messages.some(m=>m.content==='large2'));
+ assert(!huge.requests.at(-1).messages.some(m=>m.content.startsWith('large3')));
+ const cancelled=fixture();for(let i=0;i<14;i++)await cancelled.send('旧原文 '+('正文'.repeat(6000)),cancelled.saved.sessions[cancelled.s.id].current_message_id);cancelled.profile.auto=true;cancelled.window.__shellArmContextCompact();
  const previousStream=cancelled.host.stream;let organizing=false;cancelled.host.stream=(id,messages,callback)=>{if(id.startsWith('compact-')){organizing=true;return;}previousStream(id,messages,callback);};
  const pending=cancelled.send('触发整理',cancelled.saved.sessions[cancelled.s.id].current_message_id);for(let i=0;!organizing&&i<100;i++)await new Promise(resolve=>setImmediate(resolve));assert(organizing);await cancelled.window.fetch(new Request('http://localhost/api/v0/chat/stop_stream',{method:'POST',body:JSON.stringify({chat_session_id:cancelled.s.id})}));await assert.rejects(pending);assert.equal(cancelled.compactions,0);assert(!cancelled.saved.contextCompactions[cancelled.s.id]);
  const official=environment(true);let officialRevision=1,officialContent='官网作品设定';const ids=[];

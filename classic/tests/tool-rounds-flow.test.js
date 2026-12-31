@@ -30,19 +30,21 @@ function compatibility(){
  assert.equal(repeated.tools[0].function.name,'skill_list');
 }
 async function longSkillResult(){
- const a=environment(),large='a"\\\n'.repeat(20000),origin={message_id:1,content:'参阅技能'};
- a.window.ShellSkills={prompt:async()=>'',list:async()=>'[]',read:async()=>JSON.stringify({ok:true,content:large})};
+ const a=environment(),large='a"\\\n'.repeat(20000)+'END-123',origin={message_id:1,content:'参阅技能'};
+ a.window.ShellSkills={prompt:async()=>'',list:async()=>'[]',read:async(id,likes)=>JSON.stringify({ok:true,content:likes===2?large:large.slice(0,4096),truncated:likes!==2})};
  vm.runInContext(runtime,a.context);
  let result;
  a.host.stream=(id,messages,cb)=>{result=messages.find(m=>m.role==='tool').content;queueMicrotask(()=>{emit(cb,{content:'已读取部分内容'},'stop');cb({type:'end'});});};
  const message={message_id:2,fragments:[]};
  await a.window.ShellToolsAgent.apiTurn({session:'fixture',message,decoder:{text:'',tools:[call('first','skill_read',{id:'a'})]},messages:[],conversation:'api|fixture',save:async()=>{},origin});
  assert.equal(message.shell_tools.phase,'done');
- assert(result.length<=16384);assert(result.endsWith('}'),'large Skill results must remain valid JSON');
- const row=JSON.parse(result);assert(row.ok&&row.truncated&&row.json_prefix);
+ const row=JSON.parse(result);
+ assert.equal(row.result?.content?.length,large.length);
+ assert.equal(row.result.content,large);
+ assert(T.resultText({name:'calculate',ok:true,result:large}).length<=16384);
  const batch=protocolOf(T.continuation(origin,[{index:0,ok:true,name:'skill_read',result:large},{index:1,name:'calculate',ok:true,result:12}])).tool_results;
- assert(JSON.stringify(batch).length<=60000);
- assert(batch[0].truncated);assert.equal(batch[1].result,12,'a large first result must not hide another result');
+ assert.equal(batch[0].result.length,large.length);
+ assert.equal(batch[0].result,large);assert.equal(batch[1].result,12,'a large first result must not hide another result');
 }
 async function apiFailureStatus(){
  const a=environment();let requests=0;

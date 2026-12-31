@@ -6,13 +6,18 @@ import org.json.JSONObject;
 
 /** Testable persona normalization, merge and prompt composition. Never evicts user data. */
 final class PersonaData {
-  static JSONObject normalize(JSONObject value) throws Exception {
+  static String normalizedId(JSONObject value) {
     if (value == null) throw new IllegalArgumentException("人设数据为空");
     String id =
         value.optString("id", value.optString("pid")).trim().toUpperCase(java.util.Locale.ROOT);
     if (value.optBoolean("local")) {
       if (!id.matches("LOCAL-[A-F0-9-]{36}")) throw new IllegalArgumentException("本地人设编号无效");
     } else MarketApi.personaPath(id);
+    return id;
+  }
+
+  static JSONObject normalize(JSONObject value) throws Exception {
+    String id = normalizedId(value);
     String prompt = value.opt("prompt") instanceof String ? value.optString("prompt") : "";
     if (prompt.trim().isEmpty() || prompt.length() > 200000)
       throw new IllegalArgumentException("人设提示词为空或超过 200000 字，未保存");

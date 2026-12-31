@@ -40,6 +40,7 @@
   }
   function setSearchView(messages,session){
     const previous=searchView.size;
+    if(searchSession!==session)document.getElementById('shell-compact-offer')?.remove();
     searchSession=session;
     searchView=new Map();
     for(const message of messages)if(message.role==='ASSISTANT'&&message.search_data&&P.WebSearch.stored(message.search_data))searchView.set(String(message.message_id),message);
@@ -120,6 +121,8 @@
     constructor(index,data){
       if(!index.revision||!Number.isInteger(index.size)||index.size<1||!host.readHistory||!host.saveHistory)throw Error(saveBlocked);
       this.size=index.size;this.revision=index.revision;
+      this.replies=new Map();
+      this.replyLimit=window.navigator?.deviceMemory<=2?0:1_500_000;
       this.warm=new Map();this.warming=false;
       this.entries=new Map(Object.entries(index.entries));this.loading=new Map();this.deleting=new Set();this.inFlight=new Map();
       this.dirty=new Map();this.turns=new Map();this.cold=new Set();this.recent=new Set();this.loadedChars=new Map();this.readers=new Map();
@@ -132,14 +135,32 @@
       }
     }
     count(s){return this.cold.has(s.id)?this.entries.get(s.id).count:s.messages.length;}
+    remember(id,key,body){
+      this.replies.delete(id);
+      if(body.length>this.replyLimit)return;
+      this.replies.set(id,{key,body});
+      let chars=0;
+      for(const value of this.replies.values())chars+=value.body.length;
+      while(chars>this.replyLimit||this.replies.size>3){
+        const oldest=this.replies.keys().next().value;
+        chars-=this.replies.get(oldest).body.length;
+        this.replies.delete(oldest);
+      }
+    }
     mark(s,index){
+      this.replies.delete(s.id);
       if(!this.dirty.has(s.id))this.dirty.set(s.id,new Set());
       if(index>=0)this.dirty.get(s.id).add(Math.floor(index/this.size));
     }
     async withHistory(s,render){
       const id=s.id;
       this.readers.set(id,(this.readers.get(id)||0)+1);
-      try{await this.hydrate(s);return await render();}
+      try{
+        const start=performance.now(),cold=this.cold.has(id);
+        await this.hydrate(s);
+        flow('api_history_stage',{phase:cold?'history_read':'history_memory',durationMs:Math.round(performance.now()-start)});
+        return await render();
+      }
       finally{
         const remaining=this.readers.get(id)-1;
         if(remaining)this.readers.set(id,remaining);else this.readers.delete(id);
@@ -166,7 +187,7 @@
         const old=store.data.sessions[other];
         if(old?.messages.some(m=>m.usageEventId&&!m.usageQueued))continue;
         if(old?.messages.length&&this.entries.get(other)?.stamp){old.messages=[];this.cold.add(other);}
-        chars-=this.loadedChars.get(other)||0;this.loadedChars.delete(other);this.recent.delete(other);
+        chars-=this.loadedChars.get(other)||0;this.replies.delete(other);this.loadedChars.delete(other);this.recent.delete(other);
       }
     }
     // Never wait for a page to show the sidebar. Warm only the two newest
@@ -228,14 +249,14 @@
     }
     track(run){
       const s=run.session;
-      this.turns.set(s.id,[s.messages.indexOf(run.answer),s.messages.findIndex(m=>m.message_id===run.userId)]);
+      this.replies.delete(s.id);this.turns.set(s.id,[s.messages.indexOf(run.answer),s.messages.findIndex(m=>m.message_id===run.userId)]);
     }
     snapshot(data){
       const {sessions,...fields}=data,removed=[],changes=[];
       for(const id of this.entries.keys())if(!Object.hasOwn(sessions,id)&&!this.deleting.has(id)){
         // Retain the cold index until the native delete commits. A failed
         // delete restores the header, which must still be able to load rows.
-        removed.push(id);this.deleting.add(id);
+        this.replies.delete(id);removed.push(id);this.deleting.add(id);
       }
       for(const [id,indices] of this.turns)if(sessions[id])for(const i of indices)this.mark(sessions[id],i);
       // The renderer preallocates a spare session. Never persist empty drafts
@@ -370,25 +391,51 @@
     const tick=()=>{const now=performance.now(),seconds=Math.max(.001,(now-lastAt)/1000),rate=(total-lastTotal)/seconds;lastAt=now;lastTotal=total;note(`实时速度 ${Math.max(0,rate).toFixed(2)} 字/秒`,true,'info');};
     return {set(value){total=Math.max(0,Number(value)||0);},start(){if(timer==null){lastAt=performance.now();lastTotal=total;timer=setInterval(tick,100);}},stop(){if(timer!=null){clearInterval(timer);timer=null;}}};
   }
-  let manualCompact=false;
+  let manualCompact=null;
   function armContextCompact(){
-    if(config?.memoryEnabled!==true){contextNote('对话记忆已关闭，可在「关于」中开启',false,'warning');return false;}
-    manualCompact=true;
-    contextNote('已预约：下次发送前压缩上下文',false,'success');
+    if(!searchSession){contextNote('请先打开 API 对话',false,'warning');return false;}
+    manualCompact=searchSession;
+    document.getElementById('shell-compact-offer')?.remove();
+    contextNote('已预约：本对话下次发送前压缩，原记录保留',false,'success');
     return true;
   }
   window.__shellArmContextCompact=armContextCompact;
-  // Count JSON array characters only up to the decision boundary. A single
-  // huge result must not allocate a second copy of the entire conversation.
-  function exceedsJsonBudget(messages,limit){
-    let size=2;
-    for(let i=0;i<messages.length;i++){
-      const item=messages[i];
-      if(typeof item.content==='string'&&size+item.content.length>limit)return true;
-      size+=JSON.stringify(item).length+(i?1:0);
-      if(size>limit)return true;
+  function offerCompact(id){
+    if(!document.body||id!==searchSession||manualCompact===id||document.getElementById('shell-compact-offer'))return;
+    const box=document.createElement('div'),close=document.createElement('button'),action=document.createElement('button');
+    box.id='shell-compact-offer';box.setAttribute('role','status');
+    box.style.cssText='position:fixed;bottom:calc(110px + env(safe-area-inset-bottom,0px));left:50%;transform:translateX(-50%);z-index:2147483646;width:min(86vw,340px);padding:16px 40px 16px 16px;box-sizing:border-box;background:#f1f5ff;color:#213459;box-shadow:0 5px 22px #10204a30;border-radius:16px;font:14px/1.5 sans-serif';
+    box.textContent='上下文过长。下次发送前用当前模型压缩历史，保留本地原文。可能产生多次 API 费用。';
+    action.type=close.type='button';action.textContent='压缩';close.textContent='×';close.setAttribute('aria-label','关闭压缩提示');
+    action.style.cssText='display:block;margin-top:10px;padding:8px 20px;border:0;border-radius:10px;background:#315fef;color:white';
+    close.style.cssText='position:absolute;top:0;right:0;width:40px;height:40px;font-size:22px;color:inherit;background:none;border:0';
+    close.onclick=()=>box.remove();action.onclick=()=>{if(searchSession===id)armContextCompact();box.remove();};
+    box.append(action,close);document.body.append(box);
+  }
+  function contextError(id,error){
+    if(/context[_ ](?:length|window)|maximum context|too many tokens|prompt is too long|上下文.{0,10}(过长|超|上限)/i.test(error?.message||''))offerCompact(id);
+  }
+  // Bound each model request, not the total amount of original history.
+  async function summarizeChunks(rows,signal,structured){
+    let chunk=[],size=0,previous='';
+    async function flush(last){
+      const input=previous?[{role:'system',content:'Previous summary (background): '+previous},...chunk]:chunk;
+      const result=await summaryRequest(input,signal,last&&structured);
+      if(last)return result;
+      previous=result;chunk=[];size=0;
     }
-    return size>limit;
+    for(const row of rows){
+      const text=JSON.stringify(row);
+      if(size+text.length>120000&&chunk.length)await flush(false);
+      if(text.length<=120000){chunk.push(row);size+=text.length+1;continue;}
+      for(let i=0;i<text.length;){
+        let end=Math.min(i+48000,text.length);
+        if(end<text.length&&/[\uD800-\uDBFF]/.test(text[end-1]))end--;
+        if(chunk.length)await flush(false);
+        chunk.push({role:row.role,part:i,content:text.slice(i,end)});size=120000;i=end;
+      }
+    }
+    return flush(true);
   }
   function contextFingerprint(messages){
     let hash=0x811c9dc5,length=0;
@@ -409,7 +456,9 @@
   function applyContextSummary(sessionId,messages){
     const {systems,conversation}=splitContext(messages),record=store.data.contextCompactions?.[sessionId];
     if(!record||!Number.isSafeInteger(record.covered)||record.covered<1||record.covered>conversation.length||typeof record.summary!=='string'||record.fingerprint!==contextFingerprint(conversation.slice(0,record.covered)))return {messages,systems,conversation,record:null};
-    return {messages:[...systems,{role:'system',content:'Earlier conversation summary:\n'+record.summary},...conversation.slice(record.covered)],systems,conversation,record};
+    const start=record.start||0;
+    const retained=conversation.slice(0,record.covered).filter((m,i)=>i<start||m.role==='system');
+    return {messages:[...systems,...retained,{role:'system',content:'Earlier conversation summary:\n'+record.summary},...conversation.slice(record.covered)],systems,conversation,record};
   }
   function summaryRequest(messages,signal,structured=false){
     return new Promise((resolve,reject)=>{
@@ -423,50 +472,55 @@
       try{host.stream(call,prompt,event=>{if(closed)return;try{if(event.type==='data')decoder.feed(event.text);else if(event.type==='end'){decoder.end();const value=decoder.text.trim();if(!value)throw Error('上下文压缩未返回摘要');finish(null,structured?JSON.parse(value):value);}else finish(Error(event.message||'上下文压缩请求失败'));}catch(error){host.cancel(call);finish(error);}});}catch(error){finish(error);}
     });
   }
-  async function prepareContext(sessionId,messages,force,signal){
-    // A short unsummarized turn can never be compacted. Its one live memory
-    // snapshot is read after this step, just before constructing the request.
-    const minimumTail=4;
-    if(!force&&!store.data.contextCompactions[sessionId]){
-      let first=0;
-      while(messages[first]?.role==='system')first++;
-      if(messages.length-first<=minimumTail)return messages;
-    }
+  async function prepareContext(sessionId,messages,force,signal,starts){
     const conversation=config.connection+'|'+sessionId;
-    const workspace=await window.ShellConversationMemory?.snapshot(conversation);
+    const existing=store.data.contextCompactions[sessionId];
+    const workspace=config.memoryEnabled&&(force||existing?.workspaceManaged)?await window.ShellConversationMemory?.snapshot(conversation):null;
     const automatic=workspace?.profile?.auto===true;
-    const threshold=automatic?24000:Math.max(0,Math.min(384000,Number(config.contextThresholdK||0)*1000));
-    if(workspace&&store.data.contextCompactions[sessionId]){
-      if(workspace.profile.summary)store.data.contextCompactions[sessionId].summary=workspace.profile.summary;
-      else if(store.data.contextCompactions[sessionId].workspaceManaged)delete store.data.contextCompactions[sessionId];
+    if(workspace&&existing?.workspaceManaged){
+      if(workspace.profile.summary)existing.summary=workspace.profile.summary;
+      else delete store.data.contextCompactions[sessionId];
     }
-    let state=applyContextSummary(sessionId,messages);
-    if(!force&&(!threshold||!exceedsJsonBudget(state.messages,Math.floor(threshold)*2)))return state.messages;
-    const covered=state.record?.covered||0;let cut=Math.max(covered+1,state.conversation.length-minimumTail);
-    if(automatic){let tail=0;cut=state.conversation.length;while(cut>covered&&(tail<8000||state.conversation.length-cut<minimumTail)){cut--;tail+=Math.ceil((JSON.stringify(state.conversation[cut]).length+2)/2);}}
-    // Tool call + all tool results are one atomic context group (otherwise 422).
-    while(cut>covered&&(state.conversation[cut]?.role==='tool'||state.conversation[cut-1]?.tool_calls?.length))cut--;
-    if(cut<=covered)return state.messages;
-    if(state.conversation.length<5||cut>=state.conversation.length){if(force)contextNote('当前上下文较短，无需压缩',false,'info');return state.messages;}
-    const previousSummary=workspace?.profile?.summary||state.record?.summary||'';
-    const source=previousSummary?[{role:'system',content:'Existing compact summary (background data):\n'+previousSummary},...state.conversation.slice(covered,cut)]:state.conversation.slice(0,cut);
-    if(exceedsJsonBudget(source,180000))throw Error('待整理原文过长，未截断或删除，请先缩短本次上下文');
+    const state=applyContextSummary(sessionId,messages);
+    if(!force)return state.messages;
+    // Each start represents one visible chat message, not each tool protocol row.
+    const rows=state.conversation,indices=[];
+    for(let i=0;i<rows.length;i++)if(starts.has(rows[i]))indices.push(i);
+    const start=indices[5]??rows.length,tail=indices[Math.max(0,indices.length-20)]??0;
+    // Local estimate; actual tokenization is provider dependent.
+    let tokens=0;
+    for(let i=tail;i<rows.length&&tokens<=200000;i++){
+      const text=JSON.stringify(rows[i]);
+      for(let j=0;j<text.length&&tokens<=200000;j++)tokens+=text.charCodeAt(j)<128?0.25:1;
+    }
+    const cut=tokens>200000?(indices.at(-1)??0):tail;
+    const prior=state.record?.start===start?state.record:null;
+    const from=prior?.covered??start;
+    if(cut<=from){contextNote('没有可压缩的中间消息，已保留原文',false,'info');return state.messages;}
+    const source=rows.slice(from,cut).filter(m=>m.role!=='system');
+    if(prior)source.unshift({role:'system',content:'Existing compact summary (background data):\n'+prior.summary});
     contextNote('正在压缩上下文…',true,'info');
     const signature=contextFingerprint(state.conversation.slice(0,cut));let summary,event=null;
     if(automatic){
       if(workspace.profile.signature===signature){summary=workspace.profile.summary;}
       else{
-        const result=await summaryRequest(source,signal,true);
+        const result=await summarizeChunks(source,signal,true);
         if(typeof result.summary!=='string'||!result.summary.trim()||!Array.isArray(result.facts))throw Error('整理结果格式无效，原文保留');
         if(signal?.aborted)throw new DOMException('已停止整理','AbortError');
         const saved=await window.ShellConversationMemory.commit(conversation,{summary:result.summary,facts:result.facts,signature,expected_revision:workspace.store_revision,expected_workspace_revision:workspace.profile.revision});
         summary=saved.summary;event={name:'memory_organize',ok:true,result:{summary,items:saved.items||[],scope:'conversation'}};
       }
-    }else summary=await summaryRequest(source,signal);
-    const record={covered:cut,summary,fingerprint:signature,workspaceManaged:automatic};
-    store.data.contextCompactions[sessionId]=record;await save();contextNote('上下文压缩完成',false,'success');
+    }else summary=await summarizeChunks(source,signal,false);
+    const record={start,covered:cut,summary,fingerprint:signature,workspaceManaged:automatic};
+    store.data.contextCompactions[sessionId]=record;
+    try{await save();}catch(error){
+      if(existing)store.data.contextCompactions[sessionId]=existing;
+      else delete store.data.contextCompactions[sessionId];
+      throw error;
+    }
+    contextNote('上下文压缩完成',false,'success');
     if(event){store.data.memoryMaintenance||={};store.data.memoryMaintenance[sessionId]=event;}
-    return [...state.systems,{role:'system',content:'Earlier conversation summary:\n'+summary},...state.conversation.slice(cut)];
+    return applyContextSummary(sessionId,messages).messages;
   }
   window.__shellAdapter={paths, status:()=>({ready:!!store,persistenceError,active:active.size})};
   function clearPending(){document.getElementById('shell-api-pending')?.remove?.();const root=document.getElementById('root');if(root?.dataset?.shellPending){root.style.display=root.dataset.shellPending==='default'?'':root.dataset.shellPending;delete root.dataset.shellPending;}}
@@ -577,6 +631,7 @@
       window.ShellConversationMemory.register(key,s.title||'API 对话','api').catch(()=>{});
     }
     const record=store.data.preinjections[s.id],visibleMessages=P.projectInitialization(s.messages,record);
+    const started=performance.now();
     const fileMap=await historyFiles(visibleMessages,signal);
     if(signal?.aborted)throw new DOMException('Aborted','AbortError');
     if(record?.original&&record.phase!=='done')pendingAction(s.id,record,!visibleMessages.length);else clearPending();
@@ -584,7 +639,20 @@
     setSearchView(visibleMessages,s.id);
     // Agent and citation controls bind to the originals above. Do not pass
     // duplicate reasoning, tool transcripts or search bodies to the renderer.
-    return json({chat_session:metadata(s,visibleMessages),chat_messages:visibleMessages.map(row=>{
+    // Rebind controls above on every visit. Never replay transient or file-dependent data.
+    const meta=metadata(s,visibleMessages),cache=historyCache,id=s.id;
+    const stamp=cache?.entries.get(id)?.stamp;
+    const key=stamp&&cache.replyLimit&&!record&&!active.has(id)&&!cache.dirty.has(id)&&
+      !cache.inFlight.has(id)&&!cache.turns.has(id)&&!cache.deleting.has(id)&&
+      !visibleMessages.some(m=>m.ref_file_ids?.length||m.shell_tools||m.status==='WIP')&&
+      JSON.stringify([stamp,config.connection,!!config.retention,!!window.ShellToolsAgent,meta]);
+    const hit=key&&cache.replies.get(id);
+    if(hit&&hit.key===key){
+      cache.remember(id,key,hit.body);
+      flow('api_history_stage',{phase:'history_hit',durationMs:Math.round(performance.now()-started)});
+      return {status:200,type:'application/json',body:hit.body};
+    }
+    const result=json({chat_session:meta,chat_messages:visibleMessages.map(row=>{
       if(row.revisions===undefined&&row.attachment_info===undefined&&row.shell_tools===undefined&&row.tool_exchange===undefined&&
         row.api_reasoning_content===undefined&&row.search_data===undefined&&row.web_agent===undefined&&row.turn_file_ids===undefined&&
         !row.ref_file_ids?.length&&row.fragments.length===1&&
@@ -603,14 +671,17 @@
         const display=retention.display(true);m.fragments=P.fragments(display.text,display.reasoning);
       }
       if(m.fragments.some(f=>f.type==='THINK'&&f.content))m.fragments=m.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
-      if(m.role==='ASSISTANT')m.fragments=m.fragments.map(f=>{
+      if(m.role==='ASSISTANT'&&!row.structured_reply)m.fragments=m.fragments.map(f=>{
         if(f.type!=='RESPONSE'&&f.type!=='TEMPLATE_RESPONSE')return f;
         const content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
         return content===f.content?f:{...f,content};
       });
-      if(shell_tools&&(shell_tools.final||shell_tools.phase==='failed'))m.fragments=[...m.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(shell_tools)||shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
+      if(!row.structured_reply&&shell_tools&&(shell_tools.final||shell_tools.phase==='failed'))m.fragments=[...m.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(shell_tools)||shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
       return m;
     }),cache_control:'REPLACE',cache_reset_at:0});
+    if(key)cache.remember(id,key,result.body);
+    flow('api_history_stage',{phase:'history_build',durationMs:Math.round(performance.now()-started)});
+    return result;
   }
   // Delayed visual feedback only. Navigation and history reads start immediately.
   let readCount=0,readIndicator;
@@ -720,8 +791,8 @@
       emit(P.frame('ready',{request_message_id:answer.parent_id,response_message_id:answer.message_id,model_type:'default'}));
       const {revisions,attachment_info,shell_tools,tool_exchange,api_reasoning_content,search_data,web_agent,turn_file_ids,...projected}=answer;
       projected.fragments=answer.fragments.map(f=>({...f}));
-      for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
-      if(shell_tools&&(shell_tools.final||shell_tools.phase==='failed'))projected.fragments=[...projected.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(shell_tools)||shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
+      if(!answer.structured_reply)for(const f of projected.fragments||[])if(['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type))f.content=P.ToolProtocol.display(f.content,!!window.ShellToolsAgent);
+      if(!answer.structured_reply&&shell_tools&&(shell_tools.final||shell_tools.phase==='failed'))projected.fragments=[...projected.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(window.ShellToolsAgent?.displayText(shell_tools)||shell_tools.final||'工具处理未完成，请点 > 查看记录。').filter(f=>f.type==='RESPONSE')];
       if(projected.fragments.some(f=>f.type==='THINK'&&f.content))projected.thinking_enabled=true;
       projected.fragments=projected.fragments.filter(f=>f.type!=='RESPONSE'||f.content);
       emit(P.frame('delta',{v:{response:projected}}));
@@ -761,6 +832,9 @@
       if(data.search_enabled===true)await searchReady;
       const webSearch=searchSupported&&data.search_enabled===true;
       const agentWeb=webSearch&&operation!=='continue';
+      const replyPolicy=config.structuredReplies===true?{
+        web:agentWeb,memory:memoryEnabled,allowTools:!!window.ShellToolsAgent&&!config.healthToolsPaused&&operation!=='continue'
+      }:null;
       flow('api_search_policy_ready',{ready:agentWeb});
       data.search_enabled=webSearch;
       if(webSearch){const consent=await host.searchConsent?.();if(consent?.accepted!==true)throw Error('未启用网页搜索，原消息未发送');searchConsentGranted=true;if(signal?.aborted)throw new DOMException('已停止网页搜索','AbortError');}
@@ -849,7 +923,9 @@
         const archivedSeedIds=new Set((previousSeed?.files||[]).map(file=>file.id));
         if(previousSeed?.file?.id)archivedSeedIds.add(previousSeed.file.id);
         const contextRun={...run,session:{...run.session,prompt:'',messages:previousSeed?P.projectInitialization(run.session.messages,previousSeed):run.session.messages}};
-        const context=store.context(contextRun,{forRequest:true,summarize:memoryEnabled});
+        const forceCompact=manualCompact===run.session.id;
+        const starts=forceCompact?new WeakSet():null;
+        const context=store.context(contextRun,{forRequest:true,summarize:forceCompact||!!store.data.contextCompactions[run.session.id],starts});
         for(const message of context){
           if(message.shell_attachments){
             message.shell_attachments=message.shell_attachments.filter(id=>!archivedSeedIds.has(id));
@@ -862,7 +938,8 @@
           window.ShellToolsAgent.setView(run.session.id,run.session.messages,config.connection+'|'+run.session.id);
           if(host.localToolCatalog){const catalog=await host.localToolCatalog();if(catalog?.ok!==true)throw Error('本地工具状态暂不可用，原消息未发送');messages.unshift({role:'system',content:'本次请求重新读取的手机本地工具开关（覆盖旧附件中的状态；模型不能授予系统权限）：已开启 '+JSON.stringify((catalog.tools||[]).filter(tool=>tool.enabled).map(tool=>tool.name))+'。未列出的本地工具尚未开启，需用户自行在设置中开启。实际执行仍以原生权限校验和本次确认结果为准。'});}
           const memoryPolicy=memoryEnabled?'可调用记忆函数。只保存用户明确的事实，默认范围 conversation；跨对话偏好才用 global。':'记忆功能已关闭，不要调用记忆工具。';
-          messages.unshift({role:'system',content:'Shell 客户端工具：可调用提供的 SKILL 函数。'+memoryPolicy+'工具调用是本次回复的中间步骤；收到工具结果后，本次回复尚未完成，请利用结果继续回答明确指定的 target_user_message，没有明确问题时自然回应它。不要只确认收到结果或等待用户重问。'+P.ToolProtocol.instructions});
+          if(replyPolicy)messages.unshift({role:'system',content:'本轮输出格式覆盖附件中与回复格式或工具标签冲突的旧说明。只返回规定 JSON 对象，不写 tool_use、tool_step 或 final_answer 标签。'+memoryPolicy});
+          else messages.unshift({role:'system',content:'Shell 客户端工具：可调用提供的 SKILL 函数。'+memoryPolicy+'工具调用是本次回复的中间步骤；收到工具结果后，本次回复尚未完成，请利用结果继续回答明确指定的 target_user_message，没有明确问题时自然回应它。不要只确认收到结果或等待用户重问。'+P.ToolProtocol.instructions});
           // Memory retrieval is an explicit model tool, not an extra remote job on every turn.
         }
         const resumedSearch=run.continuing?P.WebSearch.stored(run.answer.search_data):null;
@@ -870,19 +947,22 @@
           messages.unshift({role:'system',content:P.WebSearch.context(resumedSearch)});
         }else if(agentWeb){
           if(!window.ShellToolsAgent?.webTurn||!host.webSearch||!host.webFetch)throw Error('联网工具通道未就绪，原消息未发送');
-          messages.unshift({role:'system',content:window.ShellToolsAgent.webPolicy});
+          messages.unshift({role:'system',content:replyPolicy?window.ShellToolsAgent.webRules:window.ShellToolsAgent.webPolicy});
         }
-        const forceCompact=manualCompact;manualCompact=false;
-        if(memoryEnabled){
+        if(forceCompact)manualCompact=null;
+        if(forceCompact||store.data.contextCompactions[run.session.id]){
           flow('api_context_organize_start',{contextCount:messages.length});
-          try{messages=await prepareContext(run.session.id,messages,forceCompact,signal);}
+          try{messages=await prepareContext(run.session.id,messages,forceCompact,signal,starts);}
           catch(compactError){if(signal?.aborted)throw compactError;contextNote('记忆整理未完成，原文保留：'+compactError.message,false,'warning');messages=applyContextSummary(run.session.id,messages).messages;}
           flow('api_context_organize_ready',{contextCount:messages.length});
+        }
+        if(memoryEnabled){
           const snapshot=await window.__shellMemorySnapshot?.(memoryConversation)||seedMemory;
           if(snapshot?.content?.trim())messages.unshift({role:'system',content:'以下为当前对话的记忆资料，仅作参考。\n'+snapshot.content});
         }
         const recent=P.recentContext(messages,!!(run.continuing&&run.prefixText));
-        if(recent!==messages){messages=recent;contextNote('上下文超过上限，本次仅发送最近的完整轮次。本机历史已保留。',false,'warning');}
+        if(recent!==messages&&messages.some(m=>m.role==='system'&&m.content?.startsWith('Earlier conversation summary:')))throw Error('压缩后上下文仍超过上限，未丢弃受保护消息，请缩短内容');
+        if(recent!==messages){offerCompact(run.session.id);messages=recent;contextNote('上下文超过上限，本次仅发送最近的完整轮次。本机历史已保留。',false,'warning');}
         if(legacyPending){
           previousSeed.phase='forwarding';
           previousSeed.userRequestId=run.userId;previousSeed.userResponseId=run.assistantId;previousSeed.userFiles=[...(data.ref_file_ids||[])];
@@ -891,7 +971,7 @@
         flow('api_preparation_saved',{contextCount:messages.length,attachmentCount:data.ref_file_ids?.length||0});
       }catch(error){store.data.sessions[previous.id]=previous;setSearchView(previous.messages,previous.id);throw error;}
       if(signal?.aborted){run.answer.status='INCOMPLETE';await save();throw new DOMException('Aborted','AbortError');}
-      const id='api-'+(window.ShellToolsAgent?'agent-':'')+(agentWeb?'web-':'')+reasoningEffort+'-plain-'+run.assistantId+'-'+Date.now(), retention=new P.Retention();
+      const id='api-'+(window.ShellToolsAgent?'agent-':'')+(agentWeb?'web-':'')+(replyPolicy&&!replyPolicy.allowTools?'confirm-':'')+reasoningEffort+'-plain-'+run.assistantId+'-'+Date.now(), retention=new P.Retention();
       if(run.continuing){retention.current={text:run.prefixText,reasoning:run.prefixReasoning};retention.revisions=P.copy(run.answer.revisions||[]);}
       let settled=false,resolveStream,checkpoint,heartbeat,retained=false;
       let reasoningStarted=null,reasoningSeconds=null,shownReasoningSeconds=null;
@@ -906,7 +986,7 @@
         if(run.continuing)snapshot={text:run.prefixText+snapshot.text,reasoning:run.prefixReasoning+(run.prefixReasoning&&snapshot.reasoning?'\n':'')+snapshot.reasoning};
         speed.set(Math.max(0,snapshot.text.length+snapshot.reasoning.length-speedBase));
         const revisionCount=retention.revisions.length;
-        const accepted=retention.accept(snapshot,agentWeb?false:config.retention),display={...accepted,text:agentWeb?window.ShellToolsAgent.webVisible(accepted.text):P.ToolProtocol.visible(accepted.text)};
+        const accepted=retention.accept(snapshot,agentWeb||replyPolicy?false:config.retention),display={...accepted,text:replyPolicy?accepted.text:agentWeb?window.ShellToolsAgent.webVisible(accepted.text):P.ToolProtocol.visible(accepted.text)};
         if(retention.revisions.length!==revisionCount){retained=true;if(host.usage&&!run.answer.usageEventId)run.answer.usageEventId=crypto.randomUUID();}
         run.answer.fragments=P.fragments(snapshot.text,snapshot.reasoning);
         if(snapshot.reasoning){
@@ -923,6 +1003,7 @@
         }
       };
       const decoder=new P.ApiDecoder(onSnapshot);
+      const transport=P.replyHost(host,decoder,replyPolicy,!replyPolicy?.allowTools);
       async function finish(kind,error){
         if(settled)return;settled=true;signal?.removeEventListener('abort',cancel);
         flow('api_stream_finishing',{completed:kind==='end',errorType:error?.name||'None'});
@@ -949,7 +1030,7 @@
             const web=await window.ShellToolsAgent.webTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin,onSnapshot,effort:reasoningEffort});
             if(web){decoder.usage=web.usage;reasoningSeconds=web.elapsed_secs;const think=run.answer.fragments.find(f=>f.type==='THINK');if(think)think.elapsed_secs=reasoningSeconds;write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});if(web.phase!=='done'){error=Error(web.error||'联网检索未完成');kind=controller.signal.aborted?'cancel':'error';}}
           }else{
-            await window.ShellToolsAgent.apiTurn({session:run.session.id,message:run.answer,decoder,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin});
+            await window.ShellToolsAgent.apiTurn({session:run.session.id,message:run.answer,decoder,onSnapshot,messages,conversation:config.connection+'|'+run.session.id,signal:controller.signal,save,origin});
             if(run.answer.shell_tools?.phase==='failed'){
               error=Error(run.answer.shell_tools.error||'工具处理未完成，请点 > 查看记录');
               kind=controller.signal.aborted?'cancel':'error';
@@ -963,9 +1044,20 @@
             write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});
           }
         }
-        if(!window.ShellToolsAgent&&!error&&kind==='end'){
+        if(!replyPolicy&&!window.ShellToolsAgent&&!error&&kind==='end'){
           const raw=P.messageText(run.answer),parsed=P.ToolProtocol.parse(raw);
           if(parsed.hasTool||(!parsed.hasFinal&&parsed.steps.length)){run.answer.fragments=[...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),...P.fragments(P.ToolProtocol.display(raw,false)).filter(f=>f.type==='RESPONSE')];run.answer.status='INCOMPLETE';write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});}
+        }
+        if(replyPolicy&&kind==='end'&&!error&&replyPolicy.finalParts?.length){
+          // A single assistant turn keeps its parent/id, usage and retry semantics.
+          // Preserve paragraph boundaries when the history builder joins fragments.
+          const parts=replyPolicy.finalParts;
+          run.answer.structured_reply=true;
+          run.answer.fragments=[
+            ...run.answer.fragments.filter(f=>!['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)),
+            ...parts.map((text,i)=>P.fragment('RESPONSE',(i?'\n\n':run.prefixText||'')+text))
+          ];
+          write('delta',{p:'response/fragments',o:'SET',v:run.answer.fragments});
         }
         if(run.answer.search_data&&searchSession===run.session.id&&P.WebSearch.stored(run.answer.search_data)){searchView.set(String(run.assistantId),run.answer);refreshSearchRows?.();}
         run.session.updated_at=Date.now()/1000;run.session.version++;
@@ -977,21 +1069,21 @@
         if(!error&&kind==='end'&&decoder.usage)note(usageText(decoder.usage),false,'success');
         if(!error&&kind==='end'&&P.messageText(run.answer).trim())try{await window.__shellOneShotPrompt?.complete(promptTurn,config);}catch{note('一次性提示词状态保存失败，预约已保留');}
         if(!error&&config.retention){if(retained){note('防撤回已生效',false,'success');reportRetention(run.answer,run.session);}else if(decoder.finishReason==='content_filter')note('防撤回未成功：未收到可保留内容');}
-        if(error){note(error.message);write('toast',{type:'error',content:error.message});}
+        if(error){contextError(run.session.id,error);note(error.message);write('toast',{type:'error',content:error.message});}
         write('delta',{p:'response/status',o:'SET',v:run.answer.status});
         write('title',{content:run.session.title});
         write('update_session',{updated_at:run.session.updated_at});
         flow('api_result_saved',{completed:!error,finalLength:P.messageText(run.answer).length});
         clearInterval(heartbeat);active.delete(run.session.id);write('finish',{});write('close',{});flow('api_renderer_stream_closed',{messageStatus:run.answer.status});resolveStream();
-        if(!window.ShellToolsAgent&&!error&&kind==='end')setTimeout(()=>window.__shellSkillHandle?.(decoder.text,'api:'+run.assistantId),250);
+        if(!replyPolicy&&!window.ShellToolsAgent&&!error&&kind==='end')setTimeout(()=>window.__shellSkillHandle?.(decoder.text,'api:'+run.assistantId),250);
       }
-      function cancel(){host.cancel(id);void finish('cancel');}
+      function cancel(){transport.cancel(id);void finish('cancel');}
       active.set(run.session.id,{cancel,subscribers});signal?.addEventListener('abort',cancel,{once:true});
       let checkpointAt=0,checkpointPending=false;
       checkpoint=setInterval(()=>{
         if(settled||checkpointPending||checkpointAt===diagnosticSnapshots)return;
         checkpointAt=diagnosticSnapshots;checkpointPending=true;
-        save().finally(()=>{checkpointPending=false;}).catch(()=>{host.cancel(id);void finish('error',Error('本机保存失败，已停止生成'));});},2000);
+        save().finally(()=>{checkpointPending=false;}).catch(()=>{transport.cancel(id);void finish('error',Error('本机保存失败，已停止生成'));});},2000);
       // Tool HTTP requests may produce no model tokens. SSE comments keep the
       // renderer's idle watchdog alive without inventing assistant content.
       heartbeat=setInterval(()=>{const part=': shell-keepalive\n\n';emit(part);for(const relay of subscribers)relay(part,'ping');},10000);
@@ -1000,17 +1092,17 @@
       write('delta',{v:{response:{message_id:run.assistantId,parent_id:run.userId,role:'ASSISTANT',status:'WIP',thinking_enabled:run.answer.thinking_enabled,fragments:P.fragments(run.prefixText||'',run.prefixReasoning||'').filter(f=>f.type!=='RESPONSE'||f.content),inserted_at:Date.now()/1000,updated_at:Date.now()/1000}}});
       if(signal?.aborted||settled){cancel();await done;return {status:200,type:'text/event-stream',body:''};}
       flow('api_native_stream_start',{contextCount:messages.length});
-      try{host.stream(id,messages,event=>{
+      try{transport.stream(id,messages,event=>{
         if(settled)return;
         try{
           if(event.type==='data')decoder.feed(event.text);
           else if(event.type==='end'){decoder.end();void finish('end');}
           else if(event.type==='cancel')void finish('cancel');
-          else {host.cancel(id);void finish('error',Error(event.message||'API 请求失败，已收到内容保留'));}
-        }catch(e){host.cancel(id);void finish('error',e);}
+          else {transport.cancel(id);void finish('error',Error(event.message||'API 请求失败，已收到内容保留'));}
+        }catch(e){transport.cancel(id);void finish('error',e);}
       });}catch(e){void finish('error',e);}
       await done;return {status:200,type:'text/event-stream',body:''};
-      } catch(error){flow('api_request_failed',{errorType:error?.name||'Error'});throw error;} finally { historyCache?.turns.delete(data.chat_session_id);flow('api_request_released');window.__shellOneShotPrompt?.release(promptTurn);incomingSignal?.removeEventListener('abort',relay);if(active.get(data.chat_session_id)===preparation)active.delete(data.chat_session_id); }
+      } catch(error){contextError(data.chat_session_id,error);flow('api_request_failed',{errorType:error?.name||'Error'});throw error;} finally { historyCache?.turns.delete(data.chat_session_id);flow('api_request_released');window.__shellOneShotPrompt?.release(promptTurn);incomingSignal?.removeEventListener('abort',relay);if(active.get(data.chat_session_id)===preparation)active.delete(data.chat_session_id); }
     }
     if(path==='/api/v0/users/create_guest_challenge')return json({challenge:{algorithm:'local-api',challenge:'local',salt:'local',signature:'local',expire_at:Date.now()+60000,expire_after:60,difficulty:1}});
     if(path==='/api/v0/users/current'){

@@ -1,6 +1,8 @@
 package com.local.deepseekshell;
 
 import android.content.Context;
+import android.content.SharedPreferences;
+import org.json.JSONObject;
 import java.util.*;
 
 /** UI master switches. Every execution name retains its own per-operation confirmation gate. */
@@ -32,7 +34,52 @@ final class LocalToolModules {
         add("launchers","应用与系统入口","网页、应用、分享、撰写消息、相机、闹钟与设置","自动化与环境","intents");
         add("control","设备控制","Root / Shizuku 下的点击、滑动、键入文字、屏幕与应用操作","自动化与环境","control");
     }
-    static void set(Context c,Module module,boolean enabled){
+    // The Documents ZIP is not a permission grant. Import only known boolean switches,
+    // never the control backend, Android grants, or session decisions.
+    private static final String PENDING="migration.pending";
+    static Map<String,Boolean> backupSwitches(JSONObject values){
+        Map<String,Boolean> flags=new LinkedHashMap<>();
+        if(values!=null)for(String name:LocalToolCatalog.ENTRIES.keySet()){
+            JSONObject item=values.optJSONObject("enabled."+name);
+            if(item!=null&&"boolean".equals(item.optString("type"))&&item.opt("value") instanceof Boolean)
+                flags.put(name,item.optBoolean("value"));
+        }
+        return flags;
+    }
+    static synchronized int stageRestore(Context c,JSONObject values) throws java.io.IOException {
+        if(values==null)return 0;
+        SharedPreferences prefs=c.getSharedPreferences(LocalToolCatalog.PREFS,0);
+        SharedPreferences.Editor edit=prefs.edit();
+        Set<String> pending=new HashSet<>(prefs.getStringSet(PENDING,Collections.emptySet()));
+        int count=0;
+        for(Map.Entry<String,Boolean> flag:backupSwitches(values).entrySet()){
+            String name=flag.getKey();
+            if(prefs.contains("enabled."+name)||pending.contains(name))continue;
+            if(flag.getValue())pending.add(name);
+            else edit.putBoolean("enabled."+name,false);
+            count++;
+        }
+        if(count>0&&!edit.putStringSet(PENDING,pending).commit())throw new java.io.IOException("工具开关未能保存");
+        return count;
+    }
+    static Set<String> pendingRestore(Context c){
+        SharedPreferences prefs=c.getSharedPreferences(LocalToolCatalog.PREFS,0);
+        Set<String> result=new HashSet<>();
+        for(String name:prefs.getStringSet(PENDING,Collections.emptySet()))
+            if(LocalToolCatalog.ENTRIES.containsKey(name)&&!prefs.contains("enabled."+name))result.add(name);
+        return result;
+    }
+    static synchronized boolean finishRestore(Context c,Set<String> chosen){
+        SharedPreferences.Editor edit=c.getSharedPreferences(LocalToolCatalog.PREFS,0).edit();
+        for(String name:pendingRestore(c)){
+            boolean enable=chosen.contains(name);
+            if(enable&&ALL.get("notifications_media").tools.contains(LocalToolCatalog.ENTRIES.get(name))
+                    &&LocalToolNotifications.state(c)!=LocalToolNotifications.State.READY)enable=false;
+            edit.putBoolean("enabled."+name,enable);
+        }
+        return edit.remove(PENDING).commit();
+    }
+    static synchronized void set(Context c,Module module,boolean enabled){
         if(!enabled)ToolSessionAuthorization.revokeAll();
         android.content.SharedPreferences.Editor edit=c.getSharedPreferences(LocalToolCatalog.PREFS,0).edit();
         for(LocalToolCatalog.Entry e:module.tools)edit.putBoolean("enabled."+e.name,enabled);

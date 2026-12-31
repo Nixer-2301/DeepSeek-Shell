@@ -7,7 +7,7 @@ import android.widget.TextView;
 import org.json.JSONObject;
 
 final class ChatFeatures {
-    static final String MEMORY="memory", QUOTA="quota_takeover", NEW_CHATS="new_chat_takeover";
+    static final String STRUCTURED="structured_replies", MEMORY="memory", QUOTA="quota_takeover", NEW_CHATS="new_chat_takeover";
     private ChatFeatures() {}
 
     static SharedPreferences prefs(Context owner) {
@@ -26,7 +26,8 @@ final class ChatFeatures {
     static JSONObject state(Context owner) throws Exception {
         AccountHealthState health=owner instanceof Activity?AccountHealth.snapshot((Activity)owner):null;
         boolean locked=health!=null&&health.featuresLocked;
-        return new JSONObject().put("memoryEnabled",!locked&&configured(owner,MEMORY))
+        return new JSONObject().put("structuredReplies",configured(owner,STRUCTURED))
+            .put("memoryEnabled",!locked&&configured(owner,MEMORY))
             .put("healthToolsPaused",locked).put("healthPromptsPaused",health!=null&&health.promptPaused)
             .put("quotaTakeover",enabled(owner,QUOTA)).put("newChatTakeover",enabled(owner,NEW_CHATS));
     }

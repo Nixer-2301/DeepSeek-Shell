@@ -11,7 +11,12 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.UUID;
+import java.util.Map;
+import java.nio.file.Files;
+import java.util.HashSet;
+import java.util.Set;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -47,6 +52,74 @@ final class StickerLibraryStore {
             result.put(new JSONObject(item.toString()));
         }
         return result;
+    }
+
+    static void validateArchiveImage(byte[] data, String mime) throws Exception {
+        if (!mime.equals(detectMime(data))) throw new java.io.IOException("备份表情包内容无效");
+        validateDimensions(data, mime);
+    }
+
+    // extract() validates all staged images before any data is restored. Stream them one at a time.
+    static int importArchive(Context context, JSONArray incoming, Map<String, File> files) throws Exception {
+        if (incoming == null || incoming.length() == 0) return 0;
+        JSONArray current = readIndex(context), next = new JSONArray();
+        Set<String> ids = new HashSet<>();
+        long total = 0;
+        for (int i = 0; i < current.length(); i++) {
+            JSONObject item = current.getJSONObject(i);
+            next.put(new JSONObject(item.toString()));
+            String id = item.optString("id");
+            if (validId(id)) ids.add(id);
+            total += item.optLong("bytes");
+        }
+        if (current.length() > MAX_ITEMS) throw new java.io.IOException("本地表情包清单已超过数量上限");
+        JSONArray accepted = new JSONArray();
+        for (int i = 0; i < incoming.length(); i++) {
+            JSONObject item = incoming.getJSONObject(i);
+            String id = item.getString("id");
+            if (!validId(id)) throw new java.io.IOException("备份表情包编号无效");
+            if (ids.contains(id)) continue;
+            File source = files.get(id);
+            if (source == null || !source.isFile()) throw new java.io.IOException("备份表情包文件缺失");
+            long bytes = source.length();
+            String mime = item.optString("mime");
+            if (bytes == 0 || bytes > MAX_ITEM_BYTES || bytes != item.optLong("bytes")) throw new java.io.IOException("备份表情包内容无效");
+            total += bytes;
+            if (total > MAX_TOTAL_BYTES) throw new java.io.IOException("导入后本地表情包总容量超过上限");
+            String name = item.optString("name", "表情包").replaceAll("[\\r\\n\\\\/:*?\"<>|]", "_").trim();
+            if (name.isEmpty()) name = "表情包";
+            if (name.length() > 80) name = name.substring(0, 80);
+            if (current.length() + accepted.length() >= MAX_ITEMS) throw new java.io.IOException("导入后本地表情包数量超过上限");
+            accepted.put(new JSONObject().put("id", id).put("name", name).put("mime", mime).put("bytes", bytes));
+            ids.add(id);
+        }
+        if (accepted.length() == 0) return 0;
+        File directory = directory(context);
+        if (!directory.isDirectory() && !directory.mkdirs()) throw new java.io.IOException("无法创建本地表情包目录");
+        ArrayList<File> written = new ArrayList<>();
+        try {
+            for (int i = 0; i < accepted.length(); i++) {
+                String id = accepted.getJSONObject(i).getString("id");
+                File temporary = File.createTempFile("restore-", ".part", directory);
+                File destination = new File(directory, id + ".img");
+                try {
+                    try (FileOutputStream output = new FileOutputStream(temporary)) {
+                        Files.copy(files.get(id).toPath(), output);
+                        output.getFD().sync();
+                    }
+                    Files.move(temporary.toPath(), destination.toPath());
+                } finally {
+                    temporary.delete();
+                }
+                written.add(destination);
+                next.put(accepted.getJSONObject(i));
+            }
+            writeIndex(context, next);
+            return accepted.length();
+        } catch (Exception error) {
+            for (File file : written) file.delete();
+            throw error;
+        }
     }
 
     static JSONObject item(Context context, String id) throws Exception {

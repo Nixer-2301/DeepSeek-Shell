@@ -53,6 +53,7 @@
       if (data.error || e.event === 'error') throw Error('API 返回错误，已收到内容保留');
       if (data.usage && typeof data.usage === 'object') this.usage = {...(this.usage || {}), ...data.usage};
       const type=data.type||e.event;
+      if(type==='response.refusal.delta'||data.response?.output?.some?.(o=>o.content?.some?.(part=>part.type==='refusal')))this.refused=true;
       if((type==='response.output_item.added'||type==='response.output_item.done')&&data.item?.type==='reasoning')this.providerReasoning.set('responses:'+String(data.item.id||data.output_index),copy(data.item));
       if(type==='response.completed')for(const item of data.response?.output||[])if(item.type==='reasoning')this.providerReasoning.set('responses:'+String(item.id),copy(item));
       if(type==='response.output_item.added'&&data.item?.type==='function_call')this.tool(data.item.id||data.output_index,data.item.call_id,data.item.name,data.item.arguments||'',true);
@@ -115,6 +116,7 @@
       if (!choice) return;
       const value = choice.delta || choice.message;
       if (value) {
+        if(value.refusal)this.refused=true;
         for(const call of value.tool_calls||[])this.tool(call.index??call.id,call.id,call.function?.name,call.function?.arguments||'',!choice.delta);
         const snapshot = !choice.delta;
         if (value.content != null) {
@@ -147,6 +149,128 @@
     }
     get tools(){return [...this.toolParts.values()].map((tool,i)=>({...copy(tool),id:tool.id||'shell-call-'+i,function:{...copy(tool.function),arguments:tool.function.arguments||'{}'}}));}
     end() { if (!this.finished) throw Error('回复传输中断。先查看对话中已收到的内容，再决定是否重试。'); }
+  }
+
+  // The preview only reads the leading messages array. No calls are constructed
+  // from a partial document. A replacement snapshot restarts the cursor.
+  function messagePreview(){
+    let last='',pos=0,phase=0,text='',count=0;
+    return value=>{
+      if(!value.startsWith(last)){pos=phase=count=0;text='';}
+      last=value;
+      if(!phase){
+        const head=/^\s*\{\s*"messages"\s*:\s*\[/.exec(value);
+        if(!head)return '';
+        pos=head[0].length;phase=1;
+      }
+      while(pos<value.length&&phase!==3){
+        const c=value[pos];
+        if(phase===1){
+          if(c==='"'){if(count++)text+='\n\n';phase=2;}
+          else if(!/[\s,]/.test(c))phase=3;
+        }else if(c==='"')phase=1;
+        else if(c==='\\'){
+          const end=pos+(value[pos+1]==='u'?6:2);
+          if(end>value.length)break;
+          try{text+=JSON.parse('"'+value.slice(pos,end)+'"');}catch{phase=3;}
+          pos=end;continue;
+        }else text+=c;
+        pos++;
+      }
+      return text;
+    };
+  }
+  const replyInstruction='本轮输出格式优先于旧标签协议。只返回一个 JSON 对象，不加代码围栏。先写 messages（1–12 条非空正文字符串），再写 tools。最终回答示例：{"messages":["第一条","第二条"],"tools":[]}。工具轮 messages 可为空或仅写简短进度，使用原生函数或 tools 二选一；tools 示例：[{"name":"skill_read","arguments":"{\\"id\\":\\"已知编号\\"}"}]。arguments 是 JSON 对象编码的字符串。只用已提供的工具，不把调用写入正文。每轮最多 5 个独立调用；有依赖时先等待结果，例如先 skill_list，再并行读取两个不同 Skill。不虚构结果，不重复已执行的操作。';
+  function readReply(raw,policy,finalOnly){
+    const native=raw.tools;
+    const fail=()=>{throw Error('结构化回复格式无效，未执行本轮工具');};
+    const exact=(row,a,b)=>row&&typeof row==='object'&&!Array.isArray(row)&&Object.keys(row).length===2&&Object.prototype.hasOwnProperty.call(row,a)&&Object.prototype.hasOwnProperty.call(row,b);
+    let doc;
+    if(native.length&&!raw.text.trim())doc={messages:[],tools:[]};
+    else{
+      try{doc=JSON.parse(raw.text);}catch{fail();}
+    }
+    if(!exact(doc,'messages','tools')||!Array.isArray(doc.messages)||!Array.isArray(doc.tools)||
+      doc.messages.length>12||doc.messages.some(m=>typeof m!=='string'||!m.trim())||
+      (native.length&&doc.tools.length)||doc.tools.length>5)fail();
+    const calls=native.length?native:doc.tools.map((t,i)=>{
+      if(!exact(t,'name','arguments'))fail();
+      return {id:'shell-call-'+i,type:'function',function:t};
+    });
+    if(!calls.length&&!doc.messages.length)fail();
+    if(calls.length&&(finalOnly||!policy.allowTools))fail();
+    const ids=new Set();
+    for(const call of calls){
+      const {name,arguments:args}=call.function;
+      if(!/^[\w.-]{1,128}$/.test(call.id)||ids.has(call.id)||typeof args!=='string'||args.length>16384||
+        !(ToolProtocol.names.includes(name)||(policy.web&&['search','fetch'].includes(name)))||
+        (!policy.memory&&name.startsWith('memory_')))fail();
+      ids.add(call.id);
+      let obj;try{obj=JSON.parse(args);}catch{fail();}
+      if(!obj||typeof obj!=='object'||Array.isArray(obj))fail();
+    }
+    return {messages:doc.messages,calls};
+  }
+
+  // One policy object per user turn, shared across model rounds. Only a
+  // completed, malformed reply can spend the single repair attempt.
+  function replyHost(host,decoder,policy,finalOnly=false){
+    if(!policy)return host;
+    decoder.replyPolicy=policy;
+    let active,closed=false;
+    return {
+      cancel(){closed=true;if(active)host.cancel(active);},
+      stream(id,messages,emit){
+        function attempt(repair=false,promptFallback=policy.formatFallback===true){
+          if(closed)return;
+          const call=id+(repair?'-repair':'')+(promptFallback?'-prompt':'-schema');
+          active=call;
+          const rule=replyInstruction+(finalOnly||!policy.allowTools?' 此轮仅回答，tools 必须为空。':'')+
+            (promptFallback?' 本轮请严格匹配上述 JSON 格式。':'')+
+            (repair?' 上轮格式无效且未执行任何新操作。请按上述格式重新回答，不重复之前已完成的工具。':'');
+          const preview=messagePreview();
+          const raw=new ApiDecoder(({text,reasoning})=>{
+            decoder.reasoning=reasoning;
+            decoder.onSnapshot({text:preview(text),reasoning});
+          });
+          const error=e=>{closed=true;emit({type:'error',message:e.message});};
+          try{host.stream(call,[{role:'system',content:rule},...messages],event=>{
+            if(closed||call!==active)return;
+            try{
+              if(event.type==='data'){raw.feed(event.text);return;}
+              if(event.type!=='end'){
+                const message=String(event.message||'');
+                if(event.type==='error'&&!policy.formatFallback&&!raw.text&&!raw.reasoning&&!raw.toolParts.size&&
+                   /HTTP\s*(400|422)\b|response[_ -]?format|json[_ -]?schema|structured output/i.test(message)){
+                  policy.formatFallback=true;policy.repaired=true;attempt(false,true);return;
+                }
+                closed=true;emit(event);return;
+              }
+              raw.end();
+              if(raw.refused||['length','incomplete','max_tokens','content_filter','refusal'].includes(raw.finishReason))
+                throw Error('模型未返回完整结构化回复，未执行本轮工具');
+              let result;
+              try{result=readReply(raw,policy,finalOnly);}
+              catch(e){
+                if(policy.repaired||raw.tools.length)throw e;
+                policy.repaired=true;policy.formatFallback=true;
+                decoder.onSnapshot({text:'',reasoning:''});
+                attempt(true);return;
+              }
+              const {messages:parts,calls}=result;
+              decoder.text=parts.join('\n\n');decoder.reasoning=raw.reasoning;
+              if(!calls.length)policy.finalParts=parts;
+              decoder.toolParts=new Map(calls.map(c=>[c.id,c]));
+              decoder.providerReasoning=raw.providerReasoning;decoder.usage=raw.usage;
+              decoder.finishReason=raw.finishReason;decoder.finished=true;
+              decoder.onSnapshot({text:decoder.text,reasoning:decoder.reasoning});
+              closed=true;emit(event);
+            }catch(e){host.cancel(call);error(e);}
+          });}catch(e){error(e);}
+        }
+        attempt(false);
+      }
+    };
   }
 
   // Official delta contract including v112 root initialization, nested batches,
@@ -571,7 +695,7 @@
       if (s.title === '新对话') s.title = text.trim()?text.slice(0, 32):'附件会话';
       return {session: s, answer, userId, assistantId};
     }
-    context(run,{forRequest=false,summarize=false}={}) {
+    context(run,{forRequest=false,summarize=false,starts=null}={}) {
       const s = run.session, branch = [], visited = new Set();
       const bounded=forRequest&&!summarize;
       let used=0;
@@ -611,6 +735,7 @@
           if(files.length)message.shell_attachments=files;
           append(message);
         }
+        if(starts&&branch.length)starts.add(branch.at(-1));
         if(used<=contextLimit&&m.role==='ASSISTANT'&&m.search_data&&WebSearch.stored(m.search_data))append({role:'system',content:WebSearch.context(m.search_data)});
       }
       if (s.prompt) branch.push({role: 'system', content: s.prompt});
@@ -670,7 +795,8 @@
     // Cap each observation separately so a large Skill cannot erase later results or break JSON.
     resultText(row,limit=16384){
       const json=JSON.stringify(row);
-      if(json.length<=limit)return json;
+      // SkillStore already limits each file to 256 KiB. A prefix is not an executable Skill.
+      if(json.length<=limit||(row.name==='skill_read'&&row.ok===true))return json;
       const summary={index:row.index,name:row.name,ok:row.ok,truncated:true,
         ...(row.error?{error:String(row.error).slice(0,300)}:{})};
       let size=limit-JSON.stringify(summary).length-32;
@@ -791,5 +917,5 @@
     if (actual === expected) return true;
     return /^[a-f0-9]{64}$/.test(String(actual || '')) && /^[a-f0-9]{64}$/.test(String(expected || ''));
   }
-  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationWindow, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, recentContext, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
+  return {copy, envelope, frame, fragment, fragments, seedFilename, seedFilenames, seedInstruction, isServerSeed, isLocalSeed, seedAllowed, officialChallenge, initializationReceipt, originalReceipt, projectInitialization, initializationTitle, messageText, messageFiles, completedMessage, continuationContext, continuationWindow, continuationChunkEnd, quotaResetAt, Preinjection, SseReader, ApiDecoder, replyHost, OfficialReducer, Retention, withdrawnText, SnapshotEncoder, recentContext, Sessions, emptyLocalData, ToolProtocol, WebSearch, MAX_MESSAGE_ATTACHMENTS, assertAttachmentCapacity};
 });

@@ -15,6 +15,13 @@ function setup({available=true,turns=[],accepted=true}={}){
  return Object.assign(a,{requests,searches,fetches,searchSend:send});
 }
 async function main(){
+ const large='中文😀'.repeat(20000)+'END';
+ const skill=setup({turns:[{tool_calls:[call('skill_read',{id:'test',likes:1},'read')]},{content:'done'}]});
+ skill.window.ShellSkills.read=async(id,likes)=>JSON.stringify({ok:true,content:likes===2?large:'preview'});
+ await skill.searchSend();
+ const result=JSON.parse(skill.requests[1].messages.find(m=>m.role==='tool').content);
+ assert.equal(result.content?.length,large.length);
+ assert.equal(result.content,large);
  const a=setup({turns:[{reasoning_content:'Need recent sources',tool_calls:[call('search',{query:'model release'},'s1')]},{reasoning_content:'Need to read original page',tool_calls:[call('fetch',{url:'https://example.com/1'},'f1')]},{reasoning_content:'Cross-check it',tool_calls:[call('search',{query:'second query'},'s2')]},{reasoning_content:'Sufficient evidence',content:'Current question answered [1](https://example.com/1)'}]});
  const wire=await a.searchSend();assert.equal(a.searches.length,2);assert.equal(a.fetches.length,1);assert.equal(a.requests.length,4);assert(a.requests.every(r=>r.id.includes('-web-')));assert(a.requests[0].id.includes('-medium-'));assert(a.requests.slice(1).every(r=>r.id.includes('-local-none-')));
  const answer=a.saved.sessions[a.s.id].messages.at(-1);assert.equal(answer.web_agent.phase,'done');assert.equal(answer.web_agent.calls,3);assert.equal(answer.web_agent.usage.total_tokens,60);assert.equal(P.messageText(answer),'Current question answered [1](https://example.com/1)');assert.equal(answer.search_data.results.length,2);

@@ -12,6 +12,43 @@ import static org.junit.Assert.*;
 @RunWith(RobolectricTestRunner.class)
 @Config(manifest = Config.NONE, sdk = 28)
 public class AgentApiRequestTest {
+    @Test public void structuredFormatOnlyOnMarkedApiRequests() throws Exception {
+        JSONObject open=config("chat_completions").put("endpoint","https://api.openai.com/v1");
+        String id="api-agent-none-plain-1-2-schema";
+        for (String other:new String[]{"api-agent-none-plain-1-2","official-cont-1-schema","compact-none-plain-1-schema","seed-1-schema"})
+            assertFalse(AgentApiRequest.body(open,history(),other).has("response_format"));
+        JSONObject body=AgentApiRequest.body(open,history(),id);
+        JSONObject format=body.getJSONObject("response_format").getJSONObject("json_schema");
+        assertTrue(format.getBoolean("strict"));
+        JSONObject schema=format.getJSONObject("schema");
+        assertFalse(schema.getBoolean("additionalProperties"));
+        assertEquals(2,schema.getJSONArray("required").length());
+        assertEquals("string",schema.getJSONObject("properties").getJSONObject("messages").getJSONObject("items").getString("type"));
+        assertTrue(body.has("tools"));
+        JSONObject next=AgentApiRequest.body(open.put("apiRequestMode","responses"),history(),"api-agent-confirm-1-schema");
+        assertFalse(next.has("tools"));
+        assertEquals("json_schema",next.getJSONObject("text").getJSONObject("format").getString("type"));
+        assertTrue(AgentApiRequest.body(config("anthropic_messages").put("endpoint","https://api.anthropic.com"),history(),id).has("output_config"));
+        assertEquals("json_object",AgentApiRequest.body(config("chat_completions").put("endpoint","https://api.deepseek.com"),history(),id).getJSONObject("response_format").getString("type"));
+        assertFalse(AgentApiRequest.body(config("chat_completions"),history(),id).has("response_format"));
+    }
+
+    @Test public void oneSwitchPersistsAndIsOffByDefault() throws Exception {
+        android.app.Activity owner=org.robolectric.Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        android.widget.LinearLayout parent=new android.widget.LinearLayout(owner);
+        ApiModeCards.add(owner,parent,config("chat_completions"));
+        android.widget.Switch toggle=(android.widget.Switch)parent.getChildAt(1);
+        assertFalse(toggle.isChecked());
+        toggle.performClick();
+        assertTrue(ChatFeatures.state(owner).getBoolean("structuredReplies"));
+        parent.removeAllViews();
+        ApiModeCards.add(owner,parent,config("responses"));
+        android.widget.Switch reopened=(android.widget.Switch)parent.getChildAt(1);
+        assertTrue(reopened.isChecked());
+        reopened.performClick();
+        assertFalse(ChatFeatures.state(owner).getBoolean("structuredReplies"));
+    }
+
     private static JSONObject config(String mode) throws Exception {
         return new JSONObject().put("model", "fixture-model").put("endpoint", "https://api.example.test/v1/chat/completions")
                 .put("apiRequestMode", mode);

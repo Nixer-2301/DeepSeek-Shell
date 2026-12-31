@@ -219,6 +219,20 @@ async function pendingPreview(){
   assert.equal(bad.writes.length,0);
 }
 async function main(){
+  for(const [memory,n,expected] of [[8,20,true],[2,20,false],[8,3000,false]]){
+    const {a,history,reads,post,id}=paged(n,500,1),phases=[];
+    a.window.navigator={deviceMemory:memory};
+    a.window.__shellFlow=(event,data)=>{if(event==='api_history_stage')phases.push(data.phase);};
+    const original=await history();
+    await history('shell-other-1');
+    assert.deepEqual(await history(),original);
+    assert.equal(reads.length,2);
+    assert.equal(phases.includes('history_hit'),expected);
+    await post('update_title',{chat_session_id:id,title:'renamed'});
+    phases.length=0;
+    await history();
+    assert.ok(phases.includes('history_build'));
+  }
   await draftBeforeWrite();await attachmentOutage();await attachmentBatches();await pendingPreview();
   await idleWarmup();
   boundedBranch();await largeArchive();await concurrentHistory();

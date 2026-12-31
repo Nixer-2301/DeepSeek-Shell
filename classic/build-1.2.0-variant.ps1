@@ -55,6 +55,7 @@ try {
     [IO.File]::WriteAllText($manifestPath, $manifest, (New-Object Text.UTF8Encoding($false)))
     $buildArgs = @('-SourceDir', $source, '-OutputApk', $OutputApk, '-VersionCode', "$VersionCode", '-VersionName', $VersionName, '-AppLabel', $label)
     if ($Channel -eq 'dev') { $buildArgs += '-IncludeLocalEmbedding' }
+    if ($Channel -eq 'stable') { $buildArgs += '-StableLauncher' }
     if ($LocalEmbeddingDir) { $buildArgs += @('-LocalEmbeddingDir', $LocalEmbeddingDir) }
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'build-stable.ps1') @buildArgs
     if ($LASTEXITCODE -ne 0) { throw "variant build failed" }

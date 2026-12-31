@@ -22,6 +22,22 @@ class ApkDevReleaseCheck {
         "org/bouncycastle/pqc/crypto/sike/p751.properties"
     };
     static void require(boolean ok,String message) { if(!ok) throw new IllegalStateException(message); }
+    static void checkLauncher(ZipFile zip, File artwork) throws Exception {
+        // aapt can recompress PNG data; compare actual pixels, including transparency.
+        ZipEntry entry=zip.getEntry("res/drawable/icon_shell_new.png");
+        require(entry!=null,"Missing launcher icon");
+        try (var in=zip.getInputStream(entry)) {
+            var expected=javax.imageio.ImageIO.read(artwork);
+            var actual=javax.imageio.ImageIO.read(in);
+            require(expected!=null && actual!=null,"Unreadable launcher artwork");
+            int w=expected.getWidth(),h=expected.getHeight();
+            require(actual.getWidth()==w && actual.getHeight()==h,"Wrong launcher dimensions");
+            for(int y=0;y<h;y++)
+                require(Arrays.equals(expected.getRGB(0,y,w,1,null,0,w),actual.getRGB(0,y,w,1,null,0,w)),
+                        "Launcher pixels differ from "+artwork.getName()+" at row "+y);
+            System.out.println("Verified launcher pixels: "+artwork.getName()+" ("+w+"x"+h+")");
+        }
+    }
     static int u16(byte[] b,int n) { return (b[n]&255)|((b[n+1]&255)<<8); }
     static long u32(byte[] b,int n) { return Integer.toUnsignedLong(u16(b,n)|(u16(b,n+2)<<16)); }
     static Set<String> dexClasses(byte[] dex) {
@@ -82,6 +98,7 @@ class ApkDevReleaseCheck {
         File file=new File(args[0]); int entries=0,dexFiles=0;
         Set<String> definedClasses=new HashSet<>();
         try(ZipFile zip=new ZipFile(file)) {
+            if(args.length==2) checkLauncher(zip,new File(args[1]));
             Enumeration<? extends ZipEntry> all=zip.entries();
             byte[] buffer=new byte[65536];
             while(all.hasMoreElements()) {
@@ -106,6 +123,10 @@ class ApkDevReleaseCheck {
                         require(definedClasses.add(descriptor),"Duplicate DEX class definition: "+descriptor);
                     if(name.equals("classes2.dex")) {
                         String strings=new String(dex,StandardCharsets.ISO_8859_1);
+                        for(String type:new String[]{"LegacyBackupArchive","LegacyBackupMigration","StickerLibraryStore"})
+                            require(currentClasses.contains("Lcom/local/deepseekshell/"+type+";"),"Missing backup importer class: "+type);
+                        for(String method:new String[]{"validateStickers","restorePreferences","restoreContinuations","importArchive","restorePersonas","pendingRestore","reviewTools"})
+                            require(strings.contains(method),"Outdated schema 1 migration importer: "+method);
                         for(String klass:new String[]{"MarketRefreshGate","MarketVerification","PersonaMarketActivity$VerificationForm","MarketUi$Icon","ApkUpdateManager","LegacyBackupArchive","LegacyBackupMigration","PromptTurnState","PromptSelectionBinding","BuiltinPromptResources","AgentApiRequest","MemoryRetrievalProvider","BeautyAssets","ToolRunService","LocalToolImages","InformationStore","InformationSettingsActivity$AvatarPreview","AvatarCropActivity$CropView","SettingsRetention","ToolSessionAuthorization","ApiHttpErrors","AboutActivity","DataManagementActivity","AppFeedback","FeedbackApi","OnboardingLoginActivity","OnboardingLoginEligibility"})
                             require(strings.contains(klass),"New runtime class missing: "+klass);
                         require(!strings.contains("shell-market-align-auth-b2356b") && !strings.contains("shell-prompts-transient-stream-567612") && !strings.contains("shell-market-icons-list-141-aed001") && !strings.contains("localhost:8787"),"JVM instrumentation shipped");
@@ -153,6 +174,6 @@ class ApkDevReleaseCheck {
             }
             require(found,"Resource table not found");
         }
-        System.out.println("Dev APK: "+entries+" ZIP entries CRC checked; "+dexFiles+" DEX checksums valid; resource table stored/aligned; new classes present; no signing/handoff/test residue");
+        System.out.println("APK: "+entries+" ZIP entries CRC checked; "+dexFiles+" DEX checksums valid; resource table stored/aligned; new classes present; no signing/handoff/test residue");
     }
 }

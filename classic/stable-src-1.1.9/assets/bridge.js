@@ -152,7 +152,7 @@
   window.ShellHost.memoryEnabled=false;
   function applyFeatures(state){
     window.ShellHost.memoryEnabled=state?.memoryEnabled===true;
-    return {memoryEnabled:window.ShellHost.memoryEnabled,healthToolsPaused:state?.healthToolsPaused===true,healthPromptsPaused:state?.healthPromptsPaused===true,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
+    return {structuredReplies:state?.structuredReplies===true,memoryEnabled:window.ShellHost.memoryEnabled,healthToolsPaused:state?.healthToolsPaused===true,healthPromptsPaused:state?.healthPromptsPaused===true,quotaTakeover:state?.quotaTakeover!==false,newChatTakeover:state?.newChatTakeover===true};
   }
   window.ShellHost.featureState=async()=>{
     let state;

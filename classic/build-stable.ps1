@@ -4,11 +4,15 @@ param(
     [int]$VersionCode = 144,
     [string]$VersionName = '1.2.0-dev-3',
     [string]$AppLabel = 'DeepSeek Shell Free Dev',
+    [switch]$StableLauncher,
     [switch]$IncludeLocalEmbedding,
     [string]$LocalEmbeddingDir
 )
 
 $ErrorActionPreference = "Stop"
+$launcherEntry = 'res/drawable/icon_shell_new.png'
+$launcherArtwork = if ($StableLauncher) { Join-Path $PSScriptRoot 'artwork\icon_shell_stable.png' } else { Join-Path $SourceDir $launcherEntry }
+if (!(Test-Path -LiteralPath $launcherArtwork -PathType Leaf)) { throw "Missing launcher artwork: $launcherArtwork" }
 $androidSdk = @($env:ANDROID_SDK_ROOT,$env:ANDROID_HOME,"J:\Android\sdk") |
     Where-Object { $_ -and (Test-Path -LiteralPath (Join-Path $_ "platforms\android-37.0\android.jar")) -and
         (Test-Path -LiteralPath (Join-Path $_ "build-tools\36.0.0\apksigner.bat")) } | Select-Object -First 1
@@ -343,6 +347,12 @@ try {
     Push-Location $repack
     & jar xf "$moduleBuild\base.apk"
     if ($LASTEXITCODE -ne 0) { throw "APK staging extraction failed" }
+    # Replace only the staged PNG. The resource ID and shared Dev source stay unchanged.
+    if ($StableLauncher) {
+        $launcherTarget = Join-Path $repack $launcherEntry
+        if (!(Test-Path -LiteralPath $launcherTarget -PathType Leaf)) { throw 'Launcher resource missing from APK' }
+        Copy-Item -LiteralPath $launcherArtwork -Destination $launcherTarget -Force
+    }
     & powershell -NoProfile -ExecutionPolicy Bypass -File "$PSScriptRoot\prepare-gecko-wallpaper.ps1" `
         -SourceArchive "$SourceDir\assets\omni.ja" -OutputArchive (Join-Path $repack "assets\omni.ja")
     if ($LASTEXITCODE -ne 0) { throw "Gecko wallpaper canvas preparation failed" }
@@ -390,8 +400,14 @@ try {
     Pop-Location
     if (Test-Path -LiteralPath $repack) { Remove-Item -LiteralPath $repack -Force -Recurse }
 }
-& "$buildTools\aapt2.exe" dump badging "$moduleBuild\base.apk" | Out-Null
+$badging = & "$buildTools\aapt2.exe" dump badging "$moduleBuild\base.apk"
 if ($LASTEXITCODE -ne 0) { throw "APK ZIP integrity failed before alignment" }
+$isStablePackage = [bool]($badging -match "^package: name='com\.nixer\.deepseekshell'")
+if ($isStablePackage -ne [bool]$StableLauncher) { throw 'Launcher channel does not match APK package' }
+$icons = @($badging -match '^application-icon-')
+if (!$icons.Count -or ($icons -notmatch (":'" + [regex]::Escape($launcherEntry) + "'$"))) {
+    throw 'Unexpected launcher resource in APK badging'
+}
 
 & "$buildTools\zipalign.exe" -P 16 -f 4 "$moduleBuild\base.apk" "$moduleBuild\aligned.apk"
 if ($LASTEXITCODE -ne 0) { throw "zipalign failed" }
@@ -401,7 +417,7 @@ if ($LASTEXITCODE -ne 0) { throw "APK signing failed" }
 if ($LASTEXITCODE -ne 0) { throw "Final APK alignment failed" }
 java "$PSScriptRoot\tests\ApkPackagingCheck.java" $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "Final APK resource table is compressed or missing" }
-java "$PSScriptRoot\tests\ApkDevReleaseCheck.java" $OutputApk
+java "$PSScriptRoot\tests\ApkDevReleaseCheck.java" $OutputApk $launcherArtwork
 if ($LASTEXITCODE -ne 0) { throw "Final APK release/resource verification failed" }
 & "$buildTools\apksigner.bat" verify --verbose --print-certs $OutputApk
 if ($LASTEXITCODE -ne 0) { throw "APK signature verification failed" }

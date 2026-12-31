@@ -4,12 +4,15 @@ import android.app.Activity;
 import android.content.Context;
 import android.content.SharedPreferences;
 import java.lang.reflect.Method;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Map;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 /** Persistent persona selections shared by the market panel and prompt resolver. */
 public final class PersonaStore {
-  private static final String PREFS = "shell_persona_market_v1";
+  static final String PREFS = "shell_persona_market_v1";
   private static final String ITEMS = "items";
   private static final String SELECTED = "selected";
 
@@ -88,6 +91,50 @@ public final class PersonaStore {
 
   public static boolean contains(Context context, String id) {
     return PersonaData.find(list(context), id) != null;
+  }
+
+  /** Merge the library once, preserving local revisions and both independent role selections. */
+  static synchronized int restorePersonas(Context context, Map<String,String> library,
+      Map<String,String> identity) throws Exception {
+    if (library.isEmpty() && identity.isEmpty()) return 0;
+    SharedPreferences store = prefs(context);
+    // list() deliberately hides parse errors for display. Never use that fallback for a write.
+    JSONArray items;
+    try { items = new JSONArray(store.getString(ITEMS, "[]")); }
+    catch (org.json.JSONException | ClassCastException damaged) { return 0; }
+    HashSet<String> ids = new HashSet<>();
+    for (int i = 0; i < items.length(); i++) {
+      JSONObject item = items.optJSONObject(i);
+      if (item != null && !item.optString("id").isEmpty()) ids.add(item.optString("id"));
+    }
+    boolean userWasSelected = ids.contains(InformationStore.userPersonaId(context));
+    int added = 0;
+    JSONArray incoming;
+    try { incoming = new JSONArray(library.getOrDefault(ITEMS, "[]")); }
+    catch (org.json.JSONException damaged) { incoming = new JSONArray(); }
+    for (int i = 0; i < incoming.length(); i++) {
+      JSONObject item = incoming.optJSONObject(i);
+      if (item == null || !(item.opt("prompt") instanceof String)) continue;
+      String id;
+      try { id = PersonaData.normalizedId(item); }
+      catch (IllegalArgumentException invalid) { continue; }
+      // Onboarding can create a named local role with an empty body.
+      String prompt = item.getString("prompt");
+      if (prompt.length() > 200000 || (prompt.trim().isEmpty() && !item.optBoolean("local"))) continue;
+      if (ids.add(id)) {
+        items.put(item.put("id", id));
+        added++;
+      }
+    }
+    SharedPreferences.Editor edit = store.edit();
+    if (added > 0) edit.putString(ITEMS, items.toString());
+    String ai = library.getOrDefault(SELECTED, "").trim().toUpperCase(Locale.ROOT);
+    if (!ids.contains(selectedId(context)) && ids.contains(ai)) {
+      edit.putString(SELECTED, ai);
+      added++;
+    }
+    if (added > 0 && !edit.commit()) throw new java.io.IOException("人设库未能恢复");
+    return added + InformationStore.restore(context, identity, ids, userWasSelected);
   }
 
   public static synchronized JSONObject saveLocal(Context context, String id, String name, String prompt) throws Exception {

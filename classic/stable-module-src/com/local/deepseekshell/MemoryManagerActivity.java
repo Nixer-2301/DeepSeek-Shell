@@ -300,8 +300,8 @@ public final class MemoryManagerActivity extends Activity {
     private void configureWorkspace(){
         if(selectedConversation.isEmpty())return;
         try{String id=selectedConversation;JSONObject p=MemoryStore.workspaces(this).getJSONObject(id);LinearLayout form=new LinearLayout(this);form.setOrientation(LinearLayout.VERTICAL);form.setPadding(dp(20),dp(8),dp(20),dp(12));
-            TextView notice=text("记忆首次作为附件发送，之后只在事实或摘要变化时重发。\n\n自动整理会使用当前 API 模型生成摘要、提取事实及实体关系，增加请求与费用；只处理这个对话，原始消息保留。默认约 24K 粗估 token 后整理，保留近期原文。官网模式不自动调用 API 整理。",13,Color.DKGRAY);form.addView(notice);
-            CheckBox auto=new CheckBox(this);auto.setText("同意此对话自动整理旧消息");auto.setChecked(p.optBoolean("auto"));auto.setEnabled("api".equals(p.optString("mode")));form.addView(auto);
+            TextView notice=text("记忆首次作为附件发送，之后只在事实或摘要变化时重发。\n\n压缩需手动确认，下次发送前由当前 API 模型分批整理，可能产生多次请求与费用。系统提示词和前 5 条消息不参与压缩，通常保留最近 20 条。原始记录保留。",13,Color.DKGRAY);form.addView(notice);
+            CheckBox auto=new CheckBox(this);auto.setText("手动压缩时同步提取事实及实体关系");auto.setChecked(p.optBoolean("auto"));auto.setEnabled("api".equals(p.optString("mode")));form.addView(auto);
             CheckBox global=new CheckBox(this);global.setText("额外带入全局记忆（默认不带入）");global.setChecked(p.optBoolean("include_global"));form.addView(global);
             Button summary=button("查看 / 编辑摘要",false);summary.setOnClickListener(v->editSummary(id));form.addView(summary,new LinearLayout.LayoutParams(-1,dp(48)));
             AlertDialog dialog=new AlertDialog.Builder(this).setTitle(p.optString("title")+" · 记忆设置").setView(form).setNegativeButton("取消",null).setPositiveButton("保存",(d,w)->{try{MemoryWorkspace.configure(this,id,new JSONObject().put("auto",auto.isChecked()).put("include_global",global.isChecked()));refresh();}catch(Exception e){toast(e.getMessage());}}).show();MiuiStyle.applyDialog(dialog);

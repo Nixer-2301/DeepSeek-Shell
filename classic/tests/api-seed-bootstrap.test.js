@@ -14,7 +14,7 @@ async function trace(msg, data, hypothesisId) {
 }
 
 async function main() {
-  const asset = name => fs.readFileSync(path.join(__dirname, '..', 'offline-src-1.1.0', 'assets', name), 'utf8');
+  const asset = name => fs.readFileSync(path.join(__dirname, '..', 'stable-src-1.1.9', 'assets', name), 'utf8');
   const messages = [];
   const native = {
     onmessage: null,
@@ -22,6 +22,7 @@ async function main() {
       const request = JSON.parse(raw);
       messages.push(request.action);
       const result = {
+        'chat-features': JSON.stringify({memoryEnabled:true,structuredReplies:true}),
         'skill-prompt': '客户端命令说明',
         'memory-snapshot': JSON.stringify({revision: 7, text: '# 记忆\n本机数据'}),
       }[request.action];
@@ -44,6 +45,8 @@ async function main() {
   assert.strictEqual(typeof window.__shellSeedFiles, 'undefined');
   assert.strictEqual(typeof window.ShellHost.seedFiles, 'function',
     'API first-turn files need a bridge-level source before skill-runtime.js initializes');
+  const flags=await window.ShellHost.featureState();
+  assert.equal(flags.structuredReplies,true);
   const files = await window.ShellHost.seedFiles();
   await trace('bridge-seed-files', {names: files.map(file => file.name),
     revision: files[1].revision, actions: messages}, 'H2,H3');

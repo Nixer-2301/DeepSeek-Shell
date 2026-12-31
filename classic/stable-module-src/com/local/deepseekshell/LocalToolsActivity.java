@@ -21,7 +21,7 @@ import rikka.shizuku.Shizuku;
 public final class LocalToolsActivity extends Activity {
     private LinearLayout content,root;
     private ScrollView scroll;
-    private TextView counts,backendLabel,searchCount;
+    private TextView counts,backendLabel,searchCount,restoreTools;
     private EditText search;
     private final Map<String,Binding> bindings=new LinkedHashMap<>();
     private final Map<String,TextView> groupCounts=new LinkedHashMap<>();
@@ -122,6 +122,8 @@ public final class LocalToolsActivity extends Activity {
         LinearLayout summary=vertical();padding(summary,18,16,18,16);summary.setBackground(MarketUi.shape(this,0xffeaf0ff,22));
         TextView caption=text("按需开启 · 操作由你确认",11,BLUE);summary.addView(caption);
         counts=text("",16,INK);counts.setTypeface(null,Typeface.BOLD);padding(counts,0,6,0,10);summary.addView(counts);
+        restoreTools=text("查看备份中的工具开关",13,BLUE);restoreTools.setMinHeight(dp(44));
+        restoreTools.setGravity(Gravity.CENTER_VERTICAL);restoreTools.setOnClickListener(v->reviewTools());summary.addView(restoreTools);
         backendLabel=text("",12,BLUE);backendLabel.setMinHeight(dp(44));backendLabel.setGravity(Gravity.CENTER_VERTICAL);
         backendLabel.setContentDescription("Root 与 Shizuku 实时授权状态");summary.addView(backendLabel);
         LinearLayout services=new LinearLayout(this);inlineAction(services,"Shizuku",()->backend());inlineAction(services,"Root",()->{getSharedPreferences(LocalToolCatalog.PREFS,0).edit().putString("backend","root").apply();ToolSessionAuthorization.revokeAll();new Thread(()->{LocalToolControl.probeRoot();runOnUiThread(()->refresh());},"shell-root-authorize").start();});inlineAction(services,"悬浮窗",()->{if(!LocalToolOverlay.allowed(this))startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION,Uri.parse("package:"+getPackageName())));});summary.addView(services);
@@ -144,6 +146,40 @@ public final class LocalToolsActivity extends Activity {
         LinearLayout.LayoutParams footer=new LinearLayout.LayoutParams(-1,-2);footer.setMargins(0,dp(20),0,0);content.addView(off,footer);
         off.setOnClickListener(v->{android.content.SharedPreferences.Editor edit=getSharedPreferences(LocalToolCatalog.PREFS,0).edit();for(String key:LocalToolCatalog.ENTRIES.keySet())edit.putBoolean("enabled."+key,false);edit.apply();ToolSessionAuthorization.revokeAll();pendingListener=false;handler.removeCallbacks(listenerPoll);refresh();});
         refresh();scroll.scrollTo(0,0);
+    }
+    private void reviewTools(){
+        Set<String> pending=LocalToolModules.pendingRestore(this);
+        if(pending.isEmpty()){refresh();return;}
+        LinearLayout rows=vertical();padding(rows,20,8,20,4);
+        rows.addView(text("只恢复勾选的工具。模型可获取工具读取的内容。系统权限和会话授权不会从备份恢复。",13,MUTED));
+        Map<CheckBox,List<String>> choices=new LinkedHashMap<>();
+        for(LocalToolModules.Module module:LocalToolModules.ALL.values()){
+            List<String> names=new ArrayList<>(),titles=new ArrayList<>();
+            for(LocalToolCatalog.Entry tool:module.tools)if(pending.contains(tool.name)){
+                names.add(tool.name);titles.add(LocalToolPresentation.title(tool.name));
+            }
+            if(names.isEmpty())continue;
+            CheckBox box=new CheckBox(this);box.setText(module.title);box.setMinHeight(dp(44));
+            if(module.listener()&&LocalToolNotifications.state(this)!=LocalToolNotifications.State.READY){
+                box.setEnabled(false);box.setText(module.title+"（请在列表中单独授权开启）");
+            }
+            rows.addView(box);rows.addView(text(android.text.TextUtils.join("、",titles),12,MUTED));
+            choices.put(box,names);
+        }
+        ScrollView pane=new ScrollView(this);pane.addView(rows);
+        AlertDialog dialog=new AlertDialog.Builder(this).setTitle("恢复本地工具开关").setView(pane)
+            .setNegativeButton("稍后再说",null).setNeutralButton("全部跳过",(d,i)->finishToolReview(Collections.emptySet()))
+            .setPositiveButton("开启所选",(d,i)->{
+                Set<String> chosen=new HashSet<>();
+                for(Map.Entry<CheckBox,List<String>> row:choices.entrySet())
+                    if(row.getKey().isChecked())chosen.addAll(row.getValue());
+                finishToolReview(chosen);
+            }).show();
+        MiuiStyle.applyDialog(dialog);
+    }
+    private void finishToolReview(Set<String> chosen){
+        if(!LocalToolModules.finishRestore(this,chosen))Toast.makeText(this,"工具开关未能保存，请重试",0).show();
+        refresh();
     }
     private void addTool(LinearLayout card,LocalToolModules.Module m){
         LinearLayout row=vertical();padding(row,18,12,12,12);LinearLayout top=new LinearLayout(this);top.setGravity(Gravity.CENTER_VERTICAL);
@@ -202,6 +238,7 @@ public final class LocalToolsActivity extends Activity {
     }
     private void refresh(){
         if(counts==null)return;int enabled=0;for(String key:LocalToolCatalog.ENTRIES.keySet())if(LocalToolCatalog.enabled(this,key))enabled++;
+        restoreTools.setVisibility(LocalToolModules.pendingRestore(this).isEmpty()?View.GONE:View.VISIBLE);
         counts.setText((LocalToolModules.ALL.size()-(LocalToolModules.ALL.containsKey("stickers")?1:0))+" 个模块 · "+LocalToolCatalog.ENTRIES.size()+" 项工具，已开 "+enabled+" 项");
         backendLabel.setText("Shizuku："+(LocalToolControl.shizukuGranted()?"有":"无")+"    Root："+(LocalToolControl.rootGranted?"有":"无"));changingSwitch=true;
         for(Binding b:bindings.values()){int n=b.module.enabled(this),total=b.module.tools.size();b.toggle.setChecked(n>0);String state=n==0?"未开启":n==total?"已开启全部 "+total+" 项":"保留原设置：已开 "+n+" / "+total+" 项";
