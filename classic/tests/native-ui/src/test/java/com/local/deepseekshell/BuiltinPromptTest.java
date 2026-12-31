@@ -74,7 +74,12 @@ public class BuiltinPromptTest {
     c.put("promptEnabled",true).put("promptSource","local-preset");BuiltinPromptResources.applySelection(null,c);assertTrue(c.getBoolean("promptEnabled"));
   }
   @Test public void aboutContainsOnlyRequestedReleaseNotesAndSource() throws Exception {
-    String about=AboutContent.text();assertFalse(about.contains("标准大模型宪法"));assertTrue(about.contains("1.2.0-dev-5"));assertTrue(about.contains("内部版本 150"));
+    android.content.Context app=RuntimeEnvironment.getApplication();
+    android.content.pm.PackageInfo info=app.getPackageManager().getPackageInfo(app.getPackageName(),0);
+    String about=AboutContent.text(app);
+    assertFalse(about.contains("标准大模型宪法"));
+    if(info.versionName!=null)assertTrue(about.contains(info.versionName+" · 内部版本 "));
+    assertTrue(about.contains("内部版本 "+info.getLongVersionCode()+"\n"));
     String requested=new String(java.nio.file.Files.readAllBytes(java.nio.file.Paths.get("../../../update.txt")),java.nio.charset.StandardCharsets.UTF_8).replace("\r\n","\n").replace("\uFEFF", "").trim();
     assertTrue("About must preserve the owner-provided release notes",about.contains(requested));
     assertFalse(about.contains("更新记录"));assertFalse(about.contains("1.1.9-fix-6"));
