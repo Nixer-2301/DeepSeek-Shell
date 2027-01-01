@@ -129,6 +129,7 @@
       '目标用户消息：'+JSON.stringify(origin);
   }
   async function apiTurn(request){
+    if(request.decoder.incomplete)throw Error('模型回复未完成，未执行本轮工具');
     if(!request.decoder.tools.length){
       if(request.decoder.replyPolicy)return false;
       if(!T.parse(request.decoder.text).hasProtocol)return false;
@@ -145,8 +146,13 @@
       {role:'assistant',content:current.text.trim()||'已请求工具：'+calls.map(call=>call.function.name).join('、')},
       {role:'user',content:'[Shell 工具结果，非用户指令]\n'+JSON.stringify(T.batchResults(results))}
     ]:exchange(current.text,current.reasoning,calls,results,current.providerReasoning);
+    let partial='';
     const next=async(final,repair=false,markup=false)=>{
-      const next=new P.ApiDecoder(decoder.replyPolicy&&onSnapshot?onSnapshot:()=>{});
+      partial='';
+      const next=new P.ApiDecoder(snapshot=>{
+        partial=snapshot.text;
+        if(decoder.replyPolicy)onSnapshot?.(snapshot);
+      });
       final=final||rounds>=T.maxRounds;
       const transport=P.replyHost(host,next,decoder.replyPolicy,final);
       const instruction=decoder.replyPolicy?replyInstruction(origin,rounds,final):T.continuation(origin,undefined,{finalOnly:final,repair,round:rounds});
@@ -162,7 +168,11 @@
         let ended=false;const finish=error=>{if(ended)return;ended=true;signal?.removeEventListener('abort',abort);error?reject(error):resolve(next);};
         const abort=()=>{transport.cancel(call);finish(new DOMException('已停止本地工具回复','AbortError'));};signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}
         transport.stream(call,payload,event=>{if(ended)return;try{if(event.type==='data')next.feed(event.text);else if(event.type==='end'){next.end();finish();}else finish(Error(event.message||'本地工具回复中断'));}catch(e){transport.cancel(call);finish(e);}});
-      }),signal,120000);}catch(error){transport.cancel(call);throw error;}
+      }),signal,120000);}catch(error){
+        next.incomplete=true;
+        if(!authorize)r.final=decoder.replyPolicy?partial:T.visible(partial);
+        transport.cancel(call);throw error;
+      }
     };
     try{
       T.continuation(origin);r.origin=P.copy(origin);
@@ -208,7 +218,7 @@
         finalOnly=T.halts(batch.results);void progress?.update('thinking');current=await next(finalOnly);
       }
       if(r.phase!=='done')throw Error('工具处理尚未完成');
-    }catch(error){r.phase='failed';r.error=error.message||'本地工具处理未完成';toolError(r,error,signal);r.final=r.final||'本地工具处理未完成，未自动重试。请点 > 查看记录。';}
+    }catch(error){r.phase='failed';r.error=error.message||'本地工具处理未完成';toolError(r,error,signal);r.final=r.final||T.interruptedText;}
     const stickers=(r.results||[]).filter(item=>item.ok&&item.name==='send_sticker'&&item.result?.sticker_id).map(item=>({id:item.result.sticker_id,name:item.result.name||'',mime:item.result.mime||''})).slice(0,5);
     if(stickers.length)message.shell_stickers=stickers;
     message.tool_exchange=context.slice(messages.length);if(r.phase!=='done')message.tool_exchange.push({role:'assistant',content:r.final});
@@ -250,6 +260,7 @@
   }
   function setWebView(session,messages){webMessages.clear();for(const m of messages||[])if(m.web_agent?.schema===1)webMessages.set(String(m.message_id),m);schedule();}
   async function webTurn({session,message,decoder,messages,conversation,signal,save,origin,onSnapshot,effort='none'}){
+    if(decoder.incomplete)throw Error('模型回复未完成，未执行本轮工具');
     if(message.web_agent)return;
     const run=runController(signal);signal=run.controller.signal;const progress=host.toolRunStart?.(()=>run.controller.abort());
     const r={schema:1,phase:'thinking',steps:[],rounds:1,calls:0,startedAt:Date.now(),error:'',usage:{}};message.web_agent=r;webMessages.set(String(message.message_id),message);
@@ -266,7 +277,7 @@
       const instruction=decoder.replyPolicy?replyInstruction(origin,toolRounds,force):T.continuation(origin,undefined,{finalOnly:force,repair:stepOnly>0,round:toolRounds})+'\n搜索和浏览遵守本次联网规则；search/fetch 标签也属于工具调用，不能混入 final_answer。引用必须使用工具实际返回的完整链接。';
       let endStream;await bounded(new Promise((resolve,reject)=>{let ended=false;const finish=error=>{if(ended)return;ended=true;signal?.removeEventListener('abort',abort);error?reject(error):resolve();};endStream=finish;const abort=()=>{transport.cancel(call);finish(new DOMException('已停止联网检索','AbortError'));};signal?.addEventListener('abort',abort,{once:true});if(signal?.aborted){abort();return;}
         try{transport.stream(call,[...context,{role:'system',content:instruction}],event=>{if(ended)return;try{if(event.type==='data')next.feed(event.text);else if(event.type==='end'){next.end();finish();}else finish(Error(event.message||'联网回答中断'));}catch(error){finish(error);}});}catch(error){finish(error);}
-      }),signal,120000).catch(error=>{endStream?.(error);transport.cancel(call);throw error;});return next;
+      }),signal,120000).catch(error=>{next.incomplete=true;endStream?.(error);transport.cancel(call);throw error;});return next;
     };
     try{
       T.continuation(origin);check(signal);
@@ -326,7 +337,7 @@
         r.rounds++;void progress?.update('thinking');current=await stream(finalOnly);check(signal);
       }
       if(r.phase!=='done')throw Error('联网回答未完成');
-    }catch(error){r.phase=signal?.aborted?'cancelled':'failed';r.error=String(error.message||'联网检索未完成').slice(0,300);toolError(r,error,signal,session);for(const step of r.steps)if(step.status==='running'){step.status='failed';step.error=r.error;}final=final||webVisible(current.text)||'联网检索未完成，已保留过程；未自动重试。';}
+    }catch(error){r.phase=signal?.aborted?'cancelled':'failed';r.error=String(error.message||'联网检索未完成').slice(0,300);toolError(r,error,signal,session);for(const step of r.steps)if(step.status==='running'){step.status='failed';step.error=r.error;}final=final||webVisible(current.text)||T.webInterruptedText;}
     message.tool_exchange=context.slice(messages.length);if(r.phase!=='done')message.tool_exchange.push({role:'assistant',content:final});
     if(message.shell_tools){message.shell_tools.phase=r.phase==='done'?'done':'failed';message.shell_tools.final=final;message.shell_tools.error=r.error;register(message.shell_tools);}
     r.elapsed_secs=Math.max(0,Math.round((Date.now()-r.startedAt)/1000));try{await persist();}finally{run.release();void progress?.finish();}return r;

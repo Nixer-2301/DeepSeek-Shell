@@ -8,10 +8,12 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.WeakHashMap;
 
@@ -337,8 +339,11 @@ public final class SessionPages {
             remember(vault,key,request,text,reply);
         }
     }
-    // The catalogue reads the manifest alone. A single export only opens its own pages.
+    // The catalogue reads the manifest alone. Export only opens the requested pages.
     static JSONObject readArchive(Object vault,String key,boolean catalogue,String selected) throws Exception {
+        return readArchiveBatch(vault,key,catalogue,selected==null?null:Collections.singleton(selected));
+    }
+    static JSONObject readArchiveBatch(Object vault,String key,boolean catalogue,Set<String> selected) throws Exception {
         synchronized(vault){
             check(api(key));
             String text=LegacyBackupMigration.rawRead(vault,key);
@@ -346,18 +351,20 @@ public final class SessionPages {
             JSONObject root=new JSONObject(text);
             if(root.optInt("schema")!=2){
                 if(!root.has("sessions")&&root.optInt("schema",1)==1)root.put("sessions",new JSONObject());
-                root.getJSONObject("sessions");
+                JSONObject sessions=root.getJSONObject("sessions");
+                if(selected!=null)for(Iterator<String> it=sessions.keys();it.hasNext();)
+                    if(!selected.contains(it.next()))it.remove();
                 return root;
             }
             return materialize(vault,root,catalogue,selected);
         }
     }
-    private static JSONObject materialize(Object vault,JSONObject root,boolean catalogue,String selected) throws Exception {
+    private static JSONObject materialize(Object vault,JSONObject root,boolean catalogue,Set<String> selected) throws Exception {
         JSONObject data=checkedIndex(root).getJSONObject("data"),entries=root.getJSONObject("entries");
         JSONObject sessions=data.getJSONObject("sessions");
         for(Iterator<String> it=entries.keys();it.hasNext();){
             String id=it.next();JSONObject entry=entries.getJSONObject(id);
-            if(selected!=null && !selected.equals(id)){sessions.remove(id);continue;}
+            if(selected!=null && !selected.contains(id)){sessions.remove(id);continue;}
             if(catalogue && entry.getInt("count")>0)continue;
             JSONArray keys=entry.getJSONArray("keys"),rows=new JSONArray();
             for(int i=0;i<keys.length();i++){

@@ -90,7 +90,7 @@ public class DataExportTest {
     }
     private void awaitIdle(DataManagementActivity activity) {
         for(int attempt=0;attempt<500;attempt++){
-            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
             if(!activity.archiveBusy())return;
             try{Thread.sleep(10);}catch(InterruptedException error){throw new AssertionError(error);}
         }
@@ -139,7 +139,7 @@ public class DataExportTest {
         activity.onActivityResult(9218,Activity.RESULT_OK,new Intent().setData(uri));
         Dialog preview=null;
         for(int attempt=0;attempt<100;attempt++){
-            org.robolectric.Shadows.shadowOf(Looper.getMainLooper()).idle();
+            org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
             preview=org.robolectric.shadows.ShadowDialog.getLatestDialog();
             if(preview!=null&&preview.isShowing())break;
             Thread.sleep(10);
@@ -310,6 +310,41 @@ public class DataExportTest {
         text(root,"加载更多会话（剩余 40 条）").performClick();
         assertNotNull(choose(page,"Bulk 25",true));
         assertTrue(deliver(page).contains("Question 25"));
+    }
+
+    @Test public void largeJsonExportSplitsAtConversationBoundariesAndBothPartsReimport() throws Exception {
+        Owner source=owner();
+        JSONObject sessions=new JSONObject();
+        for(int i=0;i<1999;i++){
+            JSONObject msg=new JSONObject().put("message_id",i+1).put("role","USER").put("content","Message "+i);
+            sessions.put("s"+i,new JSONObject().put("connection","old").put("title","Chat "+i)
+                    .put("messages",new JSONArray().put(msg)));
+        }
+        source.vault.records.put("api-sessions-"+source.dataScope,new JSONObject().put("schema",1).put("counter",1999).put("sessions",sessions).toString());
+        SessionPages.load(null,source.vault,"api-sessions-"+source.dataScope,new JSONObject(),new JSONObject());
+        DataManagementActivity page=activity().get();
+        String[] parts=new String[2];
+        for(int i=0;i<2;i++){
+            source.vault.pageReads=0;
+            assertNull(choose(page,"导出全部会话",true));
+            android.app.AlertDialog picker=(android.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            assertEquals(2,picker.getListView().getCount());
+            picker.getListView().performItemClick(null,i,i);
+            awaitIdle(page);
+            Intent intent=shadow(page).getNextStartedActivity();
+            assertEquals("deepseek-shell-conversations-part-"+(i+1)+".json",intent.getStringExtra(Intent.EXTRA_TITLE));
+            parts[i]=deliver(page);
+            JSONObject payload=new JSONObject(parts[i]);
+            assertEquals(i==0?1999:0,payload.getJSONObject("conversations").length());
+            assertEquals("a batch must only load its own API pages",i==0?1999:0,source.vault.pageReads);
+            assertEquals(i==0?2:1,payload.getJSONObject("official_records").length());
+        }
+        Owner dest=owner();dest.vault.records.clear();
+        DataManagementActivity importPage=importActivity(dest);
+        for(String part:parts)deliverImport(importPage,part);
+        JSONObject restored=SessionPages.readArchive(dest.vault,"api-sessions-"+dest.dataScope,true,null).getJSONObject("sessions");
+        assertEquals(1999,restored.length());
+        assertEquals(3,new JSONObject(dest.vault.d("official-retention-"+dest.dataScope)).getJSONObject("records").length());
     }
 
     @Test public void mixedWriteFailureRestoresOfficialArchive() throws Exception {

@@ -59,15 +59,11 @@ final class StickerLibraryStore {
         validateDimensions(data, mime);
     }
 
-    // extract() validates all staged images before any data is restored. Stream them one at a time.
-    static int importArchive(Context context, JSONArray incoming, Map<String, File> files) throws Exception {
-        if (incoming == null || incoming.length() == 0) return 0;
-        JSONArray current = readIndex(context), next = new JSONArray();
+    private static JSONArray additions(JSONArray current, JSONArray incoming, Map<String, File> files) throws Exception {
         Set<String> ids = new HashSet<>();
         long total = 0;
         for (int i = 0; i < current.length(); i++) {
             JSONObject item = current.getJSONObject(i);
-            next.put(new JSONObject(item.toString()));
             String id = item.optString("id");
             if (validId(id)) ids.add(id);
             total += item.optLong("bytes");
@@ -93,6 +89,18 @@ final class StickerLibraryStore {
             accepted.put(new JSONObject().put("id", id).put("name", name).put("mime", mime).put("bytes", bytes));
             ids.add(id);
         }
+        return accepted;
+    }
+
+    static void checkImport(Context context, JSONArray incoming, Map<String, File> files) throws Exception {
+        if (incoming != null && incoming.length() > 0) additions(readIndex(context), incoming, files);
+    }
+
+    // Recheck the current index at write time. Stream the already validated images one at a time.
+    static int importArchive(Context context, JSONArray incoming, Map<String, File> files) throws Exception {
+        if (incoming == null || incoming.length() == 0) return 0;
+        JSONArray next = readIndex(context);
+        JSONArray accepted = additions(next, incoming, files);
         if (accepted.length() == 0) return 0;
         File directory = directory(context);
         if (!directory.isDirectory() && !directory.mkdirs()) throw new java.io.IOException("无法创建本地表情包目录");

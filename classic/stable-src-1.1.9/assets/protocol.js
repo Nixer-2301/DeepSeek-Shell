@@ -20,6 +20,7 @@
   const fragment = (type, content) => ({type, content, references: [], stage: 'DONE'});
   const fragments = (text, reasoning) => [...(reasoning ? [fragment('THINK', reasoning)] : []), fragment('RESPONSE', text)];
 
+  const responseInterrupts=['response.incomplete','response.cancelled','response.canceled','response.aborted','response.failed','response.error'];
   class SseReader {
     constructor(onEvent) { this.onEvent = onEvent; this.buffer = ''; this.data = []; this.event = ''; this.started=false; }
     feed(chunk) {
@@ -33,7 +34,7 @@
         const width = this.buffer.slice(at, at + 2) === '\r\n' ? 2 : 1;
         this.buffer = this.buffer.slice(at + width);
         if (!line) {
-          if (this.data.length || ['finish','close','done','error','failed'].includes(this.event)) this.onEvent({event: this.event || 'message', data: this.data.length?this.data.join('\n'):'{}'});
+          if (this.data.length || ['finish','close','done','error','failed'].includes(this.event) || responseInterrupts.includes(this.event)) this.onEvent({event: this.event || 'message', data: this.data.length?this.data.join('\n'):'{}'});
           this.data = []; this.event = '';
         } else if (line==='data')this.data.push('');
         else if (line.startsWith('data:')) this.data.push(line.slice(5).replace(/^ /, ''));
@@ -44,16 +45,28 @@
 
   class ApiDecoder {
     constructor(onSnapshot) {
-      this.text = ''; this.reasoning = ''; this.finished = false; this.onSnapshot = onSnapshot;this.toolParts=new Map();this.providerReasoning=new Map();
+      this.text = ''; this.reasoning = ''; this.finished = false; this.incomplete = false; this.onSnapshot = onSnapshot;this.toolParts=new Map();this.providerReasoning=new Map();
       this.reader = new SseReader(e => this.accept(e));
     }
+    // A terminal frame ends the transport even if the model did not finish.
+    // Later usage, [DONE] or message_stop frames must never undo that decision.
+    reason(value) {
+      if (value == null || value === '' || this.incomplete) return;
+      this.finishReason = value;
+      if (!['stop','tool_calls','function_call','end_turn','tool_use','stop_sequence','completed','success','eos','eos_token'].includes(value)) this.incomplete = true;
+    }
     accept(e) {
+      try { this.decode(e); }
+      catch (error) { this.incomplete = true; throw error; }
+    }
+    decode(e) {
       if (e.data === '[DONE]') { this.finished = true; return; }
       const data = JSON.parse(e.data);
-      if (data.error || e.event === 'error') throw Error('API 返回错误，已收到内容保留');
+      if (data.error || data.type === 'error' || e.event === 'error') throw Error('API 返回错误，已收到内容保留');
       if (data.usage && typeof data.usage === 'object') this.usage = {...(this.usage || {}), ...data.usage};
       const type=data.type||e.event;
-      if(type==='response.refusal.delta'||data.response?.output?.some?.(o=>o.content?.some?.(part=>part.type==='refusal')))this.refused=true;
+      if(type==='response.refusal.delta'||type==='response.refusal.done'||data.response?.output?.some?.(o=>o.content?.some?.(part=>part.type==='refusal')))this.refused=this.incomplete=true;
+      if(type==='response.output_item.done'&&data.item?.status&&data.item.status!=='completed')this.incomplete=true;
       if((type==='response.output_item.added'||type==='response.output_item.done')&&data.item?.type==='reasoning')this.providerReasoning.set('responses:'+String(data.item.id||data.output_index),copy(data.item));
       if(type==='response.completed')for(const item of data.response?.output||[])if(item.type==='reasoning')this.providerReasoning.set('responses:'+String(item.id),copy(item));
       if(type==='response.output_item.added'&&data.item?.type==='function_call')this.tool(data.item.id||data.output_index,data.item.call_id,data.item.name,data.item.arguments||'',true);
@@ -61,6 +74,8 @@
       if(type==='response.function_call_arguments.done')this.tool(data.item_id||data.output_index,null,null,data.arguments||'',true);
       if(type==='response.completed'){
         const response=data.response||{},output=Array.isArray(response.output)?response.output:[];
+        if(response.status&&response.status!=='completed')this.reason(response.status);
+        if(response.error||response.incomplete_details||output.some(item=>item?.status&&item.status!=='completed'))this.incomplete=true;
         for(const item of output)if(item?.type==='function_call')this.tool(item.id||item.call_id,item.call_id,item.name,item.arguments||'',true);
         let completedText=typeof response.output_text==='string'&&response.output_text?response.output_text:undefined;
         if(completedText===undefined){
@@ -77,9 +92,11 @@
           if(type==='response.output_text.delta')this.text+=data.delta;else this.reasoning+=data.delta;
           if(this.text.length+this.reasoning.length>4_000_000)throw Error('回复过大，已保留收到的内容');
           this.onSnapshot({text:this.text,reasoning:this.reasoning});
-        }else if(type==='response.completed'){this.finished=true;this.finishReason='stop';}
-        else if(type==='response.incomplete'){this.finished=true;this.finishReason='incomplete';}
-        else if(type==='response.failed'||type==='response.error')throw Error('Responses API 返回错误，已收到内容保留');
+        }else if(type==='response.completed'){this.finished=true;this.reason('stop');}
+        else if(responseInterrupts.includes(type)){
+          this.finished=true;this.reason(type.slice('response.'.length));
+          if(type==='response.failed'||type==='response.error')throw Error('Responses API 返回错误，已收到内容保留');
+        }
         return;
       }
       if(['message_start','content_block_start','content_block_delta','content_block_stop','message_delta','message_stop','ping'].includes(type)){
@@ -100,13 +117,14 @@
         }else if(type==='message_delta'){
           const output=Number(data.usage?.output_tokens)||0,input=Number(this.usage?.prompt_tokens)||0;
           this.usage={...(this.usage||{}),prompt_tokens:input,completion_tokens:output,total_tokens:input+output};
-          if(data.delta?.stop_reason)this.finishReason=data.delta.stop_reason;
-        }else if(type==='message_stop'){this.finished=true;if(!this.finishReason)this.finishReason='stop';}
+          this.reason(data.delta?.stop_reason??data.stop_reason);
+        }else if(type==='message_stop'){
+          this.finished=true;this.reason(data.stop_reason??data.delta?.stop_reason??data.message?.stop_reason??this.finishReason??'stop');
+        }
         if(this.text.length+this.reasoning.length>4_000_000)throw Error('回复过大，已保留收到的内容');
         if(type==='content_block_start'||type==='content_block_delta')this.onSnapshot({text:this.text,reasoning:this.reasoning});
         return;
       }
-      if(type==='error'&&data.error)throw Error(data.error.message||'Anthropic Messages API 返回错误，已收到内容保留');
       if (!Array.isArray(data.choices)) {
         if (data.usage || data.type === 'ping') return;
         throw Error('API 响应不符合 Chat Completions 格式');
@@ -116,7 +134,7 @@
       if (!choice) return;
       const value = choice.delta || choice.message;
       if (value) {
-        if(value.refusal)this.refused=true;
+        if(value.refusal)this.refused=this.incomplete=true;
         for(const call of value.tool_calls||[])this.tool(call.index??call.id,call.id,call.function?.name,call.function?.arguments||'',!choice.delta);
         const snapshot = !choice.delta;
         if (value.content != null) {
@@ -131,9 +149,12 @@
         if (this.text.length + this.reasoning.length > 4_000_000) throw Error('回复过大，已保留收到的内容');
         this.onSnapshot({text: this.text, reasoning: this.reasoning});
       }
-      if (choice.finish_reason != null) {this.finishReason=choice.finish_reason;this.finished = true;}
+      if (choice.finish_reason != null) {this.reason(choice.finish_reason);this.finished = true;}
     }
-    feed(chunk) { this.reader.feed(chunk); }
+    feed(chunk) {
+      try { this.reader.feed(chunk); }
+      catch (error) { this.incomplete = true; throw error; }
+    }
     tool(key,id,name,args,replace=false){
       key=String(key);let tool=this.toolParts.get(key);if(!tool){if(this.toolParts.size>=5)throw Error('单轮工具调用超过 5 个');tool={id:'',type:'function',function:{name:'',arguments:''}};this.toolParts.set(key,tool);}
       if(id)tool.id=id;
@@ -148,7 +169,13 @@
       if(tool.function.arguments.length>16384)throw Error('工具参数过大');
     }
     get tools(){return [...this.toolParts.values()].map((tool,i)=>({...copy(tool),id:tool.id||'shell-call-'+i,function:{...copy(tool.function),arguments:tool.function.arguments||'{}'}}));}
-    end() { if (!this.finished) throw Error('回复传输中断。先查看对话中已收到的内容，再决定是否重试。'); }
+    end() {
+      if (!this.finished) {
+        this.incomplete = true;
+        throw Error('回复传输中断。先查看对话中已收到的内容，再决定是否重试。');
+      }
+      if (this.incomplete) throw Error('模型回复未完成，已保留收到的内容，未执行本轮工具。');
+    }
   }
 
   // The preview only reads the leading messages array. No calls are constructed
@@ -219,7 +246,7 @@
     decoder.replyPolicy=policy;
     let active,closed=false;
     return {
-      cancel(){closed=true;if(active)host.cancel(active);},
+      cancel(){if(!closed)decoder.incomplete=true;closed=true;if(active)host.cancel(active);},
       stream(id,messages,emit){
         function attempt(repair=false,promptFallback=policy.formatFallback===true){
           if(closed)return;
@@ -233,22 +260,20 @@
             decoder.reasoning=reasoning;
             decoder.onSnapshot({text:preview(text),reasoning});
           });
-          const error=e=>{closed=true;emit({type:'error',message:e.message});};
+          const error=e=>{decoder.incomplete=true;decoder.finishReason=raw.finishReason;closed=true;emit({type:'error',message:e.message});};
           try{host.stream(call,[{role:'system',content:rule},...messages],event=>{
             if(closed||call!==active)return;
             try{
               if(event.type==='data'){raw.feed(event.text);return;}
               if(event.type!=='end'){
                 const message=String(event.message||'');
-                if(event.type==='error'&&!policy.formatFallback&&!raw.text&&!raw.reasoning&&!raw.toolParts.size&&
+                if(event.type==='error'&&!policy.formatFallback&&!raw.incomplete&&!raw.text&&!raw.reasoning&&!raw.toolParts.size&&
                    /HTTP\s*(400|422)\b|response[_ -]?format|json[_ -]?schema|structured output/i.test(message)){
                   policy.formatFallback=true;policy.repaired=true;attempt(false,true);return;
                 }
-                closed=true;emit(event);return;
+                decoder.incomplete=true;closed=true;emit(event);return;
               }
               raw.end();
-              if(raw.refused||['length','incomplete','max_tokens','content_filter','refusal'].includes(raw.finishReason))
-                throw Error('模型未返回完整结构化回复，未执行本轮工具');
               let result;
               try{result=readReply(raw,policy,finalOnly);}
               catch(e){
@@ -740,7 +765,13 @@
       }
       if (s.prompt) branch.push({role: 'system', content: s.prompt});
       branch.reverse();
-      if(run.continuing&&run.prefixText){branch.push({role:'assistant',content:run.prefixText},{role:'user',content:'Continue the previous answer from where it stopped. Do not repeat the existing text.'});}
+      if(run.continuing){
+        // Only reuse completed exchanges. Never replay a tool request or feed
+        // the local failure notice back as if it were the model's answer.
+        for(const row of run.toolContext||[])branch.push(forRequest?{...row}:copy(row));
+        if(run.prefixText)branch.push({role:'assistant',content:run.prefixText},{role:'user',content:'Continue the previous answer from where it stopped. Do not repeat the existing text.'});
+        else if(run.toolContext?.length)branch.push({role:'system',content:'Answer the original request using the existing tool results. Do not repeat any operations.'});
+      }
       return branch;
     }
     variant(id,connection,kind,input){
@@ -758,10 +789,16 @@
       const user=s.messages.find(m=>m.message_id===target.parent_id&&m.role==='USER');
       if(!user)throw Error('消息来源不完整');
       if(kind==='continue'){
-        const prefixText=target.fragments.filter(f=>['RESPONSE','TEMPLATE_RESPONSE'].includes(f.type)).map(f=>f.content).join('');
+        const exchange=Array.isArray(target.tool_exchange)?target.tool_exchange:[];
+        const tail=exchange.at(-1);
+        const toolContext=tail?.role==='assistant'&&!tail.tool_calls?.length?exchange.slice(0,-1):exchange;
+        let prefixText=messageText(target);
+        if(target.shell_tools?.phase==='failed'&&prefixText===ToolProtocol.interruptedText||
+           target.web_agent&&target.web_agent.phase!=='done'&&prefixText===ToolProtocol.webInterruptedText)prefixText='';
+        else if(!target.structured_reply)prefixText=ToolProtocol.visible(prefixText);
         const prefixReasoning=target.fragments.filter(f=>f.type==='THINK').map(f=>f.content).join('');
         target.status='WIP';s.current_message_id=target.message_id;s.version++;
-        return {session:s,answer:target,userId:user.message_id,assistantId:target.message_id,continuing:true,prefixText,prefixReasoning};
+        return {session:s,answer:target,userId:user.message_id,assistantId:target.message_id,continuing:true,prefixText,prefixReasoning,toolContext};
       }
       if(kind!=='regenerate')throw Error('未知消息操作');
       const assistantId=++this.data.counter;
@@ -777,6 +814,8 @@
   // exposed to the renderer. Official sessions use a separate non-hash scope.
   const ToolProtocol={
     unavailableText:'工具指令未执行：本机工具通道未就绪，指令已隐藏。',
+    interruptedText:'本地工具处理未完成，未自动重试。请点 > 查看记录。',
+    webInterruptedText:'联网检索未完成，已保留过程；未自动重试。',
     localNames:['get_device_info','get_device_status','get_storage_info','get_network_info','get_audio_state','list_installed_apps','get_app_details','get_app_activity','get_screen_time','query_contacts','contact_create','contact_update','contact_delete','get_device_location','get_current_notifications','notification_dismiss','get_current_media','media_play','media_pause','media_next','media_previous','media_stop','calendar_list','calendar_query','calendar_create','calendar_update','calendar_delete','clipboard_read','clipboard_write','query_media_library','file_roots','file_list','file_info','file_read','file_write','file_mkdir','file_rename','file_delete','list_sensors','read_device_sensor','get_time_info','calculate','hash_text','encode_text','eval_javascript','text_to_speech','stop_speech','ask_user','send_sticker','open_url','open_app','share_text','dial_phone','compose_sms','compose_email','set_alarm','set_timer','open_camera','open_settings','sms_query','sms_send','phone_call','device_control_status','device_screen_snapshot','device_ui_hierarchy','device_tap','device_swipe','device_input_text','device_keyevent','device_shell','device_force_stop','device_install_apk','device_uninstall_app','device_setting_read','device_setting_write','device_set_volume','device_set_brightness','device_wifi','device_bluetooth'],
     get names(){return ['skill_list','skill_read','memory_add','memory_search','memory_read','memory_summary',...this.localNames];},
     maxRounds:5,

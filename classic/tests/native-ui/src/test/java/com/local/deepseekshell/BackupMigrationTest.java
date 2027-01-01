@@ -60,6 +60,110 @@ public class BackupMigrationTest {
     }assertFalse(staged.exists());
   }
   private static final String STICKER="33333333-3333-4333-8333-333333333333";
+  @Test public void longerBackupExtendsOnlyAnIdenticalHistoryAndMergesAttachmentIds() throws Exception {
+    Context c=RuntimeEnvironment.getApplication();Vault vault=new Vault();
+    String api="api-sessions-"+CURRENT,index="attachments-"+CURRENT;
+    JSONArray messages=new JSONArray();
+    for(int i=1;i<=4;i++)messages.put(new JSONObject().put("message_id",i).put("content","text "+i));
+    JSONObject row=new JSONObject().put("id","same").put("title","backup").put("messages",messages)
+        .put("version",3).put("current_message_id",4);
+    JSONObject source=new JSONObject().put("schema",1).put("counter",4).put("sessions",new JSONObject().put("same",row));
+    JSONObject local=new JSONObject(source.toString());
+    JSONObject reordered=new JSONObject().put("content","text 1").put("message_id",1);
+    local.getJSONObject("sessions").getJSONObject("same").put("messages",new JSONArray().put(reordered).put(messages.get(1)))
+        .put("title","local").put("version",2).put("current_message_id",2);
+    vault.f(api,local.toString());
+    vault.f(index,new JSONObject().put(MEMORY,new JSONObject().put("name","keep")).toString());
+    Map<String,String> records=new LinkedHashMap<>();
+    records.put("api-sessions-"+OLD,source.toString());
+    records.put("attachments-"+OLD,new JSONObject().put(MEMORY,new JSONObject().put("name","old"))
+        .put(SKILL,new JSONObject().put("name","new")).toString());
+    records.put("attachment-content-"+SKILL,"{\"text\":\"new\"}");
+    try(LegacyBackupArchive b=LegacyBackupArchive.extract(new ByteArrayInputStream(zip(records,emptyData(),null)),c.getCacheDir())){
+      assertEquals(3,LegacyBackupMigration.restore(c,vault,CURRENT,new JSONObject(),b));
+      JSONObject result=new JSONObject(vault.d(api)).getJSONObject("sessions").getJSONObject("same");
+      assertEquals(4,result.getJSONArray("messages").length());assertEquals(4,result.getInt("current_message_id"));
+      assertEquals("local",result.getString("title"));assertEquals(3,result.getInt("version"));
+      JSONObject attachments=new JSONObject(vault.d(index));
+      assertEquals("keep",attachments.getJSONObject(MEMORY).getString("name"));
+      assertEquals("new",attachments.getJSONObject(SKILL).getString("name"));
+      assertNotNull(vault.d("attachment-content-"+SKILL));
+      assertEquals(0,LegacyBackupMigration.restore(c,vault,CURRENT,new JSONObject(),b));
+    }
+  }
+  @Test public void conflictingMessageIdsKeepBothTreesWithoutDuplicatingOnRetry() throws Exception {
+    JSONObject local=new JSONObject("{\"sessions\":{\"chat\":{\"id\":\"chat\",\"messages\":[{\"message_id\":1,\"content\":\"local\"}]}}}");
+    JSONObject incoming=new JSONObject(local.toString().replace("local","backup"));
+    JSONObject restored=LegacyBackupArchive.merge(local,new JSONObject(incoming.toString()));
+    JSONObject rows=restored.getJSONObject("sessions");
+    assertEquals(2,rows.length());
+    for(Iterator<String> it=rows.keys();it.hasNext();){
+      String id=it.next();JSONObject row=rows.getJSONObject(id);
+      assertEquals(id,row.getString("id"));
+      assertEquals(id.equals("chat")?"local":"backup",row.getJSONArray("messages").getJSONObject(0).getString("content"));
+    }
+    assertEquals(restored.toString(),LegacyBackupArchive.merge(restored,incoming).toString());
+  }
+  private static JSONObject branchArchive(String text,int length,boolean sessionsFirst)throws Exception{
+    JSONArray messages=new JSONArray();
+    for(int i=1;i<=length;i++)messages.put(sessionsFirst
+        ?new JSONObject().put("message_id",i).put("content",text+i)
+        :new JSONObject().put("content",text+i).put("message_id",i));
+    JSONObject rows=new JSONObject().put("chat",new JSONObject().put("id","chat").put("messages",messages).put("current_message_id",length));
+    JSONObject data=new JSONObject().put("schema",1).put("counter",length);
+    if(sessionsFirst)data.put("sessions",rows);
+    data.put("preinjections",new JSONObject().put("chat",new JSONObject().put("phase","complete")))
+        .put("memoryRevisions",new JSONObject().put("chat",9))
+        .put("withdrawnRevisionsSent",new JSONObject().put("chat","backup"))
+        .put("contextCompactions",new JSONObject().put("chat",new JSONObject().put("summary","backup")))
+        .put("memoryMaintenance",new JSONObject().put("chat",new JSONObject().put("reason","backup")));
+    return data.put("sessions",rows);
+  }
+  private static String restoredBranch(JSONObject archive)throws Exception{
+    JSONObject rows=archive.getJSONObject("sessions");
+    assertEquals(2,rows.length());
+    for(Iterator<String> it=rows.keys();it.hasNext();){
+      String id=it.next();if(id.startsWith("shell-restore-"))return id;
+    }
+    throw new AssertionError("missing restored branch");
+  }
+  @Test public void branchSideDataFollowsRestoredIdRegardlessOfKeyOrder()throws Exception{
+    JSONObject local=branchArchive("mine",1,true);
+    local.put("preinjections",new JSONObject().put("chat",new JSONObject().put("userTitle","local")));
+    local.put("memoryRevisions",new JSONObject().put("unrelated",5));
+    local.getJSONObject("withdrawnRevisionsSent").put("chat","local");
+    local.remove("contextCompactions");local.remove("memoryMaintenance");
+    String before=local.toString();
+    for(boolean first:new boolean[]{false,true}){
+      JSONObject source=branchArchive("other",2,first);
+      String original=source.toString();
+      JSONObject merged=LegacyBackupArchive.merge(local,source);
+      String copy=restoredBranch(merged);
+      for(String field:new String[]{"preinjections","memoryRevisions","withdrawnRevisionsSent","contextCompactions","memoryMaintenance"}){
+        JSONObject values=merged.getJSONObject(field);
+        assertEquals(field+" leaked into original",local.has(field)?local.getJSONObject(field).optString("chat",""):"",values.optString("chat",""));
+        assertEquals(field+" missing on copy",source.getJSONObject(field).get("chat").toString(),values.get(copy).toString());
+      }
+      assertEquals(5,merged.getJSONObject("memoryRevisions").getInt("unrelated"));
+      assertEquals(before,local.toString());assertEquals(original,source.toString());
+      assertEquals(merged.toString(),LegacyBackupArchive.merge(merged,branchArchive("other",2,!first)).toString());
+    }
+  }
+  @Test public void longerBackupExtendsTheRestoredBranchWithoutAnotherCopy()throws Exception{
+    JSONObject local=branchArchive("mine",1,true),backup=branchArchive("other",1,false);
+    local.remove("memoryMaintenance");backup.remove("memoryMaintenance");
+    JSONObject once=LegacyBackupArchive.merge(local,backup);
+    String copy=restoredBranch(once);
+    JSONObject longer=LegacyBackupArchive.merge(once,branchArchive("other",3,true));
+    assertEquals(copy,restoredBranch(longer));
+    JSONObject rows=longer.getJSONObject("sessions");
+    assertEquals(3,rows.getJSONObject(copy).getJSONArray("messages").length());
+    assertEquals(3,rows.getJSONObject(copy).getInt("current_message_id"));
+    assertEquals(local.getJSONObject("sessions").getJSONObject("chat").toString(),rows.getJSONObject("chat").toString());
+    assertFalse(longer.getJSONObject("memoryMaintenance").has("chat"));
+    assertEquals("backup",longer.getJSONObject("memoryMaintenance").getJSONObject(copy).getString("reason"));
+    assertEquals(longer.toString(),LegacyBackupArchive.merge(longer,backup).toString());
+  }
   private static final byte[] PNG=Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=");
   private static JSONObject setting(Object value)throws Exception{
     return new JSONObject().put("type",value instanceof Boolean?"boolean":"string").put("value",value);
@@ -215,6 +319,58 @@ public class BackupMigrationTest {
       }catch(IOException expected){}
     }
     assertEquals(0,StickerLibraryStore.list(c).length());
+  }
+  public static class RestoreHost extends android.app.Activity {final String dataScope=CURRENT; JSONObject config;}
+  @Test public void failedWriteDoesNotMixSnapshotsAndRetryIsIdempotent()throws Exception{
+    RestoreHost host=org.robolectric.Robolectric.buildActivity(RestoreHost.class).setup().get();
+    class InterruptibleVault {
+      final Vault data=new Vault();boolean fail=true;
+      public String d(String key){return data.d(key);}
+      public void f(String key,String text)throws IOException{
+        if(fail&&key.startsWith("official-retention-"))throw new IOException("fixture write failure");
+        data.f(key,text);
+      }
+    }
+    InterruptibleVault vault=new InterruptibleVault();
+    File dir=host.getCacheDir();
+    File newer=new File(dir,"DeepSeek-Shell-Free-20261227.zip"),older=new File(dir,"DeepSeek-Shell-Free-20261226.zip");
+    byte[] bytes=zip(records(),emptyData(),null);
+    java.nio.file.Files.write(newer.toPath(),bytes);
+    java.nio.file.Files.write(older.toPath(),zip(Collections.singletonMap("config-"+OLD,"{\"prompt\":\"stale\"}"),emptyData(),null));
+    android.content.SharedPreferences state=host.getSharedPreferences("shell_legacy_zip_restore_v1",0);
+    try{
+      LegacyBackupMigration.restoreCandidates(host,vault,CURRENT,LegacyBackupMigration.candidates(dir));
+      assertNotNull(vault.d("api-sessions-"+CURRENT));
+      assertNull(vault.d("config-"+CURRENT));
+      assertFalse(state.getBoolean("complete",false));
+      vault.fail=false;
+      try(LegacyBackupArchive b=LegacyBackupArchive.extract(new ByteArrayInputStream(bytes),host.getCacheDir())){
+        assertEquals(2,LegacyBackupMigration.restore(host,vault,CURRENT,new JSONObject(),b));
+        assertEquals(0,LegacyBackupMigration.restore(host,vault,CURRENT,new JSONObject(),b));
+        assertEquals("restored prompt",new JSONObject(vault.d("config-"+CURRENT)).getString("prompt"));
+      }
+    }finally{newer.delete();older.delete();host.finish();}
+  }
+  @Test public void fullStickerLibraryDoesNotApplyRolesOrFallBackToAnOlderZip()throws Exception{
+    RestoreHost host=org.robolectric.Robolectric.buildActivity(RestoreHost.class).setup().get();
+    Vault vault=new Vault();
+    JSONArray full=new JSONArray();
+    for(int i=0;i<StickerLibraryStore.MAX_ITEMS;i++)full.put(new JSONObject().put("id",UUID.randomUUID().toString()).put("bytes",PNG.length));
+    File index=new File(host.getNoBackupFilesDir(),"sticker-library-v1.json");
+    java.nio.file.Files.write(index.toPath(),full.toString().getBytes(StandardCharsets.UTF_8));
+    File dir=host.getCacheDir();
+    File newer=new File(dir,"DeepSeek-Shell-Free-20261227.zip"),older=new File(dir,"DeepSeek-Shell-Free-20261226.zip");
+    java.nio.file.Files.write(newer.toPath(),migrationZip(PNG,true,personas()));
+    java.nio.file.Files.write(older.toPath(),zip(records(),emptyData(),null));
+    android.content.SharedPreferences state=host.getSharedPreferences("shell_legacy_zip_restore_v1",0);
+    try{
+      LegacyBackupMigration.restoreCandidates(host,vault,CURRENT,LegacyBackupMigration.candidates(dir));
+      assertTrue(vault.files.isEmpty());assertEquals(0,PersonaStore.list(host).length());
+      assertFalse(state.getBoolean("complete",false));
+      assertTrue(newer.exists()&&older.exists());
+      org.robolectric.shadows.ShadowLooper.shadowMainLooper().idle();
+      assertTrue(org.robolectric.shadows.ShadowToast.getTextOfLatestToast().contains("未完成"));
+    }finally{newer.delete();older.delete();index.delete();host.finish();}
   }
   @Test public void credentialsAreNotRestoredFromNestedConfiguration()throws Exception{
     JSONObject input=new JSONObject("{\"nested\":[{\"api_key\":\"fixture\",\"token\":\"fixture\",\"theme\":\"dark\"}]}");

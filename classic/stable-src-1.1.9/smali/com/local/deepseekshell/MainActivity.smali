@@ -22315,10 +22315,13 @@
 .end method
 
 
-.method public V4()V
-    .locals 4
+.method public requestContextCompact(ZLandroid/webkit/ValueCallback;)V
+    .locals 3
 
+    iget-boolean v0, p0, Lcom/local/deepseekshell/MainActivity;->api:Z
+    if-eqz v0, :missing
     iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->config:Lorg/json/JSONObject;
+    if-eqz v0, :missing
 
     const-string v1, "mode"
 
@@ -22332,28 +22335,19 @@
 
     move-result v0
 
-    if-nez v0, :ready
-
-    const-string v0, "请先保存设置并进入自接 API 模式"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->J4(Ljava/lang/String;)V
-
-    return-void
-
-    :ready
+    if-eqz v0, :missing
     iget-object v0, p0, Lcom/local/deepseekshell/MainActivity;->embedded:Lcom/local/deepseekshell/e0;
 
     const/4 v1, 0x0
 
     if-eqz v0, :webview
 
-    new-instance v2, Lorg/json/JSONObject;
+    const-string v2, "context-compress-status"
+    if-eqz p1, :send
+    const-string v2, "context-compress-arm"
 
-    invoke-direct {v2}, Lorg/json/JSONObject;-><init>()V
-
-    const-string v3, "context-compress-arm"
-
-    invoke-virtual {v0, v3, v2, v1}, Lcom/local/deepseekshell/e0;->O(Ljava/lang/String;Lorg/json/JSONObject;Landroid/webkit/ValueCallback;)V
+    :send
+    invoke-virtual {v0, v2, v1, p2}, Lcom/local/deepseekshell/e0;->O(Ljava/lang/String;Lorg/json/JSONObject;Landroid/webkit/ValueCallback;)V
 
     return-void
 
@@ -22362,16 +22356,13 @@
 
     if-eqz v0, :missing
 
-    const-string v2, "window.__shellArmContextCompact?.()"
-
-    invoke-virtual {v0, v2, v1}, Landroid/webkit/WebView;->evaluateJavascript(Ljava/lang/String;Landroid/webkit/ValueCallback;)V
+    invoke-static {v0, p1, p2}, Lcom/local/deepseekshell/ContextCompressionButton;->queryWeb(Landroid/webkit/WebView;ZLandroid/webkit/ValueCallback;)V
 
     return-void
 
     :missing
-    const-string v0, "API 页面尚未就绪，请稍后重试"
-
-    invoke-virtual {p0, v0}, Lcom/local/deepseekshell/MainActivity;->J4(Ljava/lang/String;)V
+    const/4 v0, 0x0
+    invoke-interface {p2, v0}, Landroid/webkit/ValueCallback;->onReceiveValue(Ljava/lang/Object;)V
 
     return-void
 .end method

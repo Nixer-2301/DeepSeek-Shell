@@ -114,9 +114,14 @@ public final class LegacyBackupMigration {
     attempted=true;
     if(archives.isEmpty()){prefs(activity).edit().putBoolean("complete",true).commit();return;}
     String scope;try{scope=(String)field(activity,"dataScope");if(scope==null||!scope.matches("[a-f0-9]{40}"))return;}catch(Exception error){return;}
+    restoreCandidates(activity,vault,scope,archives);
+  }
+  static void restoreCandidates(Activity activity,Object vault,String scope,List<File> archives){
     for(File file:archives){
+      boolean selected=false;
       try(InputStream input=new FileInputStream(file);LegacyBackupArchive backup=LegacyBackupArchive.extract(input,activity.getCacheDir())){
         if(!backup.hasContent())continue;
+        selected=true;
         JSONObject defaults=new JSONObject();
         try{defaults=(JSONObject)invoke(activity,"M1",new Class<?>[]{});}catch(Exception ignored){}
         int count=restore(activity,vault,scope,defaults,backup);
@@ -126,11 +131,18 @@ public final class LegacyBackupMigration {
         final int restored=count;
         if(restored>0)MAIN.post(()->Toast.makeText(activity,"旧版备份已恢复，原 ZIP 已保留",Toast.LENGTH_SHORT).show());
         return;
-      }catch(Exception invalid){/* Try an older intact archive; no source ZIP is modified or deleted. */}
+      }catch(Exception failure){
+        // A selected ZIP may already have committed several stores. Never mix in an older snapshot.
+        if(selected){
+          MAIN.post(()->Toast.makeText(activity,"备份恢复未完成，部分数据可能已写入。请保留原 ZIP，重启后重试",Toast.LENGTH_LONG).show());
+          return;
+        }
+      }
     }
     MAIN.post(()->Toast.makeText(activity,"未找到可完整读取的 Shell 备份，原 ZIP 和本机数据已保留",Toast.LENGTH_LONG).show());
   }
   static int restore(Context context,Object vault,String scope,JSONObject defaults,LegacyBackupArchive backup) throws Exception {
+    StickerLibraryStore.checkImport(context,backup.data.optJSONArray("stickers"),backup.stickerFiles);
     int count=0;
     synchronized(vault){
       for(Map.Entry<String,File> entry:backup.records.entrySet()){
@@ -147,6 +159,15 @@ public final class LegacyBackupMigration {
           if(current.has("schema")&&current.optInt("schema")!=1)continue;
           JSONObject merged=LegacyBackupArchive.merge(current,source);
           if(old==null||!current.toString().equals(merged.toString())){writeText(vault,key,merged.toString());count++;}
+        }else if(original.startsWith("attachments-")&&old!=null){
+          JSONObject index=old.trim().isEmpty()?new JSONObject():new JSONObject(old);
+          JSONObject source=new JSONObject(incoming);
+          int before=index.length();
+          for(Iterator<String> ids=source.keys();ids.hasNext();){
+            String id=ids.next();
+            if(!index.has(id))index.put(id,source.get(id));
+          }
+          if(index.length()>before){writeText(vault,key,index.toString());count++;}
         }else if(old==null){writeText(vault,key,incoming);count++;}
       }
       count+=MemoryStore.importItems(context,backup.data.getJSONArray("memories"));

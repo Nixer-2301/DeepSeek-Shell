@@ -19,6 +19,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.LinkedHashMap;
@@ -32,6 +33,7 @@ public final class DataManagementActivity extends Activity {
     private static final int OPEN_FILE = 9218;
     static final String EXTRA_IMPORT_SINGLE = "import_single_conversation";
     private static final int MAX_IMPORT_BYTES = 64 * 1024 * 1024;
+    private static final int MAX_SHELL_SESSIONS = 2000;
     private static final int MAX_IMPORT_MESSAGES = 100_000;
     private final ArrayList<JSONObject> sessions = new ArrayList<>();
     private boolean exportAsJson = true;
@@ -247,13 +249,35 @@ public final class DataManagementActivity extends Activity {
     private Object field(Activity owner,String name) throws Exception { Field f=owner.getClass().getDeclaredField(name); f.setAccessible(true); return f.get(owner); }
     private void prepareAndChoose(String sessionId) {
         if(working||!archivesLoaded)return;
+        if(sessionId==null&&exportAsJson&&sessions.size()>MAX_SHELL_SESSIONS){
+            String[] parts=new String[(sessions.size()-1)/MAX_SHELL_SESSIONS+1];
+            for(int i=0;i<parts.length;i++){
+                int first=i*MAX_SHELL_SESSIONS;
+                parts[i]="第 "+(i+1)+" 份（会话 "+(first+1)+"–"+Math.min(first+MAX_SHELL_SESSIONS,sessions.size())+"）";
+            }
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(this)
+                    .setTitle("请逐份导出 JSON，每份最多 "+MAX_SHELL_SESSIONS+" 条")
+                    .setItems(parts,(d,part)->prepareExport(null,part)).setNegativeButton("取消",null).show();
+            MiuiStyle.applyDialog(dialog);
+            return;
+        }
+        prepareExport(sessionId,-1);
+    }
+
+    private void prepareExport(String sessionId,int part) {
+        if(working||!archivesLoaded)return;
         discardPending();
         final boolean json=exportAsJson;
+        final HashSet<String> ids=part<0?null:new HashSet<>();
+        if(ids!=null){
+            int start=part*MAX_SHELL_SESSIONS,end=Math.min(start+MAX_SHELL_SESSIONS,sessions.size());
+            for(int i=start;i<end;i++)ids.add(sessions.get(i).optString("id"));
+        }
         status("正在准备导出…");
         IO.execute(() -> {
             File file=null;
             try {
-                String payload=exportPayload(sessionId,json);
+                String payload=exportPayload(sessionId,json,ids);
                 file=File.createTempFile("chat-export-",".tmp",getCacheDir());
                 try(OutputStream output=new FileOutputStream(file)){output.write(payload.getBytes(StandardCharsets.UTF_8));}
                 File prepared=file;
@@ -264,6 +288,7 @@ public final class DataManagementActivity extends Activity {
                         checkArchiveOwner();
                         pendingJson=json;pendingFile=prepared;
                         pendingTitle=sessionId==null?"deepseek-shell-conversations":"deepseek-shell-"+sessionId;
+                        if(part>=0)pendingTitle+="-part-"+(part+1);
                         Intent intent=new Intent(Intent.ACTION_CREATE_DOCUMENT);
                         intent.addCategory(Intent.CATEGORY_OPENABLE);
                         intent.setType(json?"application/json":"text/plain");
@@ -275,11 +300,12 @@ public final class DataManagementActivity extends Activity {
         });
     }
 
-    private String exportPayload(String sessionId,boolean json) throws Exception {
+    private String exportPayload(String sessionId,boolean json,HashSet<String> ids) throws Exception {
         checkArchiveOwner();
         JSONObject rows=null;
         if(sessionId==null||!sessionId.startsWith("official:")&&!continuations.containsKey(sessionId)){
-            rows=SessionPages.readArchive(archiveVault,"api-sessions-"+archiveScope,false,sessionId).getJSONObject("sessions");
+            rows=SessionPages.readArchiveBatch(archiveVault,"api-sessions-"+archiveScope,false,
+                    sessionId==null?ids:java.util.Collections.singleton(sessionId)).getJSONObject("sessions");
             omitEmptyDrafts(rows);
             if(sessionId!=null&&!rows.has(sessionId))throw new IllegalStateException("会话已变更，请重新进入");
         }
@@ -287,8 +313,14 @@ public final class DataManagementActivity extends Activity {
         JSONObject selected = new JSONObject();
         JSONObject official = officialArchive.optJSONObject("records"), officialSelected = new JSONObject();
         if (sessionId == null) {
-            if (rows != null) for (Iterator<String> it=rows.keys();it.hasNext();) { String id=it.next(); selected.put(id,sanitize(rows.optJSONObject(id))); }
-            if (official != null) for (Iterator<String> it=official.keys();it.hasNext();) { String id=it.next(); officialSelected.put(id,sanitize(official.optJSONObject(id))); }
+            if (rows != null) for (Iterator<String> it=rows.keys();it.hasNext();) {
+                String id=it.next();
+                if(ids==null||ids.contains(id))selected.put(id,sanitize(rows.optJSONObject(id)));
+            }
+            if (official != null) for (Iterator<String> it=official.keys();it.hasNext();) {
+                String id=it.next();
+                if(ids==null||ids.contains("official:"+officialSessionId(id)))officialSelected.put(id,sanitize(official.optJSONObject(id)));
+            }
         } else if (continuations.containsKey(sessionId)) {
             selected.put(sessionId,exportContinuation(sessionId));
         } else if (sessionId.startsWith("official:")) {
@@ -302,7 +334,10 @@ public final class DataManagementActivity extends Activity {
                 }
             }
         } else if (rows != null && rows.has(sessionId)) selected.put(sessionId,sanitize(rows.optJSONObject(sessionId)));
-        if(sessionId==null)for(String id:continuations.keySet())selected.put(id,exportContinuation(id));
+        if(sessionId==null)for(String id:continuations.keySet())
+            if(ids==null||ids.contains(id))selected.put(id,exportContinuation(id));
+        if(ids!=null&&selected.length()+groupOfficialRecords(officialSelected).size()!=ids.size())
+            throw new IllegalStateException("会话已变更，请重新进入");
         out.put("conversations",selected); out.put("official_records",officialSelected);
         return json?out.toString(2):textExport(out);
     }
@@ -631,7 +666,8 @@ public final class DataManagementActivity extends Activity {
             throw new IllegalArgumentException("Shell 档案结构无效");
         LinkedHashMap<String,JSONObject> official=groupOfficialRecords(records);
         int apiCount=conversations==null?0:conversations.length();
-        if(apiCount+official.size()==0||apiCount+official.size()>2000)throw new IllegalArgumentException("档案会话数量无效（最多 2000 条）");
+        if(apiCount+official.size()==0||apiCount+official.size()>MAX_SHELL_SESSIONS)
+            throw new IllegalArgumentException("档案会话数量无效（最多 "+MAX_SHELL_SESSIONS+" 条）");
 
         PendingImport batch=new PendingImport();
         for(JSONObject group:official.values())for(Iterator<String> it=group.keys();it.hasNext();)

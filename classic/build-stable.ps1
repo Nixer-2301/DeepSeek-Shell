@@ -127,6 +127,14 @@ node "$PSScriptRoot\tests\bridge-memory.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Memory bridge regression failed" }
 node "$PSScriptRoot\tests\conversation-memory.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Conversation memory regression failed" }
+node "$PSScriptRoot\tests\context-compaction.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Context compaction regression failed" }
+node "$PSScriptRoot\tests\context-compression-bridge.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Context compression bridge regression failed" }
+node "$PSScriptRoot\tests\preflight-isolation.test.js"
+if ($LASTEXITCODE -ne 0) { throw "API preflight isolation regression failed" }
+node "$PSScriptRoot\tests\api-incomplete-turn.test.js"
+if ($LASTEXITCODE -ne 0) { throw "Incomplete API turn regression failed" }
 node "$PSScriptRoot\tests\local-tool-state.test.js"
 if ($LASTEXITCODE -ne 0) { throw "Local tools state/attachment regression failed" }
 node "$PSScriptRoot\tests\tool-target.test.js"

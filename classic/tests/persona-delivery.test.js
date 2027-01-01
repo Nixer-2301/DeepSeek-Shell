@@ -49,7 +49,7 @@ async function apiMessage(){
   const window={ShellProtocol:P,ShellHost:host,ShellNative:{},fetch:async()=>{throw Error('unexpected network');}};
   window.window=window;window.self=window;
   const storage=new Map(),localStorage={getItem:key=>storage.get(key)||null,setItem:(key,value)=>storage.set(key,String(value)),removeItem:key=>storage.delete(key)};
-  const context={window,self:window,localStorage,navigator:{sendBeacon:()=>false},document:{readyState:'loading',addEventListener(){}},location,URL,Response,File:require('node:buffer').File,ReadableStream,TextEncoder,AbortController,EventTarget,Event,setTimeout,clearTimeout,setInterval,clearInterval,performance,crypto:require('node:crypto').webcrypto};
+  const context={window,self:window,localStorage,navigator:{sendBeacon:()=>false},document:{readyState:'loading',addEventListener(){},getElementById(){return null;}},location,URL,Response,File:require('node:buffer').File,ReadableStream,TextEncoder,AbortController,EventTarget,Event,setTimeout,clearTimeout,setInterval,clearInterval,performance,crypto:require('node:crypto').webcrypto};
   vm.runInNewContext(fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/oneshot-prompt.js'),'utf8'),context);
   vm.runInNewContext(fs.readFileSync(require.resolve('../stable-src-1.1.9/assets/adapter.js'),'utf8'),context);
   const response=await window.fetch('/api/v0/chat/completion',{method:'POST',body:JSON.stringify({chat_session_id:chat.id,parent_message_id:prior.assistantId,prompt:'Keep user text',ref_file_ids:[]})});

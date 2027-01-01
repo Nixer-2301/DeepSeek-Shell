@@ -26,7 +26,17 @@
     if (value.command === 'busy') result = Boolean(window.__shellAdapter?.status().active || window.__shellOfficialBusy?.());
     else if (value.command === 'appearance') window.__shellAppearance?.(value.value);
     else if (value.command === 'beauty-open') window.__shellOpenBeauty?.();
-    else if (value.command === 'context-compress-arm') result = Boolean(window.__shellArmContextCompact?.());
+    else if (value.command === 'context-compress-status' || value.command === 'context-compress-arm') {
+      if (/^http:\/\/127\.0\.0\.1:[1-9]\d{0,4}$/.test(origin)) {
+        try {
+          const {state, tokens, threshold} = window.__shellCompactStatus();
+          const armed = value.command === 'context-compress-arm' && state === 'ready' &&
+            threshold === 200000 && Number.isSafeInteger(tokens) && tokens >= threshold &&
+            window.__shellArmContextCompact?.() === true;
+          result = {state, tokens, threshold, armed};
+        } catch (_) { result = null; }
+      }
+    }
     else if (value.command === 'takeover-settings' && origin === 'https://chat.deepseek.com') result = window.__shellOfficialTakeoverSettings?.(value.value) ?? null;
     else if (value.command === 'account-health-training' && origin === 'https://chat.deepseek.com') {
       result = window.__shellOfficialTrainingControl ? await window.__shellOfficialTrainingControl(value.value) : null;

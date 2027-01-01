@@ -208,16 +208,94 @@ final class LegacyBackupArchive implements AutoCloseable {
     }
     return false;
   }
+  private static final Set<String> SESSION_FIELDS=new HashSet<>(Arrays.asList(
+      "preinjections","memoryRevisions","withdrawnRevisionsSent","contextCompactions","memoryMaintenance"));
+
   static JSONObject merge(JSONObject current,JSONObject incoming) throws Exception {
     JSONObject out=new JSONObject(current.toString());
+    // Resolve branches before reading their sibling maps, regardless of JSON key order.
+    JSONObject sessions=out.optJSONObject("sessions"),source=incoming.optJSONObject("sessions");
+    Map<String,String> branches=new HashMap<>();
+    if(sessions!=null&&source!=null)mergeSessions(sessions,source,branches);
     for(Iterator<String> it=incoming.keys();it.hasNext();){
       String key=it.next();Object next=incoming.get(key),old=out.opt(key);
+      if(key.equals("sessions")&&sessions!=null&&source!=null)continue;
+      if(!branches.isEmpty()&&SESSION_FIELDS.contains(key)&&next instanceof JSONObject){
+        JSONObject values=(JSONObject)next,mapped=new JSONObject();
+        for(Iterator<String> ids=values.keys();ids.hasNext();){
+          String id=ids.next();
+          mapped.put(branches.getOrDefault(id,id),values.get(id));
+        }
+        next=mapped;
+      }
       if(!out.has(key)||old==JSONObject.NULL)out.put(key,next);
       else if(old instanceof JSONObject&&next instanceof JSONObject)out.put(key,merge((JSONObject)old,(JSONObject)next));
       else if(old instanceof JSONArray&&next instanceof JSONArray&&((JSONArray)old).length()==0)out.put(key,next);
       else if(key.equals("counter")&&old instanceof Number&&next instanceof Number)out.put(key,Math.max(((Number)old).longValue(),((Number)next).longValue()));
     }
     return out;
+  }
+  private static boolean sameBranch(JSONArray local,JSONArray source) throws Exception {
+    return local.length()<=source.length()?isPrefix(local,source):isPrefix(source,local);
+  }
+  private static void mergeSessions(JSONObject sessions,JSONObject incoming,Map<String,String> branches) throws Exception {
+    for(Iterator<String> keys=incoming.keys();keys.hasNext();){
+      String id=keys.next();
+      JSONObject source=incoming.getJSONObject(id);
+      if(!sessions.has(id)){sessions.put(id,source);continue;}
+      JSONObject local=sessions.getJSONObject(id);
+      JSONArray before=local.getJSONArray("messages"),after=source.getJSONArray("messages");
+      if(!sameBranch(before,after)){
+        // Both retries and later backups of this branch must use the same destination.
+        String base="shell-restore-"+UUID.nameUUIDFromBytes(id.getBytes(StandardCharsets.UTF_8)),copy=base;
+        int suffix=0;
+        while(incoming.has(copy)||(sessions.has(copy)&&!sameBranch(sessions.getJSONObject(copy).getJSONArray("messages"),after)))
+          copy=base+"-"+(++suffix);
+        branches.put(id,copy);
+        if(!sessions.has(copy)){
+          JSONObject restored=new JSONObject().put("id",copy);
+          for(Iterator<String> fields=source.keys();fields.hasNext();){
+            String field=fields.next();if(!field.equals("id"))restored.put(field,source.get(field));
+          }
+          sessions.put(copy,restored);
+          continue;
+        }
+        local=sessions.getJSONObject(copy);
+        before=local.getJSONArray("messages");
+      }
+      for(Iterator<String> fields=source.keys();fields.hasNext();){
+        String field=fields.next();
+        if(!local.has(field))local.put(field,source.get(field));
+      }
+      if(after.length()<=before.length())continue;
+      local.put("messages",after);
+      if(!source.isNull("current_message_id"))local.put("current_message_id",source.get("current_message_id"));
+      for(String field:new String[]{"version","updated_at"})
+        if(source.optDouble(field,0)>local.optDouble(field,0))local.put(field,source.get(field));
+    }
+  }
+  private static boolean isPrefix(JSONArray prefix,JSONArray rows) throws Exception {
+    if(prefix.length()>rows.length())return false;
+    for(int i=0;i<prefix.length();i++)
+      if(!sameValue(prefix.get(i),rows.get(i)))return false;
+    return true;
+  }
+  // Object field order can change between ZIP serialization and the local page store.
+  private static boolean sameValue(Object left,Object right) throws Exception {
+    if(left instanceof JSONObject&&right instanceof JSONObject){
+      JSONObject a=(JSONObject)left,b=(JSONObject)right;
+      if(a.length()!=b.length())return false;
+      for(Iterator<String> keys=a.keys();keys.hasNext();){
+        String key=keys.next();
+        if(!b.has(key)||!sameValue(a.get(key),b.get(key)))return false;
+      }
+      return true;
+    }
+    if(left instanceof JSONArray&&right instanceof JSONArray){
+      JSONArray a=(JSONArray)left,b=(JSONArray)right;
+      return a.length()==b.length()&&isPrefix(a,b);
+    }
+    return Objects.equals(left,right);
   }
   static JSONObject mergeConfig(JSONObject current,JSONObject incoming,JSONObject defaults) throws Exception {
     JSONObject out=new JSONObject(current.toString());
